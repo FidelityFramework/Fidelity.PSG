@@ -154,6 +154,183 @@ let private within part (violations: IntegrityViolation list) =
 let ``a revision whose every identity is held is well formed`` () =
     Assert.Empty(Integrity.check bindingWithLiteral)
 
+let private materializedSentinelFixture () =
+    let literal number text = Build.node number (SemanticKind.Literal(NativeLiteral.String text)) []
+    let pool =
+        { Symbol = "literals"; Bytes = [0x41uy; 0uy; 0uy]; Alignment = 1; Size = 3; UsedSize = 3
+          Entries = [
+              { NodeIds = [NodeId 1]; Content = "A"; Offset = 0; Length = 1; StorageLength = 2 }
+              { NodeIds = [NodeId 3]; Content = ""; Offset = 2; Length = 0; StorageLength = 1 } ]
+          SpaceName = "fixture"; Capacity = 3L; SpaceAlignment = 1; Granularity = 1; DeclarationNode = NodeId 4 }
+    let omitted =
+        LiteralStorage.NotMaterialized (StoragePremise.Established [
+            {Site = NodeId 5; Origin = OrdinaryOmissionOrigin.BindingInitializer; Actual = NodeId 2} ])
+    let claim =
+        {Id = "sentinel_fixture"; Kind = "terminator-sentinel"; Logic = "QF_BV"; Statement = ""; Source = ""; Refs = []
+         Body = ObligationBody.MaterializedNulSentinel(0, 1, 0, 1, 0uy)}
+    let emptyClaim =
+        {Id = "sentinel_empty_fixture"; Kind = "terminator-sentinel"; Logic = "QF_BV"; Statement = ""; Source = ""; Refs = []
+         Body = ObligationBody.MaterializedNulSentinel(1, 0, 1, 0, 0uy)}
+    let original =
+        { Build.bare [literal 1 "A"; literal 2 "A"; literal 3 ""] with
+            StaticStringPool = Some pool
+            LiteralStorage = Map.ofList [NodeId 1, LiteralStorage.Materialized 0; NodeId 2, omitted; NodeId 3, LiteralStorage.Materialized 1]
+            CurrentClaims = Map.ofList [NodeId 7, emptyClaim; NodeId 8, claim]
+            ObligationSources = Map.ofList [NodeId 7, [[NodeId 3]]; NodeId 8, [[NodeId 1; NodeId 2]]] }
+    original, pool, claim
+
+[<Fact>]
+let ``a sentinel is checked against the exact byte of its named occurrence group`` () =
+    let original, _, claim = materializedSentinelFixture ()
+    Assert.Empty(Integrity.stored original)
+    for body, reason in [
+        ObligationBody.MaterializedNulSentinel(0, 2, 0, 1, 0uy), "The claimed offset does not name the terminator of the checked pool entry."
+        ObligationBody.MaterializedNulSentinel(0, 1, 0, 1, 0x41uy), "The claimed byte differs from the byte at the checked terminator offset."
+        ObligationBody.MaterializedNulSentinel(1, 0, 0, 1, 0uy), "The named pool entry differs from the materialized literal occurrences."
+        ObligationBody.MaterializedNulSentinel(0, 1, 1, 0, 0uy), "The observed pool entry differs from the materialized literal entry."
+        ObligationBody.MaterializedNulSentinel(0, 1, 0, 0, 0x41uy), "The observed pool offset differs from the claimed terminator offset."
+        ObligationBody.OmittedNulSentinel, "An omitted sentinel names text with materialized storage."
+        ObligationBody.NulSentinel 0, "Legacy NulSentinel claim lacks checked storage entry, offset, and observed byte." ] do
+        let changed = { original with CurrentClaims = original.CurrentClaims.Add(NodeId 8, {claim with Body = body}) }
+        let sentinelMatches =
+            Integrity.stored changed
+            |> List.filter (fun v -> v.Part = "CurrentClaims.LiteralSentinel" && v.Node = Some(NodeId 8) && v.Reason = reason)
+        Assert.Single(sentinelMatches) |> ignore
+    let wrongByte = {claim with Body = ObligationBody.MaterializedNulSentinel(0, 1, 0, 1, 0x41uy)}
+    let pending = {claim with Id = "pending_fixture"; Body = ObligationBody.Pending ["Unsettled source."]}
+    let combined = {original with CurrentClaims = original.CurrentClaims.Add(NodeId 8, wrongByte).Add(NodeId 9, pending)}
+    Assert.Contains(Integrity.check combined, fun violation ->
+        violation.Part = "CurrentClaims.LiteralSentinel" && violation.Node = Some(NodeId 8) &&
+        violation.Reason = "The claimed byte differs from the byte at the checked terminator offset.")
+
+[<Fact>]
+let ``the integrity entry point refuses a changed physical sentinel byte with the claim intact`` () =
+    let original, pool, claim = materializedSentinelFixture ()
+    let sentinelViolations revision =
+        Integrity.check revision |> List.filter (fun violation -> violation.Part = "CurrentClaims.LiteralSentinel")
+    Assert.Empty(sentinelViolations original)
+    let physicalOnly = { original with StaticStringPool = Some { pool with Bytes = [0x41uy; 0x41uy; 0uy] } }
+    let violation = Assert.Single(sentinelViolations physicalOnly)
+    Assert.Equal(Some(NodeId 8), violation.Node)
+    Assert.Equal("The claimed byte differs from the byte at the checked terminator offset.", violation.Reason)
+    // Incidence accepts an accurately observed nonzero byte. The proof must then reject the zero conclusion.
+    let accurate = {claim with Body = ObligationBody.MaterializedNulSentinel(0, 1, 0, 1, 0x41uy)}
+    Assert.Empty(sentinelViolations {physicalOnly with CurrentClaims = physicalOnly.CurrentClaims.Add(NodeId 8, accurate)})
+
+[<Fact>]
+let ``sentinel integrity enforces omitted positives, pool-entry coverage, source order, and every refusal arm`` () =
+    let original, pool, claim = materializedSentinelFixture ()
+    // Positive control for OmittedNulSentinel (every occurrence of "omitted" has an established omission and no pool entry).
+    let omittedLiteral = Build.node 10 (SemanticKind.Literal(NativeLiteral.String "omitted")) []
+    let omittedClaim =
+        { Id = "sentinel_omitted"; Kind = "terminator-sentinel"; Logic = "QF_BV"; Statement = ""; Source = ""; Refs = []
+          Body = ObligationBody.OmittedNulSentinel }
+    let omittedRow =
+        LiteralStorage.NotMaterialized (StoragePremise.Established [
+            { Site = NodeId 5; Origin = OrdinaryOmissionOrigin.BindingInitializer; Actual = NodeId 10 } ])
+    let withOmitted =
+        { original with
+            Nodes = original.Nodes.Add(NodeId 10, omittedLiteral)
+            LiteralStorage = original.LiteralStorage.Add(NodeId 10, omittedRow)
+            CurrentClaims = original.CurrentClaims.Add(NodeId 11, omittedClaim)
+            ObligationSources = original.ObligationSources.Add(NodeId 11, [[NodeId 10]]) }
+    Assert.Empty(Integrity.stored withOmitted)
+
+    // Pool -> claim completeness (A-9): missing claim for pool entry 1 is refused.
+    let missingEntryClaim =
+        { original with
+            CurrentClaims = original.CurrentClaims.Remove(NodeId 7)
+            ObligationSources = original.ObligationSources.Remove(NodeId 7) }
+    let missingViolation = only "CurrentClaims.LiteralSentinel" (Integrity.stored missingEntryClaim)
+    Assert.Equal(Some(NodeId 3), missingViolation.Node)
+    Assert.Equal("Pool entry 1 has no materialized terminator sentinel claim.", missingViolation.Reason)
+
+    // Pool -> claim completeness (A-9): unsettled Pending claim does not satisfy materialized entry coverage.
+    let pendingEntryClaim =
+        { original with
+            CurrentClaims = original.CurrentClaims.Add(NodeId 7, { claim with Id = "pending_empty"; Body = ObligationBody.Pending ["Unsettled."] }) }
+    let pendingViolation = only "CurrentClaims.LiteralSentinel" (Integrity.stored pendingEntryClaim)
+    Assert.Equal(Some(NodeId 3), pendingViolation.Node)
+    Assert.Equal("Pool entry 1 has no materialized terminator sentinel claim.", pendingViolation.Reason)
+
+    // Pool -> claim completeness (A-9): duplicate MaterializedNulSentinel claims for entry 0 are refused.
+    let duplicateEntryClaim =
+        { original with
+            CurrentClaims = original.CurrentClaims.Add(NodeId 12, { claim with Id = "sentinel_dup" })
+            ObligationSources = original.ObligationSources.Add(NodeId 12, [[NodeId 1; NodeId 2]]) }
+    let dupViolations =
+        Integrity.stored duplicateEntryClaim
+        |> List.filter (fun v -> v.Part = "CurrentClaims.LiteralSentinel" && v.Reason = "Pool entry 0 has duplicate materialized terminator sentinel claims.")
+    Assert.Equal(2, dupViolations.Length)
+
+    // Pool -> claim completeness (A-9 / Fable m-5): empty NodeIds pool entry is never exempt from coverage.
+    let emptyEntryPool =
+        { pool with
+            Entries = [
+                pool.Entries[0]
+                { pool.Entries[1] with NodeIds = [] } ] }
+    let emptyEntryRevision =
+        { original with
+            StaticStringPool = Some emptyEntryPool
+            LiteralStorage = original.LiteralStorage.Remove(NodeId 3)
+            CurrentClaims = original.CurrentClaims.Remove(NodeId 7)
+            ObligationSources = original.ObligationSources.Remove(NodeId 7) }
+    let emptyEntryViolation = only "CurrentClaims.LiteralSentinel" (Integrity.stored emptyEntryRevision)
+    Assert.Equal(Some pool.DeclarationNode, emptyEntryViolation.Node)
+    Assert.Equal("Pool entry 1 lists no materialized literal occurrences.", emptyEntryViolation.Reason)
+
+    // Exact source order (F8): reordered or duplicate ObligationSources are refused.
+    for badSources in [ [[NodeId 2; NodeId 1]]; [[NodeId 1; NodeId 1]]; []; [[NodeId 1]; [NodeId 2]] ] do
+        let reordered = { original with ObligationSources = original.ObligationSources.Add(NodeId 8, badSources) }
+        let violation = only "CurrentClaims.LiteralSentinel" (Integrity.stored reordered)
+        Assert.Equal(Some(NodeId 8), violation.Node)
+        Assert.Equal("The claim has no exact ordered literal source group.", violation.Reason)
+
+    // Exact pool entry order (F8): reordered entry.NodeIds when two occurrences are materialized is refused.
+    let bothMatPool =
+        { pool with
+            Entries = [
+                { NodeIds = [NodeId 2; NodeId 1]; Content = "A"; Offset = 0; Length = 1; StorageLength = 2 }
+                { NodeIds = [NodeId 3]; Content = ""; Offset = 2; Length = 0; StorageLength = 1 } ] }
+    let bothMatWrongOrder =
+        { original with
+            StaticStringPool = Some bothMatPool
+            LiteralStorage = original.LiteralStorage.Add(NodeId 2, LiteralStorage.Materialized 0) }
+    let orderViolation = only "CurrentClaims.LiteralSentinel" (Integrity.stored bothMatWrongOrder)
+    Assert.Equal(Some(NodeId 8), orderViolation.Node)
+    Assert.Equal("The named pool entry differs from the materialized literal occurrences.", orderViolation.Reason)
+    let bothMatRightOrder =
+        { bothMatWrongOrder with
+            StaticStringPool = Some { bothMatPool with Entries = { bothMatPool.Entries[0] with NodeIds = [NodeId 1; NodeId 2] } :: bothMatPool.Entries.Tail } }
+    Assert.Empty(Integrity.stored bothMatRightOrder)
+
+    // Remaining exact-reason refusal arms:
+    // 1. Mixed literal texts / unreachable literal source
+    let mixedSources = { original with ObligationSources = original.ObligationSources.Add(NodeId 8, [[NodeId 1; NodeId 3]]) }
+    let mixedViolation = only "CurrentClaims.LiteralSentinel" (Integrity.stored mixedSources)
+    Assert.Equal("The claim's sources do not name one reachable literal text.", mixedViolation.Reason)
+    let unreachableLit = { original with Nodes = original.Nodes.Add(NodeId 2, { original.Nodes[NodeId 2] with IsReachable = false }) }
+    let unreachableViolation = only "CurrentClaims.LiteralSentinel" (Integrity.stored unreachableLit)
+    Assert.Equal("The claim's sources do not name one reachable literal text.", unreachableViolation.Reason)
+
+    // 2. Literal without materialized storage or established omission
+    let missingStorageRow = { original with LiteralStorage = original.LiteralStorage.Remove(NodeId 2) }
+    let missingRowViolation = only "CurrentClaims.LiteralSentinel" (Integrity.stored missingStorageRow)
+    Assert.Equal("The claim names a literal without materialized storage or an established omission.", missingRowViolation.Reason)
+
+    // 3. Out-of-range pool entry ordinal on MaterializedNulSentinel
+    let outOfRange =
+        { original with CurrentClaims = original.CurrentClaims.Add(NodeId 8, { claim with Body = ObligationBody.MaterializedNulSentinel(9, 1, 9, 1, 0uy) }) }
+    Assert.Contains(Integrity.stored outOfRange, fun v ->
+        v.Part = "CurrentClaims.LiteralSentinel" && v.Node = Some(NodeId 8) &&
+        v.Reason = "The claim has no matching materialized storage in its named pool.")
+
+    // 4. literalsWithProofs tracks MaterializedNulSentinel and OmittedNulSentinel in ObligationSources (literal proofs).
+    let missingStorageCheck =
+        Integrity.check missingStorageRow
+        |> List.filter (fun v -> v.Part = "ObligationSources (literal proofs)" && v.Node = Some(NodeId 2))
+    Assert.NotEmpty(missingStorageCheck)
+
 [<Fact>]
 let ``a revision of another contract version is refused by its header`` () =
     let foreign = { bindingWithLiteral with Header = { bindingWithLiteral.Header with Schema = Revision.Schema + 1 } }
@@ -512,9 +689,21 @@ let private pool (listed: int) : StaticStringPool =
 
 let private omission : OrdinaryOmission = { Site = NodeId 5; Origin = OrdinaryOmissionOrigin.CallArgument 0; Actual = NodeId 3 }
 
+let private textSentinelProof : ObligationInfo =
+    { Id = "sentinel_text"; Kind = "terminator-sentinel"; Logic = "QF_BV"
+      Statement = "the final storage byte of \"text\" is the 0x00 terminator"; Source = "contract-test.clef:1:0"; Refs = []
+      Body = ObligationBody.MaterializedNulSentinel(0, 4, 0, 4, 0uy) }
+
 /// The literal with its storage row, and the pool given.
 let private stored (row: LiteralStorage) (placed: StaticStringPool option) : Revision =
-    { literalWithProof with StaticStringPool = placed; LiteralStorage = Map.ofList [ NodeId 3, row ] }
+    let basis = { literalWithProof with StaticStringPool = placed; LiteralStorage = Map.ofList [ NodeId 3, row ] }
+    match placed with
+    | Some _ ->
+        { basis with
+            CurrentClaims = basis.CurrentClaims.Add(NodeId 7, textSentinelProof)
+            Obligations = basis.Obligations @ [ textSentinelProof ]
+            ObligationSources = basis.ObligationSources.Add(NodeId 7, [ [ NodeId 3 ] ]) }
+    | None -> basis
 
 [<Fact>]
 let ``a materialized literal names the pool entry that lists it`` () =
@@ -4534,8 +4723,12 @@ let ``read-only zero-copy and uncounted path crossings enforce extent terminatio
                { Role = ParticipantRole.ReadOnlyBufferActual; Node = NodeId 3; Ordinal = 0; Group = NodeId 1 }
                { Role = ParticipantRole.ReadOnlyBufferResidence; Node = NodeId 11; Ordinal = 0; Group = NodeId 1 } ] @
              (retireNodes |> List.map (fun r -> { Role = ParticipantRole.ReadOnlyBufferRetirement; Node = r; Ordinal = 0; Group = NodeId 1 }))) }
-    let claims = [NodeId 951, extentClaim; NodeId 952, retentionClaim; NodeId 953, termClaim]
     let useStaticPool = mode = "valid-static-nul" || mode = "interior-nul-static"
+    let sentinelClaim =
+        controlClaim "ro-sentinel" "terminator-sentinel" (ObligationBody.MaterializedNulSentinel(0, 4, 0, 4, 0uy))
+    let claims =
+        [NodeId 951, extentClaim; NodeId 952, retentionClaim; NodeId 953, termClaim]
+        @ (if useStaticPool then [NodeId 954, { sentinelClaim with Logic = "QF_BV" }] else [])
     let poolBytes =
         if mode = "interior-nul-static" then [byte 'a'; 0uy; byte 'c'; byte 'd'; 0uy]
         else [byte 'a'; byte 'b'; byte 'c'; byte 'd'; 0uy]
@@ -4546,14 +4739,22 @@ let ``read-only zero-copy and uncounted path crossings enforce extent terminatio
     let callNode =
         let args = if isUncounted then [NodeId 3] else [NodeId 3; NodeId 4]
         { held.Nodes[NodeId 1] with Kind = SemanticKind.Application(NodeId 2, args); Children = NodeId 2 :: args; Type = unitType }
+    let nodesWithBuffer =
+        let withCall = held.Nodes.Add(NodeId 1, callNode)
+        if useStaticPool then
+            withCall.Add(NodeId 3, { held.Nodes[NodeId 3] with Kind = SemanticKind.Literal(NativeLiteral.String "abcd") })
+        else withCall
     let revision =
         { held with
             StaticStringPool = (if useStaticPool then Some pool else held.StaticStringPool)
             LiteralStorage = (if useStaticPool then held.LiteralStorage.Add(NodeId 3, LiteralStorage.Materialized 0) else held.LiteralStorage)
-            Nodes = held.Nodes.Add(NodeId 1, callNode)
+            Nodes = nodesWithBuffer
             CurrentClaims = claims |> List.fold (fun m (k, v) -> Map.add k v m) held.CurrentClaims
             Obligations = held.Obligations @ List.map snd claims
-            ObligationSources = claims |> List.fold (fun m (k, _) -> Map.add k [[NodeId 1; NodeId 3]] m) held.ObligationSources
+            ObligationSources =
+                claims |> List.fold (fun m (k, _) ->
+                    let sources = if k = NodeId 954 then [[NodeId 3]] else [[NodeId 1; NodeId 3]]
+                    Map.add k sources m) held.ObligationSources
             Emission =
                 { held.Emission with
                     Boundary =
@@ -6726,22 +6927,31 @@ let ``read-only buffer use admits AcquireNullable without result adaptation and 
         ValueRepresentation.Union(
             [ ("None", []); ("Some", [ValueRepresentation.Scalar(SettledSlot.CHandle(handleType, 64, 8))]) ],
             Some(8, 16, 8))
+    let sentinelClaim =
+        { controlClaim "ro-sentinel" "terminator-sentinel" (ObligationBody.MaterializedNulSentinel(0, 4, 0, 4, 0uy)) with Logic = "QF_BV" }
     let revision =
         { held with
             StaticStringPool = Some pool
             LiteralStorage = held.LiteralStorage.Add(NodeId 3, LiteralStorage.Materialized 0)
-            Nodes = held.Nodes.Add(NodeId 1, callNode).Add(NodeId 20, n20).Add(NodeId 21, n21)
+            Nodes =
+                held.Nodes
+                    .Add(NodeId 1, callNode)
+                    .Add(NodeId 3, { held.Nodes[NodeId 3] with Kind = SemanticKind.Literal(NativeLiteral.String "abcd") })
+                    .Add(NodeId 20, n20)
+                    .Add(NodeId 21, n21)
             CurrentClaims =
                 held.CurrentClaims
                     .Add(NodeId 952, retentionClaim)
                     .Add(NodeId 953, termClaim)
+                    .Add(NodeId 954, sentinelClaim)
                     .Add(NodeId 970, conversionClaim)
                     .Add(NodeId 971, cleanupClaim)
-            Obligations = held.Obligations @ [retentionClaim; termClaim; conversionClaim; cleanupClaim]
+            Obligations = held.Obligations @ [retentionClaim; termClaim; sentinelClaim; conversionClaim; cleanupClaim]
             ObligationSources =
                 held.ObligationSources
                     .Add(NodeId 952, [[NodeId 1; NodeId 3]])
                     .Add(NodeId 953, [[NodeId 1; NodeId 3]])
+                    .Add(NodeId 954, [[NodeId 3]])
                     .Add(NodeId 970, [resourceSources])
                     .Add(NodeId 971, [resourceSources])
             Emission =
@@ -8028,3 +8238,547 @@ module AsyncAndRegionIntegrityTests =
         let rev = buildAsyncAndRegionFixture mode
         let violations = Integrity.check rev
         Assert.Contains(violations, fun v -> v.Part = expectedPart)
+
+module TypedMemoryRegionAndViewIntegrityTests =
+    let private mkFact form text numbers refs parent ty : BoundaryDeclarationFact =
+        { Form = form; Text = text; Numbers = numbers; References = refs
+          Children = refs; Parent = parent; SourceType = ty }
+
+    let private namedType name =
+        TypeIdentity.Application({ Declaration = { Module = [ "Fidelity"; "Platform" ]; Name = name }; Parameters = []; NativeKind = None }, [])
+
+    let private i64Type =
+        TypeIdentity.Application({ Declaration = { Module = []; Name = "int64" }; Parameters = []; NativeKind = Some(NTUKind.NTUint(NTUWidth.Fixed 64)) }, [])
+
+    let private u8Slot = SettledSlot.Integer(8, None)
+
+    let private mkImport scopeId bindingId idNode symbolName (extraSynthetic: NodeId option) (extraFacts: Map<NodeId, BoundaryDeclarationFact>) =
+        let lambdaId = NodeId (NodeId.value bindingId + 1)
+        let formalId = NodeId (NodeId.value bindingId + 2)
+        let bodyId = NodeId (NodeId.value bindingId + 3)
+        let descBindingId = NodeId (NodeId.value idNode + 1)
+        let descQuoteId = NodeId (NodeId.value idNode + 2)
+        let paramsArrId = NodeId (NodeId.value idNode + 3)
+        let paramRecId = NodeId (NodeId.value idNode + 4)
+        let typeCaseId = NodeId (NodeId.value idNode + 5)
+        let typeTupleId = NodeId (NodeId.value idNode + 6)
+        let signCaseId = NodeId (NodeId.value idNode + 7)
+        let bitsLitId = NodeId (NodeId.value idNode + 8)
+        let passCaseId = NodeId (NodeId.value idNode + 9)
+        let cnameLitId = NodeId (NodeId.value idNode + 10)
+        let baseFacts =
+            [ bindingId, mkFact "binding" [ symbolName ] [ 0I; 0I ] [ lambdaId ] (Some scopeId) unitType
+              lambdaId, { mkFact "lambda" [ symbolName; "x" ] [ 1I; 0I; 0I ] [ formalId; bodyId ] (Some bindingId) unitType with Children = [ formalId; bodyId ] }
+              formalId, mkFact "formal" [ "x" ] [] [] (Some lambdaId) i64Type
+              bodyId, mkFact "unit" [] [] [] (Some lambdaId) unitType
+              descBindingId, mkFact "binding" [ symbolName + "Descriptor" ] [ 0I; 0I ] [ descQuoteId ] (Some scopeId) unitType
+              descQuoteId, mkFact "quotation" [] [] [ idNode ] (Some descBindingId) unitType
+              idNode, mkFact "record" [ "Parameters"; "CName" ] [] [ paramsArrId; cnameLitId ] (Some descQuoteId) unitType
+              paramsArrId, mkFact "array" [] [] [ paramRecId ] (Some idNode) unitType
+              paramRecId, mkFact "record" [ "Type"; "PassBy" ] [] [ typeCaseId; passCaseId ] (Some paramsArrId) unitType
+              typeCaseId, mkFact "case" [ "Integer" ] [ 0I ] [ typeTupleId ] (Some paramRecId) unitType
+              typeTupleId, mkFact "tuple" [] [] [ signCaseId; bitsLitId ] (Some typeCaseId) unitType
+              signCaseId, mkFact "case" [ "Signed" ] [ 0I ] [] (Some typeTupleId) unitType
+              bitsLitId, mkFact "integer" [ "int" ] [ 64I ] [] (Some typeTupleId) unitType
+              passCaseId, mkFact "case" [ "Value" ] [ 0I ] [] (Some paramRecId) unitType
+              cnameLitId, mkFact "string" [ symbolName ] [] [] (Some idNode) unitType ]
+            |> Map.ofList
+        let facts = Map.fold (fun acc k v -> Map.add k v acc) baseFacts extraFacts
+        let baseParticipants = Set.add scopeId (facts.Keys |> Set.ofSeq)
+        let participants = match extraSynthetic with Some synth -> Set.add synth baseParticipants | None -> baseParticipants
+        let imported : BoundaryImport =
+            { Identity = idNode; Binding = bindingId; Scope = scopeId
+              Library = "libc"; Symbol = symbolName; CallingConvention = "CDecl"
+              DeclarationPath = [ scopeId; bindingId; lambdaId ]
+              Parameters = [ formalId, BoundaryScalar.Integer(64, true) ]
+              FixedSentinels = []; Result = None
+              Participants = participants
+              SourceTypes = Map.ofList [ formalId, i64Type ]
+              DeclarationFacts = facts }
+        let boundedNodes =
+            Set.intersect imported.Participants
+                (Set.add imported.Scope (Set.union (Set.ofSeq imported.SourceTypes.Keys) (Set.ofSeq imported.DeclarationFacts.Keys)))
+            |> Set.toList |> List.sort
+        imported, boundedNodes
+
+    [<Fact>]
+    let ``MemoryReadOnlyArrayViewWitness enforces exact typed participant roles, ordinals, and groups`` () =
+        let callee =
+            { node 2 (SemanticKind.Intrinsic { Module = IntrinsicModule.Array; Operation = "ofArray"; Category = IntrinsicCategory.Memory; FullName = "ReadOnlyView.ofArray" }) [] with
+                Parent = Some(NodeId 1) }
+        let source = { node 3 (SemanticKind.VarRef("arr", None)) [] with Parent = Some(NodeId 1) }
+        let site = node 1 (SemanticKind.Application(NodeId 2, [ NodeId 3 ])) [ 2; 3 ]
+        let srcCarrier = ValueRepresentation.Buffer(Some 4, ValueRepresentation.Scalar u8Slot)
+        let dstCarrier = ValueRepresentation.Buffer(None, ValueRepresentation.Scalar u8Slot)
+        let expectedParticipants : Participant list =
+            [ { Node = NodeId 1; Role = ParticipantRole.Site; Ordinal = 0; Group = NodeId 1 }
+              { Node = NodeId 2; Role = ParticipantRole.ReadOnlyViewCallee; Ordinal = 0; Group = NodeId 1 }
+              { Node = NodeId 3; Role = ParticipantRole.ReadOnlyViewArraySource; Ordinal = 0; Group = NodeId 1 } ]
+        let witness : MemoryReadOnlyArrayViewWitness =
+            { Site = NodeId 1; Source = NodeId 3; SourceCarrier = srcCarrier; ResultCarrier = dstCarrier; Participants = expectedParticipants }
+        let basis = revision [ site; callee; source ]
+        let valid =
+            { basis with
+                Emission =
+                    { basis.Emission with
+                        Numeric =
+                            { basis.Emission.Numeric with
+                                OccurrenceRepresentations =
+                                    basis.Emission.Numeric.OccurrenceRepresentations
+                                        .Add(NodeId 3, Ok srcCarrier)
+                                        .Add(NodeId 1, Ok dstCarrier) }
+                        Memory =
+                            { basis.Emission.Memory with
+                                Operations = Map.ofList [ NodeId 1, MemoryWitnessOperation.ReadOnlyArrayView witness ]
+                                Required = Set.singleton (NodeId 1) } } }
+        Assert.Empty(Integrity.check valid)
+        let nodeMultiset (ps: Participant list) = ps |> List.map _.Node |> List.sort
+        let mutations =
+            [ "swapped-roles",
+              [ expectedParticipants[0]
+                { expectedParticipants[1] with Role = ParticipantRole.ReadOnlyViewArraySource }
+                { expectedParticipants[2] with Role = ParticipantRole.ReadOnlyViewCallee } ]
+              "wrong-ordinal",
+              [ expectedParticipants[0]; { expectedParticipants[1] with Ordinal = 1 }; expectedParticipants[2] ]
+              "wrong-group",
+              [ expectedParticipants[0]; expectedParticipants[1]; { expectedParticipants[2] with Group = NodeId 3 } ]
+              "reordered-list",
+              [ expectedParticipants[0]; expectedParticipants[2]; expectedParticipants[1] ] ]
+        for _, mutated in mutations do
+            Assert.Equal<NodeId list>(nodeMultiset expectedParticipants, nodeMultiset mutated)
+            let changed =
+                { valid with
+                    Emission =
+                        { valid.Emission with
+                            Memory =
+                                { valid.Emission.Memory with
+                                    Operations = Map.ofList [ NodeId 1, MemoryWitnessOperation.ReadOnlyArrayView { witness with Participants = mutated } ] } } }
+            let violation = only "Emission.Memory.Operations.ReadOnlyArrayView" (Integrity.check changed)
+            Assert.Equal(Some(NodeId 1), violation.Node)
+            Assert.Equal("The read-only array view differs from its exact source operand or descriptor carriers.", violation.Reason)
+
+    let private buildRegionWitnessFixture (placementSpaceName: string) (fullCopyPlacement: bool) (withRuntime: bool) (includeDescriptorInDeclarations: bool) (includeDescriptorInImports: bool) (extraImportDescFacts: Map<NodeId, BoundaryDeclarationFact>) =
+        let spaceType = namedType "MemorySpace"
+        let regionDescType = namedType "RegionMemoryDescriptor"
+        let scopeId = NodeId 500
+        let scopeHeader : SourceContextHeader =
+            { Identity = scopeId; Name = "Fidelity.Libc.Memory"
+              Ports = Map.ofList [ OccurrencePort.ModuleDeclaration, { Extent = 2; Stamp = "libc-mem"; Positions = Map.ofList [ 0, NodeId 610; 1, NodeId 650 ] } ] }
+        let contract : BAREWire.Descriptors.RegionMemoryDescriptor =
+            { Space = "region"; EscapeSpace = "heap"
+              Acquire = "Fidelity.Libc.Memory.mmap"; Release = "Fidelity.Libc.Memory.munmap"
+              Address = 0L; Protection = 3L; Flags = 34L; FileDescriptor = -1L; Offset = 0L
+              FailureValue = -1L; ReleaseSuccess = 0L; FailureAction = "trap" }
+        // Descriptor binding (700) -> quotation (701) -> record (702) -> fields (710..721, with unary negation on 718 & 720)
+        let descFacts =
+            [ NodeId 700, mkFact "binding" [ "linuxRegionMemory" ] [ 0I; 0I ] [ NodeId 701 ] (Some scopeId) regionDescType
+              NodeId 701, mkFact "quotation" [] [] [ NodeId 702 ] (Some(NodeId 700)) regionDescType
+              NodeId 702, mkFact "record"
+                  [ "Space"; "EscapeSpace"; "Acquire"; "Release"; "FailureAction"
+                    "Address"; "Protection"; "Flags"; "FileDescriptor"; "Offset"; "FailureValue"; "ReleaseSuccess" ]
+                  []
+                  [ NodeId 710; NodeId 711; NodeId 712; NodeId 713; NodeId 714
+                    NodeId 715; NodeId 716; NodeId 717; NodeId 718; NodeId 719; NodeId 720; NodeId 721 ]
+                  (Some(NodeId 701)) regionDescType
+              NodeId 710, mkFact "string" [ "region" ] [] [] (Some(NodeId 702)) unitType
+              NodeId 711, mkFact "string" [ "heap" ] [] [] (Some(NodeId 702)) unitType
+              NodeId 712, mkFact "string" [ "Fidelity.Libc.Memory.mmap" ] [] [] (Some(NodeId 702)) unitType
+              NodeId 713, mkFact "string" [ "Fidelity.Libc.Memory.munmap" ] [] [] (Some(NodeId 702)) unitType
+              NodeId 714, mkFact "string" [ "trap" ] [] [] (Some(NodeId 702)) unitType
+              NodeId 715, mkFact "integer" [ "int64" ] [ 0I ] [] (Some(NodeId 702)) i64Type
+              NodeId 716, mkFact "integer" [ "int64" ] [ 3I ] [] (Some(NodeId 702)) i64Type
+              NodeId 717, mkFact "integer" [ "int64" ] [ 34I ] [] (Some(NodeId 702)) i64Type
+              NodeId 718, mkFact "application" [] [] [ NodeId 722; NodeId 723 ] (Some(NodeId 702)) i64Type
+              NodeId 722, mkFact "intrinsic" [ "Operators"; "op_UnaryNegation" ] [] [] (Some(NodeId 718)) unitType
+              NodeId 723, mkFact "integer" [ "int64" ] [ 1I ] [] (Some(NodeId 718)) i64Type
+              NodeId 719, mkFact "integer" [ "int64" ] [ 0I ] [] (Some(NodeId 702)) i64Type
+              NodeId 720, mkFact "application" [] [] [ NodeId 724; NodeId 725 ] (Some(NodeId 702)) i64Type
+              NodeId 724, mkFact "intrinsic" [ "Operators"; "op_UnaryNegation" ] [] [] (Some(NodeId 720)) unitType
+              NodeId 725, mkFact "integer" [ "int64" ] [ 1I ] [] (Some(NodeId 720)) i64Type
+              NodeId 721, mkFact "integer" [ "int64" ] [ 0I ] [] (Some(NodeId 702)) i64Type ]
+            |> Map.ofList
+        let importExtraFacts =
+            let baseExtra = if includeDescriptorInImports then descFacts else Map.empty
+            Map.fold (fun acc k v -> Map.add k v acc) baseExtra extraImportDescFacts
+        let acquireImport, acquireNodes = mkImport scopeId (NodeId 610) (NodeId 620) "mmap" (Some(NodeId 999)) importExtraFacts
+        let releaseImport, releaseNodes = mkImport scopeId (NodeId 650) (NodeId 660) "munmap" (Some(NodeId 998)) importExtraFacts
+        let descriptorNodes =
+            [ 700; 701; 702; 710; 711; 712; 713; 714; 715; 716; 717; 718; 719; 720; 721 ] |> List.map NodeId
+        // Allocation placement at NodeId 750 (plain record or full copy of base record at NodeId 740)
+        let placementFacts =
+            let baseRecord =
+                [ NodeId 740, mkFact "record" [ "Name"; "Kind"; "Access" ] [] [ NodeId 741; NodeId 742; NodeId 743 ] None spaceType
+                  NodeId 741, mkFact "string" [ "arena" ] [] [] (Some(NodeId 740)) unitType
+                  NodeId 742, mkFact "string" [ "region" ] [] [] (Some(NodeId 740)) unitType
+                  NodeId 743, mkFact "string" [ "rw" ] [] [] (Some(NodeId 740)) unitType ]
+            let placementRefs =
+                if fullCopyPlacement then [ NodeId 751; NodeId 752; NodeId 753; NodeId 740 ]
+                else [ NodeId 751; NodeId 752; NodeId 753 ]
+            let ownRecord =
+                [ NodeId 750, mkFact "record" [ "Name"; "Kind"; "Access" ] [] placementRefs None spaceType
+                  NodeId 751, mkFact "string" [ placementSpaceName ] [] [] (Some(NodeId 750)) unitType
+                  NodeId 752, mkFact "string" [ "region" ] [] [] (Some(NodeId 750)) unitType
+                  NodeId 753, mkFact "string" [ "rw" ] [] [] (Some(NodeId 750)) unitType ]
+            (if fullCopyPlacement then baseRecord @ ownRecord else ownRecord) |> Map.ofList
+        let declarations =
+            if withRuntime || includeDescriptorInDeclarations then Map.fold (fun acc k v -> Map.add k v acc) placementFacts descFacts
+            else placementFacts
+
+        let intrinsicNode id fullName op =
+            node id (SemanticKind.Intrinsic { Module = IntrinsicModule.Arena; Operation = op; Category = IntrinsicCategory.Memory; FullName = fullName }) []
+        // Nodes:
+        // 10 = Region.create (callee 11, arg 12)
+        // 20 = Region.copyTo (callee 21, source 22, regionRef 23, count 24)
+        // 30 = Region.release (callee 31, regionRef 32)
+        // 40 = scope exit / lifetime scope node
+        let n11 = { intrinsicNode 11 "Region.create" "create" with Parent = Some(NodeId 10) }
+        let n12 = { node 12 (SemanticKind.Literal(NativeLiteral.Int(64L, NTUKind.NTUint(NTUWidth.Fixed 64)))) [] with Parent = Some(NodeId 10) }
+        let n10 = node 10 (SemanticKind.Application(NodeId 11, [ NodeId 12 ])) [ 11; 12 ]
+        let n21 = { intrinsicNode 21 "Region.copyTo" "copyTo" with Parent = Some(NodeId 20) }
+        let n22 = { node 22 (SemanticKind.VarRef("srcBuf", None)) [] with Parent = Some(NodeId 20) }
+        let n23 = { node 23 (SemanticKind.VarRef("reg", None)) [] with Parent = Some(NodeId 20) }
+        let n24 = { node 24 (SemanticKind.Literal(NativeLiteral.Int(8L, NTUKind.NTUint(NTUWidth.Fixed 64)))) [] with Parent = Some(NodeId 20) }
+        let n20 = node 20 (SemanticKind.Application(NodeId 21, [ NodeId 22; NodeId 23; NodeId 24 ])) [ 21; 22; 23; 24 ]
+        let n31 = { intrinsicNode 31 "Region.release" "release" with Parent = Some(NodeId 30) }
+        let n32 = { node 32 (SemanticKind.VarRef("reg", None)) [] with Parent = Some(NodeId 30) }
+        let n30 = node 30 (SemanticKind.Application(NodeId 31, [ NodeId 32 ])) [ 31; 32 ]
+        let n40 = node 40 (SemanticKind.Sequential [ NodeId 10; NodeId 20; NodeId 30 ]) [ 10; 20; 30 ]
+
+        let ownerObligationId = NodeId 800
+        let copyEscapeObligationId = NodeId 801
+        let copyLayoutObligationId = NodeId 802
+        let copyCapObligationId = NodeId 803
+        let mkClaim id kind body : ObligationInfo =
+            { Id = id; Kind = kind; Logic = "QF_LIA"; Statement = id; Source = "contract-test.clef:1:0"; Refs = []; Body = body }
+        let ownerClaim = mkClaim "reg_owner_cap" "region-capacity" (ObligationBody.CapacityFits(64L, 64L))
+        let copyEscapeClaim = mkClaim "reg_copy_escape" "region-escape" (ObligationBody.CapacityFits(8L, 64L))
+        let copyLayoutClaim = mkClaim "reg_copy_layout" "memory-region_layout" (ObligationBody.ContinuationLayout([ 0, 8, 8 ], 8, 8))
+        let copyCapClaim = mkClaim "reg_copy_cap" "memory-region_capacity" (ObligationBody.CapacityFits(8L, 64L))
+
+        let ownerParticipants : Participant list =
+            [ { Node = NodeId 10; Role = ParticipantRole.Site; Ordinal = 0; Group = NodeId 10 } ]
+        let regionAlloc : RegionAllocation =
+            { Region = NodeId 10; SpacePlacement = NodeId 750; ByteExtent = 64L; Capacity = 64L; Alignment = 8
+              LifetimeScope = NodeId 40; LifetimeDepth = 1; AllocatedValues = [ NodeId 20 ]
+              ScopeExitPaths = [ NodeId 40 ]; ScopeExitReleases = [ NodeId 40, NodeId 30 ]
+              Obligations = [ ownerObligationId ]; Participants = ownerParticipants }
+        let copyEndpoint : RegionCopyEndpoint =
+            { Site = NodeId 20; Kind = RegionCopyKind.CopyTo; EscapingValue = NodeId 22
+              SourceRegion = NodeId 10; SourceView = NodeId 22
+              SourceByteExtent = 8L; SourceCapacity = 64L; SourceAlignment = 8
+              SourceLifetimeScope = NodeId 40; SourceLifetimeDepth = 2
+              DestinationRegion = Some(NodeId 10); DestinationStorage = NodeId 20
+              DestinationByteExtent = 8L; DestinationCapacity = 64L; DestinationAlignment = 8
+              DestinationLifetimeScope = NodeId 40; DestinationLifetimeDepth = 1
+              EscapeDischargeObligation = copyEscapeObligationId; Returned = None
+              Participants = [ { Node = NodeId 20; Role = ParticipantRole.Site; Ordinal = 0; Group = NodeId 20 } ] }
+        let runtimeOpt : MemoryRegionRuntime option =
+            if not withRuntime then None
+            else
+                Some
+                    { Declaration = NodeId 702; Acquire = NodeId 620; Release = NodeId 660; Contract = contract
+                      Participants =
+                        (descriptorNodes |> List.mapi (fun i id -> { Node = id; Role = ParticipantRole.RegionRuntimeDescriptor; Ordinal = i; Group = NodeId 702 }))
+                        @ (acquireNodes |> List.mapi (fun i id -> { Node = id; Role = ParticipantRole.RegionRuntimeAcquire; Ordinal = i; Group = NodeId 620 }))
+                        @ (releaseNodes |> List.mapi (fun i id -> { Node = id; Role = ParticipantRole.RegionRuntimeRelease; Ordinal = i; Group = NodeId 660 })) }
+        let atSite role ordinal id : Participant = { Node = id; Role = role; Ordinal = ordinal; Group = NodeId 20 }
+        let obligations = [ copyLayoutObligationId; copyCapObligationId; ownerObligationId; copyEscapeObligationId ]
+        let witness : MemoryRegionWitness =
+            { Site = NodeId 20; Region = NodeId 10; Kind = MemoryRegionKind.CopyTo
+              Operand = Some(NodeId 23); Source = Some(NodeId 22); Count = Some(NodeId 24)
+              Element = u8Slot; ElementBytes = 1; Length = 8; Offset = 0L; Capacity = 64L; Alignment = 8
+              Space = NodeId 750; Runtime = runtimeOpt; CopyOwner = None
+              Declarations = declarations; Obligations = obligations
+              Participants =
+                [ atSite ParticipantRole.Site 0 (NodeId 20)
+                  atSite ParticipantRole.RegionOwner 0 (NodeId 10)
+                  atSite ParticipantRole.RegionAllocationSpace 0 (NodeId 750) ]
+                @ ownerParticipants
+                @ [ atSite ParticipantRole.RegionCopySource 0 (NodeId 22)
+                    atSite ParticipantRole.RegionHandleOperand 1 (NodeId 23)
+                    atSite ParticipantRole.RegionElementCount 2 (NodeId 24) ]
+                @ [ atSite ParticipantRole.RegionStorageSpace 0 (NodeId 750) ]
+                @ (declarations |> Map.toList |> List.map (fst >> atSite ParticipantRole.RegionDeclaration 0))
+                @ (obligations |> List.mapi (atSite ParticipantRole.RegionProof)) }
+        let countCarrier : ScalarCarrier =
+            { Site = NodeId 24; Slot = SettledSlot.Integer(64, None); Range = ValueRange.Bounded(8I, 8I)
+              Representation = None; Declaration = None; SourceType = i64Type; Obligations = []; Participants = Set.empty }
+        let basis = revision [ n40; n10; n11; n12; n20; n21; n22; n23; n24; n30; n31; n32 ]
+        let rev =
+            { basis with
+                CurrentClaims =
+                    Map.ofList
+                        [ ownerObligationId, ownerClaim
+                          copyEscapeObligationId, copyEscapeClaim
+                          copyLayoutObligationId, copyLayoutClaim
+                          copyCapObligationId, copyCapClaim ]
+                Obligations = [ ownerClaim; copyEscapeClaim; copyLayoutClaim; copyCapClaim ]
+                ObligationSources =
+                    Map.ofList
+                        [ ownerObligationId, [[ NodeId 10 ]]
+                          copyEscapeObligationId, [[ NodeId 20 ]]
+                          copyLayoutObligationId, [[ NodeId 20 ]]
+                          copyCapObligationId, [[ NodeId 20 ]] ]
+                Codata =
+                    { basis.Codata with
+                        RegionAllocations = Map.ofList [ NodeId 10, regionAlloc ]
+                        RegionCopyEndpoints = Map.ofList [ NodeId 20, copyEndpoint ] }
+                SourceReadings =
+                    { basis.SourceReadings with
+                        ContextHeaders = basis.SourceReadings.ContextHeaders.Add(scopeId, scopeHeader)
+                        Contexts = basis.SourceReadings.Contexts.Add(scopeId, [[]])
+                        Ports = basis.SourceReadings.Ports.Add((scopeId, OccurrencePort.ModuleDeclaration), scopeHeader.Ports[OccurrencePort.ModuleDeclaration]) }
+                Emission =
+                    { basis.Emission with
+                        Boundary =
+                            { basis.Emission.Boundary with
+                                Imports = Map.ofList [ NodeId 620, acquireImport; NodeId 660, releaseImport ]
+                                ByScope = Map.ofList [ scopeId, [ NodeId 620; NodeId 660 ] ] }
+                        Numeric =
+                            { basis.Emission.Numeric with
+                                Values = Map.ofList [ NodeId 24, countCarrier ]
+                                Elements = Map.ofList [ NodeId 20, u8Slot ] }
+                        Memory =
+                            { basis.Emission.Memory with
+                                Operations = Map.ofList [ NodeId 20, MemoryWitnessOperation.Region witness ]
+                                Required = Set.singleton (NodeId 20) } } }
+        rev, witness
+
+    let private regionDefects (rev: Revision) =
+        Integrity.check rev |> List.filter (fun v -> v.Part = "Emission.Memory.Operations.Region" && v.Node = Some(NodeId 20))
+
+    let private withRegionWitness (rev: Revision) (witness: MemoryRegionWitness) =
+        { rev with
+            Emission =
+                { rev.Emission with
+                    Memory =
+                        { rev.Emission.Memory with
+                            Operations = rev.Emission.Memory.Operations.Add(witness.Site, MemoryWitnessOperation.Region witness) } } }
+
+    [<Fact>]
+    let ``MemoryRegionWitness and MemoryRegionRuntime admit plain placement, full-copy placement, and legitimate Runtime=None while refusing withdrawal`` () =
+        let plainRev, plainCopy = buildRegionWitnessFixture "region" false true true true Map.empty
+        Assert.Empty(regionDefects plainRev)
+        let copyRev, _ = buildRegionWitnessFixture "region" true true true true Map.empty
+        Assert.Empty(regionDefects copyRev)
+
+        // Positive control (#11623 two-declaration control): imports hold BOTH "region" and "arena" descriptors on mmap/munmap,
+        // while this allocation selects "region" and retains only the "region" descriptor locally.
+        let arenaDescType = namedType "RegionMemoryDescriptor"
+        let arenaExtraDescFacts =
+            [ NodeId 900, mkFact "record"
+                  [ "Space"; "EscapeSpace"; "Acquire"; "Release"; "FailureAction"
+                    "Address"; "Protection"; "Flags"; "FileDescriptor"; "Offset"; "FailureValue"; "ReleaseSuccess" ]
+                  []
+                  [ NodeId 910; NodeId 711; NodeId 712; NodeId 713; NodeId 714
+                    NodeId 715; NodeId 716; NodeId 717; NodeId 718; NodeId 719; NodeId 720; NodeId 721 ]
+                  None arenaDescType
+              NodeId 910, mkFact "string" [ "arena" ] [] [] (Some(NodeId 900)) unitType ]
+            |> Map.ofList
+        let twoDeclRev, _ = buildRegionWitnessFixture "region" false true true true arenaExtraDescFacts
+        Assert.Empty(regionDefects twoDeclRev)
+
+        // Positive controls (#11616 legitimate Runtime = None absence): placement Name = "arena" has no "arena" runtime descriptor
+        // (without descriptor, with unrelated "region" descriptor in row, and with unrelated "region" descriptor in mmap/munmap imports).
+        let arenaNoRuntimeRev, _ = buildRegionWitnessFixture "arena" false false false false Map.empty
+        Assert.Empty(regionDefects arenaNoRuntimeRev)
+        let arenaWithUnrelatedDescRev, _ = buildRegionWitnessFixture "arena" false false true true Map.empty
+        Assert.Empty(regionDefects arenaWithUnrelatedDescRev)
+
+        // Exact-reason negative control 1 (Runtime = None withdrawal): placement Name = "region" with held "region" descriptor in Declarations.
+        let withdrawnInRowRev, withdrawnWitness = buildRegionWitnessFixture "region" false false true false Map.empty
+        Assert.Contains(regionDefects withdrawnInRowRev, fun v ->
+            v.Reason = "Region runtime was withdrawn while its allocation placement matches a declared region runtime.")
+
+        // Exact-reason negative control 2 (Runtime = None withdrawal across sibling operations): this row strips descFacts
+        // and sets Runtime = None while a sibling MemoryRegionWitness row in the revision declares Runtime for Space = "region".
+        let strippedNoImportDescRev, strippedNoImportDescWitness = buildRegionWitnessFixture "region" false false false false Map.empty
+        let siblingWithRuntime = { plainCopy with Site = NodeId 10 }
+        let withdrawnSiblingRev =
+            { strippedNoImportDescRev with
+                Emission =
+                    { strippedNoImportDescRev.Emission with
+                        Memory =
+                            { strippedNoImportDescRev.Emission.Memory with
+                                Operations =
+                                    strippedNoImportDescRev.Emission.Memory.Operations
+                                        .Add(NodeId 10, MemoryWitnessOperation.Region siblingWithRuntime)
+                                        .Add(NodeId 20, MemoryWitnessOperation.Region strippedNoImportDescWitness) } } }
+        Assert.Contains(regionDefects withdrawnSiblingRev, fun v ->
+            v.Reason = "Region runtime was withdrawn while its allocation placement matches a declared region runtime.")
+
+        // Exact-reason negative control 3 (Lens 2 B1 / #11606 coordinated single-row withdrawal with NO sibling row):
+        // Runtime and local descFacts are stripped from the sole region row, while mmap/munmap Boundary.Imports retain the "region" descriptor.
+        let strippedAloneRev, strippedAloneWitness = buildRegionWitnessFixture "region" false false false true Map.empty
+        Assert.Contains(regionDefects strippedAloneRev, fun v ->
+            v.Reason = "Region runtime was withdrawn while its allocation placement matches a declared region runtime.")
+
+        // Exact-reason negative control 4 (Lens 1 M1 all-row coordinated withdrawal): BOTH region operations (Create at 10 and CopyTo at 20)
+        // strip Runtime + local descFacts simultaneously, while mmap/munmap Boundary.Imports retain the "region" descriptor -> BOTH sites refused.
+        let createLayoutId, createCapId = NodeId 804, NodeId 805
+        let createLayoutClaim : ObligationInfo =
+            { Id = "reg_create_layout"; Kind = "memory-region_layout"; Logic = "QF_LIA"; Statement = "layout"; Source = "contract-test.clef:1:0"; Refs = []
+              Body = ObligationBody.ContinuationLayout([ 0, 64, 8 ], 64, 8) }
+        let createCapClaim : ObligationInfo =
+            { Id = "reg_create_cap"; Kind = "memory-region_capacity"; Logic = "QF_LIA"; Statement = "cap"; Source = "contract-test.clef:1:0"; Refs = []
+              Body = ObligationBody.CapacityFits(64L, 64L) }
+        let createObs = [ createLayoutId; createCapId; NodeId 800 ]
+        let atCreate role ordinal id : Participant = { Node = id; Role = role; Ordinal = ordinal; Group = NodeId 10 }
+        let createWithdrawn : MemoryRegionWitness =
+            { Site = NodeId 10; Region = NodeId 10; Kind = MemoryRegionKind.Create
+              Operand = None; Source = None; Count = None
+              Element = u8Slot; ElementBytes = 1; Length = 64; Offset = 0L; Capacity = 64L; Alignment = 8
+              Space = NodeId 750; Runtime = None; CopyOwner = None
+              Declarations = strippedAloneWitness.Declarations; Obligations = createObs
+              Participants =
+                [ atCreate ParticipantRole.Site 0 (NodeId 10)
+                  atCreate ParticipantRole.RegionOwner 0 (NodeId 10)
+                  atCreate ParticipantRole.RegionAllocationSpace 0 (NodeId 750)
+                  { Node = NodeId 10; Role = ParticipantRole.Site; Ordinal = 0; Group = NodeId 10 }
+                  atCreate ParticipantRole.RegionStorageSpace 0 (NodeId 750) ]
+                @ (strippedAloneWitness.Declarations |> Map.toList |> List.map (fst >> atCreate ParticipantRole.RegionDeclaration 0))
+                @ (createObs |> List.mapi (atCreate ParticipantRole.RegionProof)) }
+        let allWithdrawnRev =
+            { strippedAloneRev with
+                CurrentClaims = strippedAloneRev.CurrentClaims.Add(createLayoutId, createLayoutClaim).Add(createCapId, createCapClaim)
+                Obligations = strippedAloneRev.Obligations @ [ createLayoutClaim; createCapClaim ]
+                ObligationSources = strippedAloneRev.ObligationSources.Add(createLayoutId, [[ NodeId 10 ]]).Add(createCapId, [[ NodeId 10 ]])
+                Emission =
+                    { strippedAloneRev.Emission with
+                        Memory =
+                            { strippedAloneRev.Emission.Memory with
+                                Operations = strippedAloneRev.Emission.Memory.Operations.Add(NodeId 10, MemoryWitnessOperation.Region createWithdrawn)
+                                Required = strippedAloneRev.Emission.Memory.Required.Add(NodeId 10) } } }
+        let allWithdrawnDefects =
+            Integrity.check allWithdrawnRev
+            |> List.filter (fun v ->
+                v.Part = "Emission.Memory.Operations.Region"
+                && v.Reason = "Region runtime was withdrawn while its allocation placement matches a declared region runtime.")
+        Assert.Equal<NodeId list>([ NodeId 10; NodeId 20 ], allWithdrawnDefects |> List.choose _.Node |> List.sort)
+
+        // Fault-injection negative control 1 (Lens 2 B1): removing ONLY the "region" descriptor facts from the held boundary imports
+        // on strippedAloneRev flips the withdrawal refusal to 0 defects, proving the import-descriptor join is the discriminator.
+        let importsWithoutDesc =
+            strippedAloneRev.Emission.Boundary.Imports
+            |> Map.map (fun _ imp ->
+                let trimmedFacts = imp.DeclarationFacts |> Map.filter (fun k _ -> NodeId.value k < 700 || NodeId.value k > 725)
+                { imp with DeclarationFacts = trimmedFacts; Participants = imp.Participants |> Set.filter (fun k -> NodeId.value k < 700 || NodeId.value k > 725) })
+        let faultRemovedImportDesc =
+            { strippedAloneRev with
+                Emission = { strippedAloneRev.Emission with Boundary = { strippedAloneRev.Emission.Boundary with Imports = importsWithoutDesc } } }
+        Assert.Empty(regionDefects faultRemovedImportDesc)
+
+        // Fault-injection negative control 2: corrupting SpacePlacement into a cycle while Runtime = None cannot evade
+        // validation — Integrity refuses with the placement Name diagnostic instead of admitting Runtime = None.
+        let cyclicNoRuntimeDecls =
+            withdrawnWitness.Declarations.Add(NodeId 750, { withdrawnWitness.Declarations[NodeId 750] with References = [ NodeId 751; NodeId 752; NodeId 753; NodeId 750 ] })
+        Assert.Contains(regionDefects (withRegionWitness withdrawnInRowRev { withdrawnWitness with Declarations = cyclicNoRuntimeDecls }), fun v ->
+            v.Reason = "Region runtime space does not match a unique immutable allocation placement Name.")
+
+    [<Fact>]
+    let ``MemoryRegionWitness refuses role/ordinal/group swaps, forged CopyOwner, and reordered obligations`` () =
+        let rev, copy = buildRegionWitnessFixture "region" false true true true Map.empty
+        let dest = copy.Participants |> List.filter (fun p -> p.Role = ParticipantRole.RegionHandleOperand) |> Assert.Single
+        let src = copy.Participants |> List.filter (fun p -> p.Role = ParticipantRole.RegionCopySource) |> Assert.Single
+        let nodeMultiset (ps: Participant list) = ps |> List.map _.Node |> List.sort
+        let participantMutations =
+            [ "operand-ordinal", (fun p -> if p = dest then { p with Ordinal = 0 } else p)
+              "operand-group", (fun p -> if p = dest then { p with Group = dest.Node } else p)
+              "swapped-port-roles", (fun p -> if p = dest then { p with Role = src.Role } elif p = src then { p with Role = dest.Role } else p)
+              "proof-ordinals", (fun p -> if p.Role = ParticipantRole.RegionProof && p.Ordinal < 2 then { p with Ordinal = 1 - p.Ordinal } else p) ]
+        for _, mutate in participantMutations do
+            let changed = List.map mutate copy.Participants
+            Assert.Equal<NodeId list>(nodeMultiset copy.Participants, nodeMultiset changed)
+            let defects = regionDefects (withRegionWitness rev { copy with Participants = changed })
+            Assert.Contains(defects, fun v -> v.Reason = "Region participants differ from the reached source ports, ownership groups or ordered obligations.")
+
+        // Forged CopyOwner on CopyTo (same NodeId set)
+        let forgedCopyOwner = { Node = copy.Site; Role = ParticipantRole.RegionCopyOwner; Ordinal = 0; Group = copy.Site }
+        let forgedRows = copy.Participants |> List.collect (fun p -> if p.Role = ParticipantRole.RegionStorageSpace then [ p; forgedCopyOwner ] else [ p ])
+        let forgedDefects = regionDefects (withRegionWitness rev { copy with CopyOwner = Some copy.Site; Participants = forgedRows })
+        Assert.Contains(forgedDefects, fun v -> v.Reason = "Region memory operands differ from their exact source application.")
+
+        // Swapped Obligations order with coherent RegionProof ordinals
+        let swappedClaims =
+            match copy.Obligations with layout :: cap :: rest -> cap :: layout :: rest | _ -> failwith "Missing obligations."
+        let coherentProofs =
+            copy.Participants |> List.map (fun p -> if p.Role = ParticipantRole.RegionProof then { p with Node = swappedClaims[p.Ordinal] } else p)
+        Assert.Equal<NodeId list>(nodeMultiset copy.Participants, nodeMultiset coherentProofs)
+        let orderDefects = regionDefects (withRegionWitness rev { copy with Obligations = swappedClaims; Participants = coherentProofs })
+        Assert.Contains(orderDefects, fun v -> v.Reason = "Region storage lacks its exact ordered layout, capacity or source obligations.")
+
+    [<Fact>]
+    let ``MemoryRegionRuntime enforces typed runtime groups, import qualification, and placement Name invariants`` () =
+        let plainRev, plainCopy = buildRegionWitnessFixture "region" false true true true Map.empty
+        let runtime = plainCopy.Runtime.Value
+        let nodeMultiset (ps: Participant list) = ps |> List.map _.Node |> List.sort
+
+        // 1. Swapped Acquire and Release (even with coherent participants) -> import declaration refusal
+        let swappedGroups =
+            runtime.Participants |> List.map (fun p ->
+                match p.Role with
+                | ParticipantRole.RegionRuntimeAcquire -> { p with Role = ParticipantRole.RegionRuntimeRelease }
+                | ParticipantRole.RegionRuntimeRelease -> { p with Role = ParticipantRole.RegionRuntimeAcquire }
+                | _ -> p)
+        let swappedRuntime = { runtime with Acquire = runtime.Release; Release = runtime.Acquire; Participants = swappedGroups }
+        Assert.Contains(regionDefects (withRegionWitness plainRev { plainCopy with Runtime = Some swappedRuntime }), fun v ->
+            v.Reason = "Region runtime lost its exact generated import declarations.")
+
+        // 2. Same import used for Acquire and Release
+        let sameImport = { runtime with Release = runtime.Acquire }
+        Assert.Contains(regionDefects (withRegionWitness plainRev { plainCopy with Runtime = Some sameImport }), fun v ->
+            v.Reason = "Region runtime lost its exact generated import declarations.")
+
+        // 3. Same-ID multiset role/group/ordinal corruption in runtime.Participants
+        let firstAcq = runtime.Participants |> List.find (fun p -> p.Role = ParticipantRole.RegionRuntimeAcquire)
+        let reassignedRole = runtime.Participants |> List.map (fun p -> if p = firstAcq then { p with Role = ParticipantRole.RegionRuntimeDescriptor } else p)
+        Assert.Equal<NodeId list>(nodeMultiset runtime.Participants, nodeMultiset reassignedRole)
+        Assert.Contains(regionDefects (withRegionWitness plainRev { plainCopy with Runtime = Some { runtime with Participants = reassignedRole } }), fun v ->
+            v.Reason = "Region runtime participants differ from the immutable descriptor and bounded acquire or release imports.")
+
+        // 4. Synthetic off-body BoundaryDomain node injected into runtime.Participants (PSG #40#11578)
+        let withSynthetic =
+            runtime.Participants @ [ { Node = NodeId 999; Role = ParticipantRole.RegionRuntimeAcquire; Ordinal = 99; Group = runtime.Acquire } ]
+        Assert.Contains(regionDefects (withRegionWitness plainRev { plainCopy with Runtime = Some { runtime with Participants = withSynthetic } }), fun v ->
+            v.Reason = "Region runtime participants differ from the immutable descriptor and bounded acquire or release imports.")
+
+        // 5. Plain placement Name mismatch ("region" -> "arena")
+        let badPlainName = plainCopy.Declarations.Add(NodeId 751, { plainCopy.Declarations[NodeId 751] with Text = [ "arena" ] })
+        Assert.Contains(regionDefects (withRegionWitness plainRev { plainCopy with Declarations = badPlainName }), fun v ->
+            v.Reason = "Region runtime space does not match a unique immutable allocation placement Name.")
+
+        // 6. Placement record with non-empty Numbers ([0I] and [1I])
+        for badNumbers in [ [ 0I ]; [ 1I ] ] do
+            let badNumDecls = plainCopy.Declarations.Add(NodeId 750, { plainCopy.Declarations[NodeId 750] with Numbers = badNumbers })
+            Assert.Contains(regionDefects (withRegionWitness plainRev { plainCopy with Declarations = badNumDecls }), fun v ->
+                v.Reason = "Region runtime space does not match a unique immutable allocation placement Name.")
+
+        // 7. Full-copy placement explicit Name mismatch, cyclic copy base, mismatched base type, and mismatched field-name set
+        let copyRev, fullCopy = buildRegionWitnessFixture "region" true true true true Map.empty
+        let badCopyName = fullCopy.Declarations.Add(NodeId 751, { fullCopy.Declarations[NodeId 751] with Text = [ "arena" ] })
+        Assert.Contains(regionDefects (withRegionWitness copyRev { fullCopy with Declarations = badCopyName }), fun v ->
+            v.Reason = "Region runtime space does not match a unique immutable allocation placement Name.")
+
+        // Fault-injection cycle: redirect trailing copy-base reference from NodeId 740 to placement NodeId 750
+        let cyclicCopy =
+            fullCopy.Declarations.Add(NodeId 750, { fullCopy.Declarations[NodeId 750] with References = [ NodeId 751; NodeId 752; NodeId 753; NodeId 750 ] })
+        Assert.Contains(regionDefects (withRegionWitness copyRev { fullCopy with Declarations = cyclicCopy }), fun v ->
+            v.Reason = "Region runtime space does not match a unique immutable allocation placement Name.")
+
+        // Mismatched copy-base SourceType
+        let wrongBaseType =
+            fullCopy.Declarations.Add(NodeId 740, { fullCopy.Declarations[NodeId 740] with SourceType = namedType "OtherSpace" })
+        Assert.Contains(regionDefects (withRegionWitness copyRev { fullCopy with Declarations = wrongBaseType }), fun v ->
+            v.Reason = "Region runtime space does not match a unique immutable allocation placement Name.")
+
+        // Mismatched copy-base field-name set
+        let wrongBaseFields =
+            fullCopy.Declarations.Add(NodeId 740, { fullCopy.Declarations[NodeId 740] with Text = [ "Name"; "Kind"; "Other" ] })
+        Assert.Contains(regionDefects (withRegionWitness copyRev { fullCopy with Declarations = wrongBaseFields }), fun v ->
+            v.Reason = "Region runtime space does not match a unique immutable allocation placement Name.")
+
+        // Duplicate field names on placement record
+        let dupFields =
+            plainCopy.Declarations.Add(NodeId 750, { plainCopy.Declarations[NodeId 750] with Text = [ "Name"; "Name"; "Access" ] })
+        Assert.Contains(regionDefects (withRegionWitness plainRev { plainCopy with Declarations = dupFields }), fun v ->
+            v.Reason = "Region runtime space does not match a unique immutable allocation placement Name.")

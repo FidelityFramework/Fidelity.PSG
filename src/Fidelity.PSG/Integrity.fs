@@ -231,7 +231,10 @@ module Integrity =
         |> Map.toList
         |> List.filter (fun (_, info) ->
             match info.Body with
-            | ObligationBody.StorageReservation _ | ObligationBody.ViewContainment _ | ObligationBody.NulSentinel _ -> true
+            | ObligationBody.StorageReservation _
+            | ObligationBody.ViewContainment _
+            | ObligationBody.MaterializedNulSentinel _
+            | ObligationBody.OmittedNulSentinel -> true
             | _ -> false)
         |> List.collect (fun (id, _) -> revision.ObligationSources.TryFind id |> Option.toList |> List.concat |> List.concat)
 
@@ -418,7 +421,112 @@ module Integrity =
                     | _ ->
                         Some (violation "StaticStringPool.Entries" literal
                                 (sprintf "Pool entry %d lists node %d, whose storage row does not name the entry." ordinal (NodeId.value literal)))))
-        named @ listed
+        let legacySentinels =
+            revision.CurrentClaims |> Map.toList |> List.choose (fun (claim, info) ->
+                match info.Body with
+                | ObligationBody.NulSentinel _ ->
+                    Some (violation "CurrentClaims.LiteralSentinel" claim "Legacy NulSentinel claim lacks checked storage entry, offset, and observed byte.")
+                | _ -> None)
+        let sentinelClaims =
+            revision.CurrentClaims |> Map.toList |> List.choose (fun (claim, info) ->
+                match info.Body with
+                | ObligationBody.MaterializedNulSentinel (entry, offset, observedEntry, observedOffset, observedByte) ->
+                    Some (claim, Some (entry, offset, observedEntry, observedOffset, observedByte))
+                | ObligationBody.OmittedNulSentinel -> Some (claim, None)
+                | _ -> None)
+        let sentinels =
+            if sentinelClaims.IsEmpty then [] else
+            let poolBytes = revision.StaticStringPool |> Option.map (fun pool -> Array.ofList pool.Bytes) |> Option.defaultValue [||]
+            let poolEntries = Array.ofList entries
+            let storedTexts = entries |> List.map _.Content |> Set.ofList
+            let entryFile =
+                match revision.DeclarationRoots with
+                | (entryId, _) :: _ -> revision.Nodes.TryFind entryId |> Option.map (fun n -> n.Range.File) |> Option.defaultValue ""
+                | [] -> ""
+            let sourceKey id =
+                let n = revision.Nodes[id]
+                (if n.Range.File = entryFile then 0 else 1), n.Range.File, n.Range.Start.Line, n.Range.Start.Column, id
+            let layoutKey id =
+                let n = revision.Nodes[id]
+                n.Range.File, n.Range.Start.Line, n.Range.Start.Column, id
+            let literalText occurrence =
+                match revision.Nodes.TryFind occurrence with
+                | Some { IsReachable = true; Kind = SemanticKind.Literal (NativeLiteral.String text) } -> Some text
+                | _ -> None
+            sentinelClaims |> List.choose (fun (claim, observation) ->
+                let reject reason = Some (violation "CurrentClaims.LiteralSentinel" claim reason)
+                match revision.ObligationSources.TryFind claim with
+                | Some [head :: _ as sources] when (Set.ofList sources).Count = sources.Length ->
+                    match literalText head with
+                    | Some text when sources |> List.forall (fun occurrence -> literalText occurrence = Some text) ->
+                        if sources <> (sources |> List.sortBy sourceKey) then
+                            reject "The claim has no exact ordered literal source group."
+                        else
+                        let rows = sources |> List.map (fun occurrence -> occurrence, revision.LiteralStorage.TryFind occurrence)
+                        let available (_, row) =
+                            match row with
+                            | Some (LiteralStorage.Materialized _)
+                            | Some (LiteralStorage.NotMaterialized (StoragePremise.Established (_ :: _))) -> true
+                            | _ -> false
+                        let materialized =
+                            rows |> List.choose (fun (occurrence, row) ->
+                                match row with
+                                | Some (LiteralStorage.Materialized entry) -> Some (occurrence, entry)
+                                | _ -> None)
+                        if not (List.forall available rows) then
+                            reject "The claim names a literal without materialized storage or an established omission."
+                        else
+                            match observation, materialized, revision.StaticStringPool with
+                            | None, [], _ when not (storedTexts.Contains text) -> None
+                            | None, _, _ -> reject "An omitted sentinel names text with materialized storage."
+                            | Some (ordinal, relative, observedEntry, observedOffset, observedByte), _ :: _, Some _
+                                when ordinal >= 0 && ordinal < poolEntries.Length ->
+                                let entry = poolEntries[ordinal]
+                                let expectedEntryIds = materialized |> List.map fst |> List.sortBy layoutKey
+                                if entry.Content <> text || entry.NodeIds <> expectedEntryIds ||
+                                   (materialized |> List.exists (snd >> (<>) ordinal)) then
+                                    reject "The named pool entry differs from the materialized literal occurrences."
+                                elif relative <> entry.Length || relative < 0 || relative >= entry.StorageLength ||
+                                     entry.Offset < 0 || entry.Offset > poolBytes.Length || relative >= poolBytes.Length - entry.Offset then
+                                    reject "The claimed offset does not name the terminator of the checked pool entry."
+                                elif observedEntry <> ordinal then
+                                    reject "The observed pool entry differs from the materialized literal entry."
+                                elif observedOffset <> relative then
+                                    reject "The observed pool offset differs from the claimed terminator offset."
+                                elif poolBytes[poolEntries[observedEntry].Offset + observedOffset] <> observedByte then
+                                    reject "The claimed byte differs from the byte at the checked terminator offset."
+                                else None
+                            | _ -> reject "The claim has no matching materialized storage in its named pool."
+                    | _ -> reject "The claim's sources do not name one reachable literal text."
+                | _ -> reject "The claim has no exact ordered literal source group.")
+        let poolCoverage =
+            match revision.StaticStringPool with
+            | None -> []
+            | Some pool ->
+                let coveredEntries =
+                    sentinelClaims
+                    |> List.choose (fun (claim, observation) ->
+                        match observation with
+                        | Some (ordinal, _, _, _, _) -> Some (ordinal, claim)
+                        | None -> None)
+                    |> List.groupBy fst
+                    |> Map.ofList
+                entries
+                |> List.indexed
+                |> List.collect (fun (ordinal, entry) ->
+                    match entry.NodeIds, coveredEntries.TryFind ordinal with
+                    | [], _ ->
+                        [ violation "CurrentClaims.LiteralSentinel" pool.DeclarationNode
+                            (sprintf "Pool entry %d lists no materialized literal occurrences." ordinal) ]
+                    | head :: _, None ->
+                        [ violation "CurrentClaims.LiteralSentinel" head
+                            (sprintf "Pool entry %d has no materialized terminator sentinel claim." ordinal) ]
+                    | _ :: _, Some [ _ ] -> []
+                    | _ :: _, Some duplicates ->
+                        duplicates |> List.map (fun (_, claim) ->
+                            violation "CurrentClaims.LiteralSentinel" claim
+                                (sprintf "Pool entry %d has duplicate materialized terminator sentinel claims." ordinal)))
+        named @ listed @ legacySentinels @ sentinels @ poolCoverage
 
     /// The string byte view and string extent rows against their participants. A row
     /// states established participants, one of which names the row's site in the role
@@ -1285,12 +1393,12 @@ module Integrity =
                   if not geometry then yield defect part row.Site "Region storage has invalid extent, alignment or reservation bounds."
                   let operandsMatch =
                       match row.Kind,intrinsic Set.empty row.Site [] with
-                      | MemoryRegionKind.Create,Some("Region.create",[_]) -> row.Operand.IsNone && row.Source.IsNone && row.Count.IsNone
-                      | MemoryRegionKind.Release,Some("Region.release",[region]) -> row.Operand=Some region && row.Source.IsNone && row.Count.IsNone
-                      | MemoryRegionKind.RetireCopy,Some("Region.retireCopy",[value]) -> row.Operand=Some value && row.Source.IsNone && row.Count.IsNone
-                      | MemoryRegionKind.Allocate,Some("Region.alloc",[region;count]) -> row.Operand=Some region && row.Source.IsNone && row.Count=Some count
-                      | MemoryRegionKind.CopyOut,Some("Region.copyOut",[source;count]) -> row.Operand.IsNone && row.Source=Some source && row.Count=Some count
-                      | MemoryRegionKind.CopyTo,Some("Region.copyTo",[source;region;count]) -> row.Operand=Some region && row.Source=Some source && row.Count=Some count
+                      | MemoryRegionKind.Create,Some("Region.create",[_]) -> row.Operand.IsNone && row.Source.IsNone && row.Count.IsNone && row.CopyOwner.IsNone
+                      | MemoryRegionKind.Release,Some("Region.release",[region]) -> row.Operand=Some region && row.Source.IsNone && row.Count.IsNone && row.CopyOwner.IsNone
+                      | MemoryRegionKind.RetireCopy,Some("Region.retireCopy",[value]) -> row.Operand=Some value && row.Source.IsNone && row.Count.IsNone && row.CopyOwner.IsSome
+                      | MemoryRegionKind.Allocate,Some("Region.alloc",[region;count]) -> row.Operand=Some region && row.Source.IsNone && row.Count=Some count && row.CopyOwner.IsNone
+                      | MemoryRegionKind.CopyOut,Some("Region.copyOut",[source;count]) -> row.Operand.IsNone && row.Source=Some source && row.Count=Some count && row.CopyOwner=Some row.Site
+                      | MemoryRegionKind.CopyTo,Some("Region.copyTo",[source;region;count]) -> row.Operand=Some region && row.Source=Some source && row.Count=Some count && row.CopyOwner.IsNone
                       | _ -> false
                   if not operandsMatch then yield defect part row.Site "Region memory operands differ from their exact source application."
                   match row.Count with
@@ -1414,21 +1522,185 @@ module Integrity =
                   | _ when row.Kind=MemoryRegionKind.CopyOut || row.Kind=MemoryRegionKind.RetireCopy ->
                       yield defect part row.Site "Independent copy lost its endpoint identity."
                   | _ -> ()
+                  let imports=revision.Emission.Boundary.Imports
+                  let importQualifiedName (imported: BoundaryImport) =
+                      let bindingName =
+                          match imported.DeclarationFacts.TryFind imported.Binding with
+                          | Some { Form = "binding"; Text = [name] } -> Some name
+                          | _ ->
+                              match revision.Nodes.TryFind imported.Binding with
+                              | Some { Kind = SemanticKind.Binding(name, _, _, _) } -> Some name
+                              | _ -> None
+                      match revision.SourceReadings.ContextHeaders.TryFind imported.Scope, bindingName with
+                      | Some header, Some name ->
+                          Some (match header.Name with "" -> name | prefix -> prefix + "." + name)
+                      | _ -> None
+                  let rec valueWithIdIn (facts: Map<NodeId, BoundaryDeclarationFact>) seen id =
+                      if Set.contains id seen then None else
+                      let seen=Set.add id seen
+                      match facts.TryFind id with
+                      | Some {Form=("reference"|"annotation"|"quotation");References=[next]} -> valueWithIdIn facts seen next
+                      | Some {Form="binding";Numbers=[zero;_];References=[next]} when zero=0I -> valueWithIdIn facts seen next
+                      | Some fact -> Some(id,fact,seen)
+                      | None -> None
+                  let valueWithId seen id = valueWithIdIn row.Declarations seen id
+                  let value seen id = valueWithId seen id |> Option.map (fun (_,fact,_) -> fact)
+                  let placementName () =
+                      region |> Option.bind (fun owner ->
+                          match valueWithId Set.empty owner.SpacePlacement with
+                          | Some (_, placement, visited)
+                              when placement.Form = "record" && placement.Numbers.IsEmpty
+                                   && placement.References.Length >= placement.Text.Length
+                                   && (Set.ofList placement.Text).Count = placement.Text.Length ->
+                              let knownType =
+                                  match placement.SourceType with
+                                  | TypeIdentity.Error _ -> false
+                                  | _ -> true
+                              let prefix = List.take placement.Text.Length placement.References
+                              let tail = List.skip placement.Text.Length placement.References
+                              let shapeOk =
+                                  match tail with
+                                  | [] -> true
+                                  | [ copySource ] ->
+                                      match valueWithId visited copySource with
+                                      | Some (_, baseFact, _) ->
+                                          knownType
+                                          && baseFact.Form = "record"
+                                          && baseFact.Numbers.IsEmpty
+                                          && baseFact.References.Length = baseFact.Text.Length
+                                          && (Set.ofList baseFact.Text).Count = baseFact.Text.Length
+                                          && baseFact.SourceType = placement.SourceType
+                                          && Set.ofList baseFact.Text = Set.ofList placement.Text
+                                      | None -> false
+                                  | _ -> false
+                              if not shapeOk then None
+                              else
+                                  match List.zip placement.Text prefix |> List.filter (fun (k, _) -> k = "Name") with
+                                  | [ ("Name", nameId) ] ->
+                                      match valueWithId visited nameId with
+                                      | Some (_, { Form = "string"; Text = [spaceName]; Numbers = []; References = [] }, _) ->
+                                          Some spaceName
+                                      | _ -> None
+                                  | _ -> None
+                          | _ -> None)
+                  let regionDescriptorFields =
+                      Set.ofList
+                          [ "Space"; "EscapeSpace"; "Acquire"; "Release"; "FailureAction"
+                            "Address"; "Protection"; "Flags"; "FileDescriptor"; "Offset"; "FailureValue"; "ReleaseSuccess" ]
+                  let descriptorFieldString (facts: Map<NodeId, BoundaryDeclarationFact>) (fields: (string * NodeId) list) fieldName =
+                      fields |> List.tryPick (fun (k, id) ->
+                          if k <> fieldName then None
+                          else
+                              match valueWithIdIn facts Set.empty id with
+                              | Some (_, { Form = "string"; Text = [text]; Numbers = []; References = [] }, _) -> Some text
+                              | _ -> None)
+                  let declaredDescriptorSpace (facts: Map<NodeId, BoundaryDeclarationFact>) (fact: BoundaryDeclarationFact) =
+                      if fact.Form = "record" && fact.Numbers.IsEmpty && fact.Text.Length = fact.References.Length
+                         && regionDescriptorFields.IsSubsetOf(Set.ofList fact.Text) then
+                          descriptorFieldString facts (List.zip fact.Text fact.References) "Space"
+                      else None
+                  let declaredDescriptorContract (facts: Map<NodeId, BoundaryDeclarationFact>) (fact: BoundaryDeclarationFact) =
+                      if fact.Form = "record" && fact.Numbers.IsEmpty && fact.Text.Length = fact.References.Length
+                         && regionDescriptorFields.IsSubsetOf(Set.ofList fact.Text) then
+                          let fields = List.zip fact.Text fact.References
+                          match descriptorFieldString facts fields "Space",
+                                descriptorFieldString facts fields "Acquire",
+                                descriptorFieldString facts fields "Release" with
+                          | Some spaceName, Some acquireName, Some releaseName -> Some (spaceName, acquireName, releaseName)
+                          | _ -> None
+                      else None
                   match row.Runtime with
-                  | None -> ()
+                  | None ->
+                      match placementName () with
+                      | None ->
+                          yield defect part row.Site "Region runtime space does not match a unique immutable allocation placement Name."
+                      | Some placedSpace ->
+                          let matchingDeclaredInRow =
+                              row.Declarations.Values |> Seq.exists (fun fact -> declaredDescriptorSpace row.Declarations fact = Some placedSpace)
+                          let matchingSiblingRuntime =
+                              memory.Operations.Values |> Seq.exists (function
+                                  | MemoryWitnessOperation.Region other ->
+                                      other.Runtime |> Option.exists (fun rt -> rt.Contract.Space = placedSpace)
+                                  | _ -> false)
+                          let importNames =
+                              imports.Values
+                              |> Seq.choose (fun imp -> importQualifiedName imp |> Option.map (fun name -> name, imp.Identity))
+                              |> Seq.toList
+                          let matchingDeclaredInImports =
+                              imports.Values |> Seq.exists (fun imp ->
+                                  imp.DeclarationFacts.Values |> Seq.exists (fun fact ->
+                                      match declaredDescriptorContract imp.DeclarationFacts fact with
+                                      | Some (spaceName, acquireName, releaseName) when spaceName = placedSpace ->
+                                          let acqIds = importNames |> List.choose (fun (n, id) -> if n = acquireName then Some id else None)
+                                          let relIds = importNames |> List.choose (fun (n, id) -> if n = releaseName then Some id else None)
+                                          match acqIds, relIds with
+                                          | [ acqId ], [ relId ] when acqId <> relId -> true
+                                          | _ -> false
+                                      | _ -> false))
+                          if matchingDeclaredInRow || matchingSiblingRuntime || matchingDeclaredInImports then
+                              yield defect part row.Site "Region runtime was withdrawn while its allocation placement matches a declared region runtime."
                   | Some runtime ->
-                      let imports=revision.Emission.Boundary.Imports
-                      if not(imports.ContainsKey runtime.Acquire && imports.ContainsKey runtime.Release && runtime.Participants.Contains runtime.Declaration) then
-                          yield defect part row.Site "Region runtime lost its exact generated import declarations."
-                      let rec value seen id =
+                      let importSupport (imported: BoundaryImport) =
+                          Set.intersect imported.Participants
+                              (Set.add imported.Scope
+                                  (Set.union (Set.ofSeq imported.SourceTypes.Keys) (Set.ofSeq imported.DeclarationFacts.Keys)))
+                          |> Set.toList
+                          |> List.sort
+                      let rec factPath seen path id =
                           if Set.contains id seen then None else
                           let seen=Set.add id seen
+                          let path=path @ [id]
                           match row.Declarations.TryFind id with
-                          | Some {Form=("reference"|"annotation"|"quotation");References=[next]} -> value seen next
-                          | Some {Form="binding";Numbers=[zero;_];References=[next]} when zero=0I -> value seen next
-                          | fact -> fact
-                      match value Set.empty runtime.Declaration with
-                      | Some {Form="record";Text=names;References=references} when names.Length=references.Length ->
+                          | None -> None
+                          | Some fact ->
+                              match fact.Form,fact.References with
+                              | ("annotation"|"quotation"),[inner] -> factPath seen path inner
+                              | "reference",[bindingId] ->
+                                  match row.Declarations.TryFind bindingId with
+                                  | Some {Form="binding";Numbers=[zero;_];References=[inner]} when zero=0I ->
+                                      factPath seen (path @ [bindingId]) inner
+                                  | _ -> None
+                              | "application",[fnId;argId] ->
+                                  match factPath seen path fnId with
+                                  | Some({Form="intrinsic";Text=["Convert";_]},fnPath) -> factPath seen fnPath argId
+                                  | _ -> Some(fact,path)
+                              | _ -> Some(fact,path)
+                      let descriptorBindings =
+                          row.Declarations |> Map.toList |> List.choose (fun (bindingId, fact) ->
+                              match fact.Form, fact.Numbers, fact.References with
+                              | "binding", [zero; _], [child] when zero = 0I ->
+                                  match factPath Set.empty [] child with
+                                  | Some ({ Form = "record"; Numbers = []; Text = names; References = references } as record, path)
+                                      when not path.IsEmpty && List.last path = runtime.Declaration && names.Length = references.Length
+                                           && (path |> List.exists (fun id -> row.Declarations.TryFind id |> Option.exists (fun f -> f.Form = "quotation"))) ->
+                                      let support =
+                                          bindingId :: runtime.Declaration :: path
+                                          @ (references |> List.collect (fun id ->
+                                              match factPath Set.empty [] id with Some (_, p) -> p | None -> [id]))
+                                          |> Set.ofList
+                                      let immutable =
+                                          support |> Set.forall (fun id ->
+                                              match row.Declarations.TryFind id with
+                                              | Some { Form = "binding"; Numbers = zero :: _ } when zero <> 0I -> false
+                                              | Some _ -> true
+                                              | None -> false)
+                                      if immutable then Some (record, support |> Set.toList |> List.sort) else None
+                                  | _ -> None
+                              | _ -> None)
+                      let importsMatched =
+                          match imports.TryFind runtime.Acquire, imports.TryFind runtime.Release with
+                          | Some acquireImport, Some releaseImport
+                              when runtime.Acquire <> runtime.Release
+                                   && acquireImport.Identity = runtime.Acquire
+                                   && releaseImport.Identity = runtime.Release
+                                   && importQualifiedName acquireImport = Some runtime.Contract.Acquire
+                                   && importQualifiedName releaseImport = Some runtime.Contract.Release ->
+                              Some (acquireImport, releaseImport)
+                          | _ -> None
+                      if importsMatched.IsNone then
+                          yield defect part row.Site "Region runtime lost its exact generated import declarations."
+                      match descriptorBindings with
+                      | [ { Text = names; References = references }, descriptorNodes ] ->
                           let fields=List.zip names references
                           let field name = fields |> List.tryPick(fun (key,id) -> if key=name then value Set.empty id else None)
                           let str name expected = field name |> Option.exists(fun fact -> fact.Form="string" && fact.Text=[expected])
@@ -1447,6 +1719,21 @@ module Integrity =
                                  && number "Flags" contract.Flags && number "FileDescriptor" contract.FileDescriptor && number "Offset" contract.Offset
                                  && number "FailureValue" contract.FailureValue && number "ReleaseSuccess" contract.ReleaseSuccess) then
                               yield defect part row.Site "Region runtime changed its exact source mapping contract."
+                          let participantsOk =
+                              match importsMatched with
+                              | Some (acquireImport, releaseImport) ->
+                                  let acquireNodes = importSupport acquireImport
+                                  let releaseNodes = importSupport releaseImport
+                                  let expectedRuntimeParticipants : Participant list =
+                                      (descriptorNodes |> List.mapi (fun i id -> { Node = id; Role = ParticipantRole.RegionRuntimeDescriptor; Ordinal = i; Group = runtime.Declaration }))
+                                      @ (acquireNodes |> List.mapi (fun i id -> { Node = id; Role = ParticipantRole.RegionRuntimeAcquire; Ordinal = i; Group = runtime.Acquire }))
+                                      @ (releaseNodes |> List.mapi (fun i id -> { Node = id; Role = ParticipantRole.RegionRuntimeRelease; Ordinal = i; Group = runtime.Release }))
+                                  not acquireNodes.IsEmpty && not releaseNodes.IsEmpty && runtime.Participants = expectedRuntimeParticipants
+                              | None -> false
+                          if not participantsOk then
+                              yield defect part row.Site "Region runtime participants differ from the immutable descriptor and bounded acquire or release imports."
+                          if placementName () <> Some contract.Space then
+                              yield defect part row.Site "Region runtime space does not match a unique immutable allocation placement Name."
                           match row.CopyOwner |> Option.bind revision.Codata.RegionCopyEndpoints.TryFind |> Option.bind _.Returned with
                           | Some life ->
                               let selected =
@@ -1479,14 +1766,76 @@ module Integrity =
                       | _ -> yield defect part row.Site "Region runtime has no current source declaration."
                   for operand in Option.toList row.Operand @ Option.toList row.Source @ Option.toList row.Count do
                       yield! body (part+".Operand") operand
-                  let expected = [
+                  let expectedLayout =
                       ObligationBody.ContinuationLayout((if row.Offset=0L then [] else [0,int row.Offset,1]) @ [int row.Offset,row.Length*row.ElementBytes,row.Alignment],int (row.Offset+extent),row.Alignment)
-                      ObligationBody.CapacityFits(row.Offset+extent,row.Capacity) ]
-                  for expected in expected do
-                      if not (row.Obligations |> List.exists (fun id -> revision.CurrentClaims.TryFind id |> Option.exists (fun claim -> claim.Body=expected))) then
-                          yield defect part row.Site "Region storage lacks its exact settled layout or capacity obligation."
-                  if row.Obligations.IsEmpty || row.Obligations |> List.exists (fun id -> not (revision.CurrentClaims.ContainsKey id) || not(row.Participants.Contains id)) then
-                      yield defect part row.Site "Region storage lacks its current source obligations and support."
+                  let expectedCapacity = ObligationBody.CapacityFits(row.Offset+extent,row.Capacity)
+                  let copyEndpoint =
+                      if row.Kind=MemoryRegionKind.CopyOut || row.Kind=MemoryRegionKind.CopyTo then
+                          revision.Codata.RegionCopyEndpoints.TryFind row.Site
+                      else None
+                  let lifetime = row.CopyOwner |> Option.bind revision.Codata.RegionCopyEndpoints.TryFind |> Option.bind _.Returned
+                  let claimBody id = revision.CurrentClaims.TryFind id |> Option.map _.Body
+                  let orderedObligationsOk =
+                      match region with
+                      | None -> false
+                      | Some owner ->
+                          let suffix = owner.Obligations @ (copyEndpoint |> Option.map (fun copy -> [copy.EscapeDischargeObligation]) |> Option.defaultValue [])
+                          let checkBase = function
+                              | layoutId :: capacityId :: rest ->
+                                  claimBody layoutId = Some expectedLayout &&
+                                  claimBody capacityId = Some expectedCapacity &&
+                                  rest = suffix &&
+                                  (rest |> List.forall revision.CurrentClaims.ContainsKey)
+                              | _ -> false
+                          match lifetime, row.Obligations with
+                          | Some _, heapId :: tail ->
+                              (match claimBody heapId with Some (ObligationBody.CapacityFits(bytes, available)) when bytes = row.Capacity && bytes > 0L && bytes <= available -> true | _ -> false) &&
+                              checkBase tail
+                          | None, ids -> checkBase ids
+                          | _ -> false
+                  if not orderedObligationsOk then
+                      yield defect part row.Site "Region storage lacks its exact ordered layout, capacity or source obligations."
+                  let participant group role ordinal occurrence : Participant =
+                      { Node = occurrence; Role = role; Ordinal = ordinal; Group = group }
+                  let atSite = participant row.Site
+                  let expectedPorts =
+                      match row.Kind, row.Operand, row.Source, row.Count, row.CopyOwner with
+                      | MemoryRegionKind.Create, None, None, None, None -> Some []
+                      | MemoryRegionKind.Allocate, Some handle, None, Some count, None ->
+                          Some [ atSite ParticipantRole.RegionHandleOperand 0 handle
+                                 atSite ParticipantRole.RegionElementCount 1 count ]
+                      | MemoryRegionKind.Release, Some handle, None, None, None ->
+                          Some [ atSite ParticipantRole.RegionHandleOperand 0 handle ]
+                      | MemoryRegionKind.CopyOut, None, Some source, Some count, Some ownerSite when ownerSite = row.Site ->
+                          Some [ atSite ParticipantRole.RegionCopySource 0 source
+                                 atSite ParticipantRole.RegionElementCount 1 count ]
+                      | MemoryRegionKind.CopyTo, Some handle, Some source, Some count, None ->
+                          Some [ atSite ParticipantRole.RegionCopySource 0 source
+                                 atSite ParticipantRole.RegionHandleOperand 1 handle
+                                 atSite ParticipantRole.RegionElementCount 2 count ]
+                      | MemoryRegionKind.RetireCopy, Some retired, None, None, Some copySite ->
+                          match intrinsic Set.empty copySite [] with
+                          | Some("Region.copyOut", [_; copyCount]) ->
+                              Some [ atSite ParticipantRole.RegionRetiredValue 0 retired
+                                     participant copySite ParticipantRole.RegionElementCount 1 copyCount ]
+                          | _ -> None
+                      | _ -> None
+                  let expectedParticipants =
+                      match region, expectedPorts with
+                      | Some owner, Some ports ->
+                          Some (
+                              [ atSite ParticipantRole.Site 0 row.Site
+                                atSite ParticipantRole.RegionOwner 0 row.Region
+                                atSite ParticipantRole.RegionAllocationSpace 0 owner.SpacePlacement ]
+                              @ owner.Participants
+                              @ ports
+                              @ [ atSite ParticipantRole.RegionStorageSpace 0 row.Space ]
+                              @ (row.CopyOwner |> Option.map (atSite ParticipantRole.RegionCopyOwner 0) |> Option.toList)
+                              @ (row.Declarations |> Map.toList |> List.map (fst >> atSite ParticipantRole.RegionDeclaration 0))
+                              @ (row.Obligations |> List.mapi (atSite ParticipantRole.RegionProof)))
+                      | _ -> None
+                  if expectedParticipants <> Some row.Participants then
+                      yield defect part row.Site "Region participants differ from the reached source ports, ownership groups or ordered obligations."
               | MemoryWitnessOperation.BufferExtent row ->
                   yield! body "Emission.Memory.Operations.BufferExtent.Source" row.Source
                   yield! scalarRow revision "Emission.Memory.Operations.BufferExtent.Result" row.Site row.Result
@@ -1505,7 +1854,11 @@ module Integrity =
                           when source = row.Source && children = [callee; source] ->
                           match revision.Nodes.TryFind callee with
                           | Some { Kind = SemanticKind.Intrinsic { Module = IntrinsicModule.Array; FullName = "ReadOnlyView.ofArray" } } ->
-                              row.Participants = Set.ofList [row.Site; callee; source]
+                              let expectedParticipants : Participant list =
+                                  [ { Node = row.Site; Role = ParticipantRole.Site; Ordinal = 0; Group = row.Site }
+                                    { Node = callee; Role = ParticipantRole.ReadOnlyViewCallee; Ordinal = 0; Group = row.Site }
+                                    { Node = source; Role = ParticipantRole.ReadOnlyViewArraySource; Ordinal = 0; Group = row.Site } ]
+                              row.Participants = expectedParticipants
                           | _ -> false
                       | _ -> false
                   let carriers =

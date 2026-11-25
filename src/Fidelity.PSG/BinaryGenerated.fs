@@ -5,9 +5,9 @@ module internal BinaryGenerated =
     [<Literal>]
     let Format = 2u
     [<Literal>]
-    let Schema = 61
+    let Schema = 62
     [<Literal>]
-    let Fingerprint = "1869130A2342B6B49E36EFE56E99216C038CDE65CF6145EE69F50C8CFFA93A8A"
+    let Fingerprint = "5E7CE357695C4B53E50C93E506A76AEB0C96C1C5FA20114661674C3BE0796CAD"
     [<Literal>]
     let NamedTypes = 414
     [<Literal>]
@@ -4897,7 +4897,7 @@ module internal BinaryGenerated =
         let! state = write_Fidelity_PSG_NodeId state value.``Source``
         let! state = write_Fidelity_PSG_ValueRepresentation state value.``SourceCarrier``
         let! state = write_Fidelity_PSG_ValueRepresentation state value.``ResultCarrier``
-        let! state = (writeSet write_Fidelity_PSG_NodeId) state value.``Participants``
+        let! state = (writeList write_Fidelity_PSG_Participant) state value.``Participants``
         return leaveWrite state
     }
 
@@ -4937,7 +4937,7 @@ module internal BinaryGenerated =
         let! state = write_Fidelity_PSG_NodeId state value.``Acquire``
         let! state = write_Fidelity_PSG_NodeId state value.``Release``
         let! state = write_BAREWire_Descriptors_RegionMemoryDescriptor state value.``Contract``
-        let! state = (writeSet write_Fidelity_PSG_NodeId) state value.``Participants``
+        let! state = (writeList write_Fidelity_PSG_Participant) state value.``Participants``
         return leaveWrite state
     }
 
@@ -4960,7 +4960,7 @@ module internal BinaryGenerated =
         let! state = (writeOption write_Fidelity_PSG_NodeId) state value.``CopyOwner``
         let! state = (writeMap write_Fidelity_PSG_NodeId write_Fidelity_PSG_BoundaryDeclarationFact) state value.``Declarations``
         let! state = (writeList write_Fidelity_PSG_NodeId) state value.``Obligations``
-        let! state = (writeSet write_Fidelity_PSG_NodeId) state value.``Participants``
+        let! state = (writeList write_Fidelity_PSG_Participant) state value.``Participants``
         return leaveWrite state
     }
 
@@ -6034,6 +6034,19 @@ module internal BinaryGenerated =
                 let! state = write_BAREWire_Platform_Obligation state a0
                 return leaveWrite state
               }
+            | global.Fidelity.PSG.ObligationBody.``MaterializedNulSentinel``(a0, a1, a2, a3, a4) -> result {
+                let! state = writeTag state 42
+                let! state = writeI32 state a0
+                let! state = writeI32 state a1
+                let! state = writeI32 state a2
+                let! state = writeI32 state a3
+                let! state = writeU8 state a4
+                return leaveWrite state
+              }
+            | global.Fidelity.PSG.ObligationBody.``OmittedNulSentinel`` -> result {
+                let! state = writeTag state 43
+                return leaveWrite state
+              }
     }
 
     and write_Fidelity_PSG_ObligationInfo (state: WriteState) (value: global.Fidelity.PSG.ObligationInfo) : Result<WriteState, BinaryError> = result {
@@ -6712,6 +6725,66 @@ module internal BinaryGenerated =
               }
             | global.Fidelity.PSG.ParticipantRole.``RetainedCallbackRelease`` -> result {
                 let! state = writeTag state 117
+                return leaveWrite state
+              }
+            | global.Fidelity.PSG.ParticipantRole.``ReadOnlyViewCallee`` -> result {
+                let! state = writeTag state 118
+                return leaveWrite state
+              }
+            | global.Fidelity.PSG.ParticipantRole.``ReadOnlyViewArraySource`` -> result {
+                let! state = writeTag state 119
+                return leaveWrite state
+              }
+            | global.Fidelity.PSG.ParticipantRole.``RegionOwner`` -> result {
+                let! state = writeTag state 120
+                return leaveWrite state
+              }
+            | global.Fidelity.PSG.ParticipantRole.``RegionAllocationSpace`` -> result {
+                let! state = writeTag state 121
+                return leaveWrite state
+              }
+            | global.Fidelity.PSG.ParticipantRole.``RegionStorageSpace`` -> result {
+                let! state = writeTag state 122
+                return leaveWrite state
+              }
+            | global.Fidelity.PSG.ParticipantRole.``RegionHandleOperand`` -> result {
+                let! state = writeTag state 123
+                return leaveWrite state
+              }
+            | global.Fidelity.PSG.ParticipantRole.``RegionCopySource`` -> result {
+                let! state = writeTag state 124
+                return leaveWrite state
+              }
+            | global.Fidelity.PSG.ParticipantRole.``RegionElementCount`` -> result {
+                let! state = writeTag state 125
+                return leaveWrite state
+              }
+            | global.Fidelity.PSG.ParticipantRole.``RegionRetiredValue`` -> result {
+                let! state = writeTag state 126
+                return leaveWrite state
+              }
+            | global.Fidelity.PSG.ParticipantRole.``RegionCopyOwner`` -> result {
+                let! state = writeTag state 127
+                return leaveWrite state
+              }
+            | global.Fidelity.PSG.ParticipantRole.``RegionDeclaration`` -> result {
+                let! state = writeTag state 128
+                return leaveWrite state
+              }
+            | global.Fidelity.PSG.ParticipantRole.``RegionProof`` -> result {
+                let! state = writeTag state 129
+                return leaveWrite state
+              }
+            | global.Fidelity.PSG.ParticipantRole.``RegionRuntimeDescriptor`` -> result {
+                let! state = writeTag state 130
+                return leaveWrite state
+              }
+            | global.Fidelity.PSG.ParticipantRole.``RegionRuntimeAcquire`` -> result {
+                let! state = writeTag state 131
+                return leaveWrite state
+              }
+            | global.Fidelity.PSG.ParticipantRole.``RegionRuntimeRelease`` -> result {
+                let! state = writeTag state 132
                 return leaveWrite state
               }
     }
@@ -13455,7 +13528,7 @@ module internal BinaryGenerated =
         let! a1, state = read_Fidelity_PSG_NodeId state
         let! a2, state = read_Fidelity_PSG_ValueRepresentation state
         let! a3, state = read_Fidelity_PSG_ValueRepresentation state
-        let! a4, state = (readSet read_Fidelity_PSG_NodeId) state
+        let! a4, state = (readList read_Fidelity_PSG_Participant) state
         return! finishRead ({ ``Site`` = a0; ``Source`` = a1; ``SourceCarrier`` = a2; ``ResultCarrier`` = a3; ``Participants`` = a4 } : global.Fidelity.PSG.MemoryReadOnlyArrayViewWitness) state
     }
 
@@ -13491,7 +13564,7 @@ module internal BinaryGenerated =
         let! a1, state = read_Fidelity_PSG_NodeId state
         let! a2, state = read_Fidelity_PSG_NodeId state
         let! a3, state = read_BAREWire_Descriptors_RegionMemoryDescriptor state
-        let! a4, state = (readSet read_Fidelity_PSG_NodeId) state
+        let! a4, state = (readList read_Fidelity_PSG_Participant) state
         return! finishRead ({ ``Declaration`` = a0; ``Acquire`` = a1; ``Release`` = a2; ``Contract`` = a3; ``Participants`` = a4 } : global.Fidelity.PSG.MemoryRegionRuntime) state
     }
 
@@ -13514,7 +13587,7 @@ module internal BinaryGenerated =
         let! a14, state = (readOption read_Fidelity_PSG_NodeId) state
         let! a15, state = (readMap read_Fidelity_PSG_NodeId read_Fidelity_PSG_BoundaryDeclarationFact) state
         let! a16, state = (readList read_Fidelity_PSG_NodeId) state
-        let! a17, state = (readSet read_Fidelity_PSG_NodeId) state
+        let! a17, state = (readList read_Fidelity_PSG_Participant) state
         return! finishRead ({ ``Site`` = a0; ``Region`` = a1; ``Kind`` = a2; ``Operand`` = a3; ``Source`` = a4; ``Count`` = a5; ``Element`` = a6; ``ElementBytes`` = a7; ``Length`` = a8; ``Offset`` = a9; ``Capacity`` = a10; ``Alignment`` = a11; ``Space`` = a12; ``Runtime`` = a13; ``CopyOwner`` = a14; ``Declarations`` = a15; ``Obligations`` = a16; ``Participants`` = a17 } : global.Fidelity.PSG.MemoryRegionWitness) state
     }
 
@@ -14465,6 +14538,17 @@ module internal BinaryGenerated =
                 let! a0, state = read_BAREWire_Platform_Obligation state
                 return! finishRead (global.Fidelity.PSG.ObligationBody.``SharedBufferPlacementObligation``(a0)) state
               }
+            | 42 -> result {
+                let! a0, state = readI32 state
+                let! a1, state = readI32 state
+                let! a2, state = readI32 state
+                let! a3, state = readI32 state
+                let! a4, state = readU8 state
+                return! finishRead (global.Fidelity.PSG.ObligationBody.``MaterializedNulSentinel``(a0, a1, a2, a3, a4)) state
+              }
+            | 43 -> result {
+                return! finishRead (global.Fidelity.PSG.ObligationBody.``OmittedNulSentinel``) state
+              }
             | _ -> malformed state "Unknown Fidelity.PSG.ObligationBody case"
     }
 
@@ -15028,6 +15112,51 @@ module internal BinaryGenerated =
               }
             | 117 -> result {
                 return! finishRead (global.Fidelity.PSG.ParticipantRole.``RetainedCallbackRelease``) state
+              }
+            | 118 -> result {
+                return! finishRead (global.Fidelity.PSG.ParticipantRole.``ReadOnlyViewCallee``) state
+              }
+            | 119 -> result {
+                return! finishRead (global.Fidelity.PSG.ParticipantRole.``ReadOnlyViewArraySource``) state
+              }
+            | 120 -> result {
+                return! finishRead (global.Fidelity.PSG.ParticipantRole.``RegionOwner``) state
+              }
+            | 121 -> result {
+                return! finishRead (global.Fidelity.PSG.ParticipantRole.``RegionAllocationSpace``) state
+              }
+            | 122 -> result {
+                return! finishRead (global.Fidelity.PSG.ParticipantRole.``RegionStorageSpace``) state
+              }
+            | 123 -> result {
+                return! finishRead (global.Fidelity.PSG.ParticipantRole.``RegionHandleOperand``) state
+              }
+            | 124 -> result {
+                return! finishRead (global.Fidelity.PSG.ParticipantRole.``RegionCopySource``) state
+              }
+            | 125 -> result {
+                return! finishRead (global.Fidelity.PSG.ParticipantRole.``RegionElementCount``) state
+              }
+            | 126 -> result {
+                return! finishRead (global.Fidelity.PSG.ParticipantRole.``RegionRetiredValue``) state
+              }
+            | 127 -> result {
+                return! finishRead (global.Fidelity.PSG.ParticipantRole.``RegionCopyOwner``) state
+              }
+            | 128 -> result {
+                return! finishRead (global.Fidelity.PSG.ParticipantRole.``RegionDeclaration``) state
+              }
+            | 129 -> result {
+                return! finishRead (global.Fidelity.PSG.ParticipantRole.``RegionProof``) state
+              }
+            | 130 -> result {
+                return! finishRead (global.Fidelity.PSG.ParticipantRole.``RegionRuntimeDescriptor``) state
+              }
+            | 131 -> result {
+                return! finishRead (global.Fidelity.PSG.ParticipantRole.``RegionRuntimeAcquire``) state
+              }
+            | 132 -> result {
+                return! finishRead (global.Fidelity.PSG.ParticipantRole.``RegionRuntimeRelease``) state
               }
             | _ -> malformed state "Unknown Fidelity.PSG.ParticipantRole case"
     }

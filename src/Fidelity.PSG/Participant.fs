@@ -89,6 +89,13 @@ type ParticipantRole =
     | BufferAbsenceQuote | BufferAbsenceFormal | BufferAbsenceCall | BufferAbsenceOperand
     | CountedEntryArrayDeclaration | CountedEntryArrayInvocation
     | RetainedCallbackOwner | RetainedCallbackRelease
+    /// Reached ReadOnlyView.ofArray intrinsic and its sole array operand, grouped by the application.
+    | ReadOnlyViewCallee | ReadOnlyViewArraySource
+    /// Region operation supports and source ports. A retirement count belongs to its original copy.
+    | RegionOwner | RegionAllocationSpace | RegionStorageSpace | RegionHandleOperand | RegionCopySource
+    | RegionElementCount | RegionRetiredValue | RegionCopyOwner | RegionDeclaration | RegionProof
+    /// Region runtime contract descriptor and qualified acquire/release imports (synthetic BoundaryDomain stays in Clef per PSG #40#11578).
+    | RegionRuntimeDescriptor | RegionRuntimeAcquire | RegionRuntimeRelease
 
 /// One occurrence in a relation: the node, its role, its ordinal within the role (an
 /// argument or parameter position; 0 for a role without positions) and its group. The

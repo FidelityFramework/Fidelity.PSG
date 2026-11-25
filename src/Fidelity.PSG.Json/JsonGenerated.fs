@@ -1220,7 +1220,7 @@ module internal JsonGenerated =
         JsonValue.Object [("Site", write_Fidelity_PSG_NodeId value.``Site``); ("Obligation", write_Fidelity_PSG_NodeId value.``Obligation``); ("Body", write_Fidelity_PSG_ObligationBody value.``Body``); ("Participants", (writeSet write_Fidelity_PSG_NodeId) value.``Participants``); ("Proven", writeBool value.``Proven``)]
 
     and write_Fidelity_PSG_MemoryReadOnlyArrayViewWitness (value: global.Fidelity.PSG.MemoryReadOnlyArrayViewWitness) : JsonValue =
-        JsonValue.Object [("Site", write_Fidelity_PSG_NodeId value.``Site``); ("Source", write_Fidelity_PSG_NodeId value.``Source``); ("SourceCarrier", write_Fidelity_PSG_ValueRepresentation value.``SourceCarrier``); ("ResultCarrier", write_Fidelity_PSG_ValueRepresentation value.``ResultCarrier``); ("Participants", (writeSet write_Fidelity_PSG_NodeId) value.``Participants``)]
+        JsonValue.Object [("Site", write_Fidelity_PSG_NodeId value.``Site``); ("Source", write_Fidelity_PSG_NodeId value.``Source``); ("SourceCarrier", write_Fidelity_PSG_ValueRepresentation value.``SourceCarrier``); ("ResultCarrier", write_Fidelity_PSG_ValueRepresentation value.``ResultCarrier``); ("Participants", (writeList write_Fidelity_PSG_Participant) value.``Participants``)]
 
     and write_Fidelity_PSG_MemoryRegionKind (value: global.Fidelity.PSG.MemoryRegionKind) : JsonValue =
         match value with
@@ -1232,10 +1232,10 @@ module internal JsonGenerated =
         | global.Fidelity.PSG.MemoryRegionKind.``RetireCopy`` -> union "RetireCopy" []
 
     and write_Fidelity_PSG_MemoryRegionRuntime (value: global.Fidelity.PSG.MemoryRegionRuntime) : JsonValue =
-        JsonValue.Object [("Declaration", write_Fidelity_PSG_NodeId value.``Declaration``); ("Acquire", write_Fidelity_PSG_NodeId value.``Acquire``); ("Release", write_Fidelity_PSG_NodeId value.``Release``); ("Contract", write_BAREWire_Descriptors_RegionMemoryDescriptor value.``Contract``); ("Participants", (writeSet write_Fidelity_PSG_NodeId) value.``Participants``)]
+        JsonValue.Object [("Declaration", write_Fidelity_PSG_NodeId value.``Declaration``); ("Acquire", write_Fidelity_PSG_NodeId value.``Acquire``); ("Release", write_Fidelity_PSG_NodeId value.``Release``); ("Contract", write_BAREWire_Descriptors_RegionMemoryDescriptor value.``Contract``); ("Participants", (writeList write_Fidelity_PSG_Participant) value.``Participants``)]
 
     and write_Fidelity_PSG_MemoryRegionWitness (value: global.Fidelity.PSG.MemoryRegionWitness) : JsonValue =
-        JsonValue.Object [("Site", write_Fidelity_PSG_NodeId value.``Site``); ("Region", write_Fidelity_PSG_NodeId value.``Region``); ("Kind", write_Fidelity_PSG_MemoryRegionKind value.``Kind``); ("Operand", (writeOption write_Fidelity_PSG_NodeId) value.``Operand``); ("Source", (writeOption write_Fidelity_PSG_NodeId) value.``Source``); ("Count", (writeOption write_Fidelity_PSG_NodeId) value.``Count``); ("Element", write_Fidelity_PSG_SettledSlot value.``Element``); ("ElementBytes", writeInt32 value.``ElementBytes``); ("Length", writeInt32 value.``Length``); ("Offset", writeInt64 value.``Offset``); ("Capacity", writeInt64 value.``Capacity``); ("Alignment", writeInt32 value.``Alignment``); ("Space", write_Fidelity_PSG_NodeId value.``Space``); ("Runtime", (writeOption write_Fidelity_PSG_MemoryRegionRuntime) value.``Runtime``); ("CopyOwner", (writeOption write_Fidelity_PSG_NodeId) value.``CopyOwner``); ("Declarations", (writeMap write_Fidelity_PSG_NodeId write_Fidelity_PSG_BoundaryDeclarationFact) value.``Declarations``); ("Obligations", (writeList write_Fidelity_PSG_NodeId) value.``Obligations``); ("Participants", (writeSet write_Fidelity_PSG_NodeId) value.``Participants``)]
+        JsonValue.Object [("Site", write_Fidelity_PSG_NodeId value.``Site``); ("Region", write_Fidelity_PSG_NodeId value.``Region``); ("Kind", write_Fidelity_PSG_MemoryRegionKind value.``Kind``); ("Operand", (writeOption write_Fidelity_PSG_NodeId) value.``Operand``); ("Source", (writeOption write_Fidelity_PSG_NodeId) value.``Source``); ("Count", (writeOption write_Fidelity_PSG_NodeId) value.``Count``); ("Element", write_Fidelity_PSG_SettledSlot value.``Element``); ("ElementBytes", writeInt32 value.``ElementBytes``); ("Length", writeInt32 value.``Length``); ("Offset", writeInt64 value.``Offset``); ("Capacity", writeInt64 value.``Capacity``); ("Alignment", writeInt32 value.``Alignment``); ("Space", write_Fidelity_PSG_NodeId value.``Space``); ("Runtime", (writeOption write_Fidelity_PSG_MemoryRegionRuntime) value.``Runtime``); ("CopyOwner", (writeOption write_Fidelity_PSG_NodeId) value.``CopyOwner``); ("Declarations", (writeMap write_Fidelity_PSG_NodeId write_Fidelity_PSG_BoundaryDeclarationFact) value.``Declarations``); ("Obligations", (writeList write_Fidelity_PSG_NodeId) value.``Obligations``); ("Participants", (writeList write_Fidelity_PSG_Participant) value.``Participants``)]
 
     and write_Fidelity_PSG_MemoryResidence (value: global.Fidelity.PSG.MemoryResidence) : JsonValue =
         match value with
@@ -1486,6 +1486,8 @@ module internal JsonGenerated =
         | global.Fidelity.PSG.ObligationBody.``BorrowedResultViewScope``(a0) -> union "BorrowedResultViewScope" [("Item", write_Fidelity_PSG_BorrowedResultViewScopeModel a0)]
         | global.Fidelity.PSG.ObligationBody.``BufferAbsenceArgumentConversion``(a0) -> union "BufferAbsenceArgumentConversion" [("Item", write_Fidelity_PSG_BufferAbsenceArgumentConversionModel a0)]
         | global.Fidelity.PSG.ObligationBody.``SharedBufferPlacementObligation``(a0) -> union "SharedBufferPlacementObligation" [("obligation", write_BAREWire_Platform_Obligation a0)]
+        | global.Fidelity.PSG.ObligationBody.``MaterializedNulSentinel``(a0, a1, a2, a3, a4) -> union "MaterializedNulSentinel" [("entryIndex", writeInt32 a0); ("relativeOffset", writeInt32 a1); ("observedEntryIndex", writeInt32 a2); ("observedRelativeOffset", writeInt32 a3); ("observedByte", writeByte a4)]
+        | global.Fidelity.PSG.ObligationBody.``OmittedNulSentinel`` -> union "OmittedNulSentinel" []
 
     and write_Fidelity_PSG_ObligationInfo (value: global.Fidelity.PSG.ObligationInfo) : JsonValue =
         JsonValue.Object [("Id", writeString value.``Id``); ("Kind", writeString value.``Kind``); ("Logic", writeString value.``Logic``); ("Statement", writeString value.``Statement``); ("Source", writeString value.``Source``); ("Refs", (writeList writeString) value.``Refs``); ("Body", write_Fidelity_PSG_ObligationBody value.``Body``)]
@@ -1668,6 +1670,21 @@ module internal JsonGenerated =
         | global.Fidelity.PSG.ParticipantRole.``CountedEntryArrayInvocation`` -> union "CountedEntryArrayInvocation" []
         | global.Fidelity.PSG.ParticipantRole.``RetainedCallbackOwner`` -> union "RetainedCallbackOwner" []
         | global.Fidelity.PSG.ParticipantRole.``RetainedCallbackRelease`` -> union "RetainedCallbackRelease" []
+        | global.Fidelity.PSG.ParticipantRole.``ReadOnlyViewCallee`` -> union "ReadOnlyViewCallee" []
+        | global.Fidelity.PSG.ParticipantRole.``ReadOnlyViewArraySource`` -> union "ReadOnlyViewArraySource" []
+        | global.Fidelity.PSG.ParticipantRole.``RegionOwner`` -> union "RegionOwner" []
+        | global.Fidelity.PSG.ParticipantRole.``RegionAllocationSpace`` -> union "RegionAllocationSpace" []
+        | global.Fidelity.PSG.ParticipantRole.``RegionStorageSpace`` -> union "RegionStorageSpace" []
+        | global.Fidelity.PSG.ParticipantRole.``RegionHandleOperand`` -> union "RegionHandleOperand" []
+        | global.Fidelity.PSG.ParticipantRole.``RegionCopySource`` -> union "RegionCopySource" []
+        | global.Fidelity.PSG.ParticipantRole.``RegionElementCount`` -> union "RegionElementCount" []
+        | global.Fidelity.PSG.ParticipantRole.``RegionRetiredValue`` -> union "RegionRetiredValue" []
+        | global.Fidelity.PSG.ParticipantRole.``RegionCopyOwner`` -> union "RegionCopyOwner" []
+        | global.Fidelity.PSG.ParticipantRole.``RegionDeclaration`` -> union "RegionDeclaration" []
+        | global.Fidelity.PSG.ParticipantRole.``RegionProof`` -> union "RegionProof" []
+        | global.Fidelity.PSG.ParticipantRole.``RegionRuntimeDescriptor`` -> union "RegionRuntimeDescriptor" []
+        | global.Fidelity.PSG.ParticipantRole.``RegionRuntimeAcquire`` -> union "RegionRuntimeAcquire" []
+        | global.Fidelity.PSG.ParticipantRole.``RegionRuntimeRelease`` -> union "RegionRuntimeRelease" []
 
     and write_Fidelity_PSG_Pattern (value: global.Fidelity.PSG.Pattern) : JsonValue =
         match value with

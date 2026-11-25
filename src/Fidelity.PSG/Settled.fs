@@ -860,7 +860,7 @@ type MemoryRegionRuntime = {
     Acquire: NodeId
     Release: NodeId
     Contract: BAREWire.Descriptors.RegionMemoryDescriptor
-    Participants: Set<NodeId>
+    Participants: Participant list
 }
 
 /// Complete source-selected geometry of one region memory occurrence.
@@ -873,14 +873,14 @@ type MemoryRegionWitness = {
     Runtime: MemoryRegionRuntime option
     CopyOwner: NodeId option
     Declarations: Map<NodeId,BoundaryDeclarationFact>
-    Obligations: NodeId list; Participants: Set<NodeId>
+    Obligations: NodeId list; Participants: Participant list
 }
 
 /// Exact descriptor-only conversion; storage and element values are unchanged.
 type MemoryReadOnlyArrayViewWitness = {
     Site: NodeId; Source: NodeId
     SourceCarrier: ValueRepresentation; ResultCarrier: ValueRepresentation
-    Participants: Set<NodeId>
+    Participants: Participant list
 }
 
 [<RequireQualifiedAccess>]

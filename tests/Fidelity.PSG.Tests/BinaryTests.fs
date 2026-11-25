@@ -222,7 +222,7 @@ let ``snapshot header has independent version schema and fingerprint bytes`` () 
     // Pin the approved schema/shape pair independently of the generated values.
     // A changed published shape must earn a deliberate schema migration; merely
     // regenerating the codecs cannot update this oracle.
-    let prefix = Convert.FromHexString("4650534749445832020000003D0000001869130A2342B6B49E36EFE56E99216C038CDE65CF6145EE69F50C8CFFA93A8A")
+    let prefix = Convert.FromHexString("4650534749445832020000003E0000005E7CE357695C4B53E50C93E506A76AEB0C96C1C5FA20114661674C3BE0796CAD")
     Assert.Equal<byte>(prefix, bytes[..47])
     Assert.Equal(Revision.Schema, System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(12, 4)))
     Assert.Equal<byte>(Convert.FromHexString(BinaryGenerated.Fingerprint), bytes[16..47])
@@ -293,6 +293,38 @@ let ``declaration root tags retain LibraryExport distinctly from executable root
     match BinaryGenerated.read_Fidelity_PSG_DeclRoot (indexedReadState limits unknown) with
     | Result.Error(BinaryError.Malformed(_, "Unknown Fidelity.PSG.DeclRoot case")) -> ()
     | other -> failwithf "Expected exact unknown declaration-root refusal, got %A" other
+
+[<Fact>]
+let ``sentinel clause relevance collects exact declared variable names`` () =
+    let observation = 3, 11, 4, 10, 0x41uy
+    let _, _, clauses = ObligationBody.sentinelTerms "anchor" observation
+    let missing = ObligationBody.sentinelMissingVariables "anchor" observation
+    Assert.Empty(missing clauses)
+    Assert.Equal<string list>(["anchor_byte"], missing (List.take 2 clauses))
+    Assert.Equal<string list>(["anchor_entry"; "anchor_offset"], missing ["(= anchor_byte anchor_byte)"])
+    Assert.Equal<string list>(["anchor_byte"], missing (List.take 2 clauses @ ["(= anchor_byte_shadow #x00)"]))
+
+[<Fact>]
+let ``sentinel transport preserves materialized entry and byte position and the omission disposition`` () =
+    let legacy = ObligationBody.NulSentinel 0
+    let current = ObligationBody.MaterializedNulSentinel(3, 11, 4, 10, 0x41uy)
+    let fields = ObligationBody.sentinelFields "s" (3, 11, 4, 10, 0x41uy)
+    Assert.Equal<(string * int * int64 * int64) list>(
+        ["s_entry", 32, 4L, 3L; "s_offset", 32, 10L, 11L; "s_byte", 8, 65L, 0L], fields)
+    let omitted = ObligationBody.OmittedNulSentinel
+    let encode = indexedEncoded BinaryGenerated.write_Fidelity_PSG_ObligationBody
+    let decode bytes = BinaryGenerated.read_Fidelity_PSG_ObligationBody (indexedReadState limits bytes)
+    for expected, tag in [legacy, 16uy; current, 42uy; omitted, 43uy] do
+        let bytes = encode expected
+        Assert.Equal(tag, bytes[child bytes 0 0])
+        let actual, state = decode bytes |> take
+        Assert.Equal(expected, actual)
+        Assert.Equal(0, state.Depth)
+    let unknown = encode current
+    unknown[child unknown 0 0] <- 44uy
+    match decode unknown with
+    | Result.Error(BinaryError.Malformed(_, "Unknown Fidelity.PSG.ObligationBody case")) -> ()
+    | other -> failwithf "Expected exact unknown obligation-body refusal, got %A" other
 
 [<Fact>]
 let ``library export binding and root tables retain their distinct flavor in a revision`` () =
@@ -1020,6 +1052,7 @@ let ``zero-copy read-only buffer borrowed view and buffer absence contracts surv
     let decodedRev, revState = indexedReadState limits revBytes |> BinaryGenerated.readRevision |> take
     Assert.Equal(fullRev, decodedRev)
     Assert.Equal(0, revState.Depth)
+
 [<Fact>]
 let ``shared buffer placement view use and FS9220-FS9223 obligation contracts survive binary roundtrip`` () =
     let structLayout : BAREWire.Hardware.StructDescriptor =
@@ -1187,3 +1220,172 @@ let ``shared buffer placement view use and FS9220-FS9223 obligation contracts su
     let decodedRev, revState = indexedReadState limits revBytes |> BinaryGenerated.readRevision |> take
     Assert.Equal(fullRev, decodedRev)
     Assert.Equal(0, revState.Depth)
+
+[<Fact>]
+let ``materialized sentinel participant roles and Schema-62 typed region participants round-trip cleanly`` () =
+    let sentinelBody = ObligationBody.MaterializedNulSentinel(0, 4, 0, 4, 0uy)
+    // Anchor-qualified sentinel participant roles use the actual obligation anchor, never a hardcoded prefix.
+    Assert.Empty(ObligationBody.participantRoles sentinelBody)
+    let helloRoles = ObligationBody.sentinelParticipantRoles "sentinel_hello"
+    Assert.Equal<(string * string) list>(
+        [ "storage_entry", "sentinel_hello_entry"
+          "terminator_offset", "sentinel_hello_offset"
+          "observed_byte", "sentinel_hello_byte" ],
+        helloRoles)
+    Assert.Equal<string list>(
+        ObligationBody.sentinelFields "sentinel_hello" (0, 4, 0, 4, 0uy) |> List.map (fun (name, _, _, _) -> name),
+        helloRoles |> List.map snd)
+    Assert.Empty(ObligationBody.participantRoles ObligationBody.OmittedNulSentinel)
+    Assert.False(ObligationBody.hasSolverScope ObligationBody.OmittedNulSentinel)
+    Assert.True(ObligationBody.hasSolverScope sentinelBody)
+
+    let addedRoles =
+        [ ParticipantRole.ReadOnlyViewCallee, 118uy
+          ParticipantRole.ReadOnlyViewArraySource, 119uy
+          ParticipantRole.RegionOwner, 120uy
+          ParticipantRole.RegionAllocationSpace, 121uy
+          ParticipantRole.RegionStorageSpace, 122uy
+          ParticipantRole.RegionHandleOperand, 123uy
+          ParticipantRole.RegionCopySource, 124uy
+          ParticipantRole.RegionElementCount, 125uy
+          ParticipantRole.RegionRetiredValue, 126uy
+          ParticipantRole.RegionCopyOwner, 127uy
+          ParticipantRole.RegionDeclaration, 128uy
+          ParticipantRole.RegionProof, 129uy
+          ParticipantRole.RegionRuntimeDescriptor, 130uy
+          ParticipantRole.RegionRuntimeAcquire, 131uy
+          ParticipantRole.RegionRuntimeRelease, 132uy ]
+    let encodeRole = indexedEncoded BinaryGenerated.write_Fidelity_PSG_ParticipantRole
+    let decodeRole bytes = BinaryGenerated.read_Fidelity_PSG_ParticipantRole (indexedReadState limits bytes)
+    for role, expectedTag in addedRoles do
+        let bytes = encodeRole role
+        Assert.Equal(expectedTag, bytes[child bytes 0 0])
+        let actual, state = decodeRole bytes |> take
+        Assert.Equal(role, actual)
+        Assert.Equal(0, state.Depth)
+    let badRole = encodeRole ParticipantRole.RegionRuntimeRelease
+    badRole[child badRole 0 0] <- 133uy
+    match decodeRole badRole with
+    | Result.Error(BinaryError.Malformed(_, "Unknown Fidelity.PSG.ParticipantRole case")) -> ()
+    | other -> failwithf "Expected exact unknown ParticipantRole refusal, got %A" other
+
+    let runtime : MemoryRegionRuntime =
+        { Declaration = NodeId 50
+          Acquire = NodeId 60
+          Release = NodeId 70
+          Contract =
+            { Space = "region"; EscapeSpace = "heap"; Acquire = "Fidelity.Libc.Memory.mmap"; Release = "Fidelity.Libc.Memory.munmap"
+              Address = 0L; Protection = 3L; Flags = 34L; FileDescriptor = -1L; Offset = 0L
+              FailureValue = -1L; ReleaseSuccess = 0L; FailureAction = "trap" }
+          Participants =
+            [ { Node = NodeId 50; Role = ParticipantRole.RegionRuntimeDescriptor; Ordinal = 0; Group = NodeId 50 }
+              { Node = NodeId 60; Role = ParticipantRole.RegionRuntimeAcquire; Ordinal = 0; Group = NodeId 60 }
+              { Node = NodeId 70; Role = ParticipantRole.RegionRuntimeRelease; Ordinal = 0; Group = NodeId 70 } ] }
+    let regionWitness : MemoryRegionWitness =
+        { Site = NodeId 10; Region = NodeId 10; Kind = MemoryRegionKind.Create
+          Operand = None; Source = None; Count = None
+          Element = SettledSlot.Integer(8, None); ElementBytes = 1; Length = 64; Offset = 0L
+          Capacity = 64L; Alignment = 8; Space = NodeId 40
+          Runtime = Some runtime; CopyOwner = None; Declarations = Map.empty; Obligations = [ NodeId 80; NodeId 81 ]
+          Participants =
+            [ { Node = NodeId 10; Role = ParticipantRole.Site; Ordinal = 0; Group = NodeId 10 }
+              { Node = NodeId 10; Role = ParticipantRole.RegionOwner; Ordinal = 0; Group = NodeId 10 }
+              { Node = NodeId 40; Role = ParticipantRole.RegionAllocationSpace; Ordinal = 0; Group = NodeId 10 }
+              { Node = NodeId 40; Role = ParticipantRole.RegionStorageSpace; Ordinal = 0; Group = NodeId 10 }
+              { Node = NodeId 80; Role = ParticipantRole.RegionProof; Ordinal = 0; Group = NodeId 10 }
+              { Node = NodeId 81; Role = ParticipantRole.RegionProof; Ordinal = 1; Group = NodeId 10 } ] }
+    let viewWitness : MemoryReadOnlyArrayViewWitness =
+        { Site = NodeId 20; Source = NodeId 22
+          SourceCarrier = ValueRepresentation.Buffer(Some 4, ValueRepresentation.Scalar(SettledSlot.Integer(8, None)))
+          ResultCarrier = ValueRepresentation.Buffer(None, ValueRepresentation.Scalar(SettledSlot.Integer(8, None)))
+          Participants =
+            [ { Node = NodeId 20; Role = ParticipantRole.Site; Ordinal = 0; Group = NodeId 20 }
+              { Node = NodeId 21; Role = ParticipantRole.ReadOnlyViewCallee; Ordinal = 0; Group = NodeId 20 }
+              { Node = NodeId 22; Role = ParticipantRole.ReadOnlyViewArraySource; Ordinal = 0; Group = NodeId 20 } ] }
+    let runtimeBytes = indexedEncoded BinaryGenerated.write_Fidelity_PSG_MemoryRegionRuntime runtime
+    let actualRuntime, runtimeState = indexedReadState limits runtimeBytes |> BinaryGenerated.read_Fidelity_PSG_MemoryRegionRuntime |> take
+    Assert.Equal(runtime, actualRuntime)
+    Assert.Equal(0, runtimeState.Depth)
+    let regionBytes = indexedEncoded BinaryGenerated.write_Fidelity_PSG_MemoryRegionWitness regionWitness
+    let actualRegion, regionState = indexedReadState limits regionBytes |> BinaryGenerated.read_Fidelity_PSG_MemoryRegionWitness |> take
+    Assert.Equal(regionWitness, actualRegion)
+    Assert.Equal(0, regionState.Depth)
+    let viewBytes = indexedEncoded BinaryGenerated.write_Fidelity_PSG_MemoryReadOnlyArrayViewWitness viewWitness
+    let actualView, viewState = indexedReadState limits viewBytes |> BinaryGenerated.read_Fidelity_PSG_MemoryReadOnlyArrayViewWitness |> take
+    Assert.Equal(viewWitness, actualView)
+    Assert.Equal(0, viewState.Depth)
+
+[<Fact>]
+let ``parseSentinelSmtBlock parses flat source and MLIR let blocks and rejects structural tampering`` () =
+    let anchor = "sentinel_hello"
+    let obs = 0, 5, 0, 5, 0uy
+    let decls, premises, expected = ObligationBody.sentinelTerms anchor obs
+    let flatBlock =
+        String.concat "\n" (
+            [ "; source sentinel block"
+              "(set-logic QF_BV)"
+              sprintf "(declare-const %s Bool)" anchor ]
+            @ decls
+            @ premises
+            @ [ sprintf "(assert (= %s (and %s)))" anchor (String.concat " " expected)
+                sprintf "(assert (not %s))" anchor
+                "(check-sat)"
+                "(reset)" ])
+    let parsedFlat = ObligationBody.parseSentinelSmtBlock anchor obs flatBlock |> take
+    Assert.Equal<string list>(expected, parsedFlat.Clauses)
+    Assert.True(parsedFlat.MatchesExpected)
+
+    let mlirLetBlock =
+        String.concat "\n" (
+            [ "; mlir-translate --export-smtlib block"
+              "(set-logic QF_BV)"
+              sprintf "(declare-const %s Bool)" anchor ]
+            @ decls
+            @ [ sprintf "(assert (let ((tmp (= %s_entry #x00000000))) tmp))" anchor
+                sprintf "(assert (let ((tmp (= %s_offset #x00000005))) tmp))" anchor
+                sprintf "(assert (let ((tmp (= %s_byte #x00))) tmp))" anchor
+                sprintf "(assert (let ((tmp (= %s_entry #x00000000)))\n  (let ((tmp_0 (= %s_offset #x00000005)))\n    (let ((tmp_1 (= %s_byte #x00)))\n      (let ((tmp_2 (and tmp tmp_0 tmp_1)))\n        (let ((tmp_3 (= %s tmp_2)))\n          tmp_3))))))" anchor anchor anchor anchor
+                sprintf "(assert (let ((tmp (not %s))) tmp))" anchor
+                "(check-sat)"
+                "(reset)" ])
+    let parsedMlir = ObligationBody.parseSentinelSmtBlock anchor obs mlirLetBlock |> take
+    Assert.Equal<string list>(expected, parsedMlir.Clauses)
+    Assert.True(parsedMlir.MatchesExpected)
+
+    // Reflexive and single-clause conclusions parse cleanly with MatchesExpected = false for downstream relevance/non-vacuity guards.
+    let reflexiveClause = sprintf "(= %s_byte %s_byte)" anchor anchor
+    let reflexiveBlock =
+        String.concat "\n" (
+            [ "(set-logic QF_BV)"; sprintf "(declare-const %s Bool)" anchor ]
+            @ decls @ premises
+            @ [ sprintf "(assert (= %s (and %s %s %s)))" anchor expected[0] expected[1] reflexiveClause
+                sprintf "(assert (not %s))" anchor; "(check-sat)"; "(reset)" ])
+    let parsedReflexive = ObligationBody.parseSentinelSmtBlock anchor obs reflexiveBlock |> take
+    Assert.Equal<string list>([ expected[0]; expected[1]; reflexiveClause ], parsedReflexive.Clauses)
+    Assert.False(parsedReflexive.MatchesExpected)
+
+    let singleClauseBlock =
+        String.concat "\n" (
+            [ "(set-logic QF_BV)"; sprintf "(declare-const %s Bool)" anchor ]
+            @ decls @ premises
+            @ [ sprintf "(assert (= %s %s))" anchor expected[2]
+                sprintf "(assert (not %s))" anchor; "(check-sat)"; "(reset)" ])
+    let parsedSingle = ObligationBody.parseSentinelSmtBlock anchor obs singleClauseBlock |> take
+    Assert.Equal<string list>([ expected[2] ], parsedSingle.Clauses)
+    Assert.False(parsedSingle.MatchesExpected)
+    Assert.Equal<string list>([ anchor + "_entry"; anchor + "_offset" ], ObligationBody.sentinelMissingVariables anchor obs parsedSingle.Clauses)
+
+    // Exact refusals on tampered logic, premise, inventory, parentheses, empty conjunction, or nested let.
+    let invalidBlocks =
+        [ flatBlock.Replace("(set-logic QF_BV)", "(set-logic QF_LIA)")
+          flatBlock.Replace(sprintf "(assert (= %s_byte #x00))" anchor, sprintf "(assert (= %s_byte #x41))" anchor)
+          flatBlock.Replace("(reset)", "")
+          flatBlock + "\n(declare-const extra Bool)"
+          flatBlock + "\n("
+          flatBlock.Replace(sprintf "(and %s)" (String.concat " " expected), "(and)")
+          flatBlock.Replace(sprintf "(assert (not %s))" anchor, "(assert (not other_anchor))")
+          flatBlock.Replace(sprintf "(assert (= %s_byte #x00))" anchor, "(assert (let () true))") ]
+    for bad in invalidBlocks do
+        match ObligationBody.parseSentinelSmtBlock anchor obs bad with
+        | Result.Error _ -> ()
+        | Result.Ok parsed -> failwithf "Expected sentinel block refusal, got %A" parsed

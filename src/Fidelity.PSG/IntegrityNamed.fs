@@ -1507,13 +1507,13 @@ module IntegrityNamed =
         @ [ value.Source ]
         @ (idsOfValueRepresentation value.SourceCarrier)
         @ (idsOfValueRepresentation value.ResultCarrier)
-        @ (value.Participants |> Set.toList |> List.collect (fun v0 -> [ v0 ]))
+        @ (value.Participants |> List.collect (fun v0 -> (idsOfParticipant v0)))
 
     and private idsOfMemoryRegionRuntime (value: Fidelity.PSG.MemoryRegionRuntime) : NodeId list =
         [ value.Declaration ]
         @ [ value.Acquire ]
         @ [ value.Release ]
-        @ (value.Participants |> Set.toList |> List.collect (fun v0 -> [ v0 ]))
+        @ (value.Participants |> List.collect (fun v0 -> (idsOfParticipant v0)))
 
     and private idsOfMemoryRegionWitness (value: Fidelity.PSG.MemoryRegionWitness) : NodeId list =
         [ value.Site ]
@@ -1526,7 +1526,7 @@ module IntegrityNamed =
         @ (value.CopyOwner |> Option.toList |> List.collect (fun v0 -> [ v0 ]))
         @ (value.Declarations |> Map.toList |> List.collect (fun (k0, h0) -> [ k0 ] @ (idsOfBoundaryDeclarationFact h0)))
         @ (value.Obligations |> List.collect (fun v0 -> [ v0 ]))
-        @ (value.Participants |> Set.toList |> List.collect (fun v0 -> [ v0 ]))
+        @ (value.Participants |> List.collect (fun v0 -> (idsOfParticipant v0)))
 
     and private idsOfMemoryResidence (value: Fidelity.PSG.MemoryResidence) : NodeId list =
         match value with
@@ -1748,6 +1748,8 @@ module IntegrityNamed =
         | Fidelity.PSG.ObligationBody.BorrowedResultViewScope(a0) -> (idsOfBorrowedResultViewScopeModel a0)
         | Fidelity.PSG.ObligationBody.BufferAbsenceArgumentConversion(a0) -> (idsOfBufferAbsenceArgumentConversionModel a0)
         | Fidelity.PSG.ObligationBody.SharedBufferPlacementObligation(_) -> []
+        | Fidelity.PSG.ObligationBody.MaterializedNulSentinel(_, _, _, _, _) -> []
+        | Fidelity.PSG.ObligationBody.OmittedNulSentinel -> []
 
     and private idsOfObligationInfo (value: Fidelity.PSG.ObligationInfo) : NodeId list =
         (idsOfObligationBody value.Body)
