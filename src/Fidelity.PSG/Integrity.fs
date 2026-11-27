@@ -1067,6 +1067,11 @@ module Integrity =
     /// stored copies, including the ordered requirement and snapshot accounts.
     let private memoryRows (revision: Revision) =
         let memory = revision.Emission.Memory
+        let imports = revision.Emission.Boundary.Imports
+        /// The region runtime join settles its import names, sibling runtime spaces
+        /// and independently delivered import descriptors once per revision, then
+        /// answers every memory row from that settled context.
+        let regionContext = RegionRuntimeIntegrity.context revision
         let rec intrinsic seen id arguments =
             if Set.contains id seen then None else
             match revision.Nodes.TryFind id with
@@ -1522,122 +1527,15 @@ module Integrity =
                   | _ when row.Kind=MemoryRegionKind.CopyOut || row.Kind=MemoryRegionKind.RetireCopy ->
                       yield defect part row.Site "Independent copy lost its endpoint identity."
                   | _ -> ()
-                  let imports=revision.Emission.Boundary.Imports
-                  let importQualifiedName (imported: BoundaryImport) =
-                      let bindingName =
-                          match imported.DeclarationFacts.TryFind imported.Binding with
-                          | Some { Form = "binding"; Text = [name] } -> Some name
-                          | _ ->
-                              match revision.Nodes.TryFind imported.Binding with
-                              | Some { Kind = SemanticKind.Binding(name, _, _, _) } -> Some name
-                              | _ -> None
-                      match revision.SourceReadings.ContextHeaders.TryFind imported.Scope, bindingName with
-                      | Some header, Some name ->
-                          Some (match header.Name with "" -> name | prefix -> prefix + "." + name)
-                      | _ -> None
-                  let rec valueWithIdIn (facts: Map<NodeId, BoundaryDeclarationFact>) seen id =
-                      if Set.contains id seen then None else
-                      let seen=Set.add id seen
-                      match facts.TryFind id with
-                      | Some {Form=("reference"|"annotation"|"quotation");References=[next]} -> valueWithIdIn facts seen next
-                      | Some {Form="binding";Numbers=[zero;_];References=[next]} when zero=0I -> valueWithIdIn facts seen next
-                      | Some fact -> Some(id,fact,seen)
-                      | None -> None
-                  let valueWithId seen id = valueWithIdIn row.Declarations seen id
-                  let value seen id = valueWithId seen id |> Option.map (fun (_,fact,_) -> fact)
-                  let placementName () =
-                      region |> Option.bind (fun owner ->
-                          match valueWithId Set.empty owner.SpacePlacement with
-                          | Some (_, placement, visited)
-                              when placement.Form = "record" && placement.Numbers.IsEmpty
-                                   && placement.References.Length >= placement.Text.Length
-                                   && (Set.ofList placement.Text).Count = placement.Text.Length ->
-                              let knownType =
-                                  match placement.SourceType with
-                                  | TypeIdentity.Error _ -> false
-                                  | _ -> true
-                              let prefix = List.take placement.Text.Length placement.References
-                              let tail = List.skip placement.Text.Length placement.References
-                              let shapeOk =
-                                  match tail with
-                                  | [] -> true
-                                  | [ copySource ] ->
-                                      match valueWithId visited copySource with
-                                      | Some (_, baseFact, _) ->
-                                          knownType
-                                          && baseFact.Form = "record"
-                                          && baseFact.Numbers.IsEmpty
-                                          && baseFact.References.Length = baseFact.Text.Length
-                                          && (Set.ofList baseFact.Text).Count = baseFact.Text.Length
-                                          && baseFact.SourceType = placement.SourceType
-                                          && Set.ofList baseFact.Text = Set.ofList placement.Text
-                                      | None -> false
-                                  | _ -> false
-                              if not shapeOk then None
-                              else
-                                  match List.zip placement.Text prefix |> List.filter (fun (k, _) -> k = "Name") with
-                                  | [ ("Name", nameId) ] ->
-                                      match valueWithId visited nameId with
-                                      | Some (_, { Form = "string"; Text = [spaceName]; Numbers = []; References = [] }, _) ->
-                                          Some spaceName
-                                      | _ -> None
-                                  | _ -> None
-                          | _ -> None)
-                  let regionDescriptorFields =
-                      Set.ofList
-                          [ "Space"; "EscapeSpace"; "Acquire"; "Release"; "FailureAction"
-                            "Address"; "Protection"; "Flags"; "FileDescriptor"; "Offset"; "FailureValue"; "ReleaseSuccess" ]
-                  let descriptorFieldString (facts: Map<NodeId, BoundaryDeclarationFact>) (fields: (string * NodeId) list) fieldName =
-                      fields |> List.tryPick (fun (k, id) ->
-                          if k <> fieldName then None
-                          else
-                              match valueWithIdIn facts Set.empty id with
-                              | Some (_, { Form = "string"; Text = [text]; Numbers = []; References = [] }, _) -> Some text
-                              | _ -> None)
-                  let declaredDescriptorSpace (facts: Map<NodeId, BoundaryDeclarationFact>) (fact: BoundaryDeclarationFact) =
-                      if fact.Form = "record" && fact.Numbers.IsEmpty && fact.Text.Length = fact.References.Length
-                         && regionDescriptorFields.IsSubsetOf(Set.ofList fact.Text) then
-                          descriptorFieldString facts (List.zip fact.Text fact.References) "Space"
-                      else None
-                  let declaredDescriptorContract (facts: Map<NodeId, BoundaryDeclarationFact>) (fact: BoundaryDeclarationFact) =
-                      if fact.Form = "record" && fact.Numbers.IsEmpty && fact.Text.Length = fact.References.Length
-                         && regionDescriptorFields.IsSubsetOf(Set.ofList fact.Text) then
-                          let fields = List.zip fact.Text fact.References
-                          match descriptorFieldString facts fields "Space",
-                                descriptorFieldString facts fields "Acquire",
-                                descriptorFieldString facts fields "Release" with
-                          | Some spaceName, Some acquireName, Some releaseName -> Some (spaceName, acquireName, releaseName)
-                          | _ -> None
-                      else None
+                  let placement = RegionRuntimeIntegrity.placementSpace row.Declarations region
+                  let value seen id = RegionRuntimeIntegrity.declarationValue row.Declarations seen id
                   match row.Runtime with
                   | None ->
-                      match placementName () with
+                      match placement with
                       | None ->
                           yield defect part row.Site "Region runtime space does not match a unique immutable allocation placement Name."
                       | Some placedSpace ->
-                          let matchingDeclaredInRow =
-                              row.Declarations.Values |> Seq.exists (fun fact -> declaredDescriptorSpace row.Declarations fact = Some placedSpace)
-                          let matchingSiblingRuntime =
-                              memory.Operations.Values |> Seq.exists (function
-                                  | MemoryWitnessOperation.Region other ->
-                                      other.Runtime |> Option.exists (fun rt -> rt.Contract.Space = placedSpace)
-                                  | _ -> false)
-                          let importNames =
-                              imports.Values
-                              |> Seq.choose (fun imp -> importQualifiedName imp |> Option.map (fun name -> name, imp.Identity))
-                              |> Seq.toList
-                          let matchingDeclaredInImports =
-                              imports.Values |> Seq.exists (fun imp ->
-                                  imp.DeclarationFacts.Values |> Seq.exists (fun fact ->
-                                      match declaredDescriptorContract imp.DeclarationFacts fact with
-                                      | Some (spaceName, acquireName, releaseName) when spaceName = placedSpace ->
-                                          let acqIds = importNames |> List.choose (fun (n, id) -> if n = acquireName then Some id else None)
-                                          let relIds = importNames |> List.choose (fun (n, id) -> if n = releaseName then Some id else None)
-                                          match acqIds, relIds with
-                                          | [ acqId ], [ relId ] when acqId <> relId -> true
-                                          | _ -> false
-                                      | _ -> false))
-                          if matchingDeclaredInRow || matchingSiblingRuntime || matchingDeclaredInImports then
+                          if RegionRuntimeIntegrity.withdrawnRuntimeCorroborated regionContext row.Declarations placedSpace then
                               yield defect part row.Site "Region runtime was withdrawn while its allocation placement matches a declared region runtime."
                   | Some runtime ->
                       let importSupport (imported: BoundaryImport) =
@@ -1693,8 +1591,8 @@ module Integrity =
                               when runtime.Acquire <> runtime.Release
                                    && acquireImport.Identity = runtime.Acquire
                                    && releaseImport.Identity = runtime.Release
-                                   && importQualifiedName acquireImport = Some runtime.Contract.Acquire
-                                   && importQualifiedName releaseImport = Some runtime.Contract.Release ->
+                                   && RegionRuntimeIntegrity.importQualifiedName revision acquireImport = Some runtime.Contract.Acquire
+                                   && RegionRuntimeIntegrity.importQualifiedName revision releaseImport = Some runtime.Contract.Release ->
                               Some (acquireImport, releaseImport)
                           | _ -> None
                       if importsMatched.IsNone then
@@ -1732,7 +1630,7 @@ module Integrity =
                               | None -> false
                           if not participantsOk then
                               yield defect part row.Site "Region runtime participants differ from the immutable descriptor and bounded acquire or release imports."
-                          if placementName () <> Some contract.Space then
+                          if placement <> Some contract.Space then
                               yield defect part row.Site "Region runtime space does not match a unique immutable allocation placement Name."
                           match row.CopyOwner |> Option.bind revision.Codata.RegionCopyEndpoints.TryFind |> Option.bind _.Returned with
                           | Some life ->

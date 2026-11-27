@@ -13,6 +13,7 @@
     <Compile Include="../../tools/BinaryGeneration.fs" Link="BinaryGeneration.fs" />
     <Compile Include="BinaryTests.fs" />
     <Compile Include="BinaryShapeTests.fs" />
+    <Compile Include="SerializationDeterminismTests.fs" />
     <Compile Include="MappedRevisionTests.fs" />
     <Compile Include="../../tools/JsonGeneration.fs" Link="JsonGeneration.fs" />
     <Compile Include="JsonInspectionTests.fs" />

@@ -8782,3 +8782,334 @@ module TypedMemoryRegionAndViewIntegrityTests =
             plainCopy.Declarations.Add(NodeId 750, { plainCopy.Declarations[NodeId 750] with Text = [ "Name"; "Name"; "Access" ] })
         Assert.Contains(regionDefects (withRegionWitness plainRev { plainCopy with Declarations = dupFields }), fun v ->
             v.Reason = "Region runtime space does not match a unique immutable allocation placement Name.")
+
+    /// Wrap the admitted allocation placement record in exactly one typed
+    /// conversion, keeping the row, its allocation owner and its participants in
+    /// the same published account.
+    let private convertWrappedPlacement (rev: Revision) (witness: MemoryRegionWitness) : Revision * MemoryRegionWitness =
+        let convertId, typeId = NodeId 760, NodeId 761
+        let spaceType = namedType "MemorySpace"
+        let declarations =
+            witness.Declarations
+                .Add(typeId, mkFact "intrinsic" [ "Convert"; "MemorySpace" ] [] [] None spaceType)
+                .Add(convertId, mkFact "application" [] [] [ typeId; NodeId 750 ] None spaceType)
+        let declarationRows =
+            declarations |> Map.toList |> List.map (fun (id, _) ->
+                { Node = id; Role = ParticipantRole.RegionDeclaration; Ordinal = 0; Group = witness.Site })
+        let others = witness.Participants |> List.filter (fun p -> p.Role <> ParticipantRole.RegionDeclaration)
+        let proofAt = others |> List.findIndex (fun p -> p.Role = ParticipantRole.RegionProof)
+        let participants =
+            ((List.take proofAt others) @ declarationRows @ (List.skip proofAt others))
+            |> List.map (fun p ->
+                if p.Role = ParticipantRole.RegionAllocationSpace || p.Role = ParticipantRole.RegionStorageSpace
+                then { p with Node = convertId } else p)
+        let placed = { witness with Space = convertId; Declarations = declarations; Participants = participants }
+        ( { rev with
+              Codata =
+                  { rev.Codata with
+                      RegionAllocations =
+                          rev.Codata.RegionAllocations |> Map.map (fun _ owner -> { owner with SpacePlacement = convertId }) }
+              Emission =
+                  { rev.Emission with
+                      Memory =
+                        { rev.Emission.Memory with
+                            Operations = rev.Emission.Memory.Operations.Add(placed.Site, MemoryWitnessOperation.Region placed) } } },
+          placed )
+
+    [<Fact>]
+    let ``deferred allocation placement forms are admitted through a typed conversion and refused when malformed`` () =
+        let spaceType = namedType "MemorySpace"
+        let plainRev, plainWitness = buildRegionWitnessFixture "region" false false false false Map.empty
+        let plainBaseline = Integrity.check plainRev
+
+        // Positive controls: a plain complete record and a complete record with a
+        // copy base, each reached through exactly one typed identity conversion.
+        let convertedRev, _ = convertWrappedPlacement plainRev plainWitness
+        Assert.Empty(regionDefects convertedRev)
+        Assert.Equal<IntegrityViolation list>(plainBaseline, Integrity.check convertedRev)
+
+        let copyRev, copyWitness = buildRegionWitnessFixture "region" true false false false Map.empty
+        let convertedCopyRev, _ = convertWrappedPlacement copyRev copyWitness
+        Assert.Empty(regionDefects convertedCopyRev)
+
+        // A live runtime contract still matches a placement behind the conversion.
+        let runtimeRev, runtimeWitness = buildRegionWitnessFixture "region" false true true true Map.empty
+        let convertedRuntimeRev, _ = convertWrappedPlacement runtimeRev runtimeWitness
+        Assert.Empty(regionDefects convertedRuntimeRev)
+
+        // Fault-injection control on live runtime placement: changing only the Name behind
+        // the typed conversion breaks the live runtime contract space match.
+        let mismatchedRuntime =
+            let r, w = convertWrappedPlacement runtimeRev runtimeWitness
+            withRegionWitness r { w with Declarations = w.Declarations.Add(NodeId 751, mkFact "string" [ "arena" ] [] [] (Some(NodeId 750)) unitType) }
+        Assert.Contains(regionDefects mismatchedRuntime, fun v ->
+            v.Reason = "Region runtime space does not match a unique immutable allocation placement Name.")
+
+        // Exact-reason negative (soundness guard against shared-resolver Convert unwrapping):
+        // numeric Convert<int8>(290) on a runtime contract integer field (Flags = 717) must NOT
+        // be silently unwrapped to 290; it must fail closed on the exact source mapping contract.
+        let convertedFlagsDecls =
+            runtimeWitness.Declarations
+                .Add(NodeId 780, mkFact "intrinsic" [ "Convert"; "int8" ] [] [] None i64Type)
+                .Add(NodeId 781, mkFact "integer" [ "int64" ] [ 290I ] [] None i64Type)
+                .Add(NodeId 717, mkFact "application" [] [] [ NodeId 780; NodeId 781 ] (Some(NodeId 702)) i64Type)
+        let convertedFlagsRuntime =
+            match runtimeWitness.Runtime with
+            | Some rt -> Some { rt with Contract = { rt.Contract with Flags = 290L } }
+            | None -> None
+        let convertedFlagsRev =
+            withRegionWitness runtimeRev { runtimeWitness with Declarations = convertedFlagsDecls; Runtime = convertedFlagsRuntime }
+        Assert.Contains(regionDefects convertedFlagsRev, fun v ->
+            v.Reason = "Region runtime changed its exact source mapping contract.")
+
+        // Exact-reason negative (soundness guard on independent-copy heap Capacity):
+        // numeric Convert<uint8>(300) on the escape-space Capacity field must NOT be silently unwrapped to 300.
+        let copySpaceId, copyCapConvId, copyCapFnId, copyCapArgId = NodeId 790, NodeId 791, NodeId 792, NodeId 793
+        let copyNameId, copyKindId, copyAccessId = NodeId 794, NodeId 795, NodeId 796
+        let capClaimId = NodeId 806
+        let capClaim : ObligationInfo =
+            { Id = "copy_heap_cap"; Kind = "heap-capacity"; Logic = "QF_LIA"; Statement = "cap"; Source = "contract-test.clef:1:0"; Refs = []
+              Body = ObligationBody.CapacityFits(64L, 300L) }
+        let copyDecls =
+            runtimeWitness.Declarations
+                .Add(copySpaceId, mkFact "record" [ "Name"; "Kind"; "Access"; "Capacity" ] [] [ copyNameId; copyKindId; copyAccessId; copyCapConvId ] None spaceType)
+                .Add(copyNameId, mkFact "string" [ "heap" ] [] [] (Some copySpaceId) unitType)
+                .Add(copyKindId, mkFact "string" [ "heap" ] [] [] (Some copySpaceId) unitType)
+                .Add(copyAccessId, mkFact "string" [ "rw" ] [] [] (Some copySpaceId) unitType)
+                .Add(copyCapFnId, mkFact "intrinsic" [ "Convert"; "uint8" ] [] [] None i64Type)
+                .Add(copyCapArgId, mkFact "integer" [ "int64" ] [ 300I ] [] None i64Type)
+                .Add(copyCapConvId, mkFact "application" [] [] [ copyCapFnId; copyCapArgId ] (Some copySpaceId) i64Type)
+        let copyOutWitness =
+            { runtimeWitness with
+                Kind = MemoryRegionKind.CopyOut
+                CopyOwner = Some(NodeId 20)
+                Declarations = copyDecls
+                Obligations = runtimeWitness.Obligations @ [ capClaimId ] }
+        let returnedLife : RegionCopyLifetime =
+            { Application = NodeId 20; Implementation = NodeId 40; Caller = NodeId 40; Binding = NodeId 20
+              Uses = Set.empty; Retirements = [ NodeId 40, NodeId 30 ]; Space = copySpaceId
+              Policy = { ProjectPath = "contract-test.fidproj"; SourceVersion = "1"; Model = "explicit" } }
+        let copyCapRev =
+            let r = withRegionWitness runtimeRev copyOutWitness
+            { r with
+                CurrentClaims = r.CurrentClaims.Add(capClaimId, capClaim)
+                ObligationSources = r.ObligationSources.Add(capClaimId, [ [ NodeId 20; copySpaceId ] ])
+                Codata =
+                    { r.Codata with
+                        RegionCopyEndpoints =
+                            r.Codata.RegionCopyEndpoints.Add(NodeId 20, { r.Codata.RegionCopyEndpoints[NodeId 20] with Returned = Some returnedLife }) } }
+        Assert.Contains(regionDefects copyCapRev, fun v ->
+            v.Reason = "Independent copy lost its declared writable heap capacity claim.")
+
+        // Exact-reason negatives: every unsupported, nested, untyped, mismatched-type, or malformed
+        // placement shape yields no placement and is refused with the placement Name reason.
+        let malformedShapes =
+            [ ("conversion callee is another intrinsic",
+               fun (decls: Map<NodeId, BoundaryDeclarationFact>) ->
+                   decls.Add(NodeId 761, mkFact "intrinsic" [ "Region.alloc"; "x" ] [] [] None spaceType))
+              ("conversion callee has single-element Convert text",
+               fun (decls: Map<NodeId, BoundaryDeclarationFact>) ->
+                   decls.Add(NodeId 761, mkFact "intrinsic" [ "Convert" ] [] [] None spaceType))
+              ("conversion callee has empty operation",
+               fun (decls: Map<NodeId, BoundaryDeclarationFact>) ->
+                   decls.Add(NodeId 761, mkFact "intrinsic" [ "Convert"; "" ] [] [] None spaceType))
+              ("conversion application has Error SourceType",
+               fun (decls: Map<NodeId, BoundaryDeclarationFact>) ->
+                   decls.Add(NodeId 760, mkFact "application" [] [] [ NodeId 761; NodeId 750 ] None (TypeIdentity.Error "unresolved")))
+              ("conversion application has mismatched SourceType",
+               fun (decls: Map<NodeId, BoundaryDeclarationFact>) ->
+                   decls.Add(NodeId 760, mkFact "application" [] [] [ NodeId 761; NodeId 750 ] None i64Type))
+              ("nested Convert(Convert(record)) exceeds single-level limit",
+               fun (decls: Map<NodeId, BoundaryDeclarationFact>) ->
+                   decls
+                       .Add(NodeId 762, mkFact "application" [] [] [ NodeId 761; NodeId 750 ] None spaceType)
+                       .Add(NodeId 760, mkFact "application" [] [] [ NodeId 761; NodeId 762 ] None spaceType))
+              ("conversion callee is not an intrinsic",
+               fun (decls: Map<NodeId, BoundaryDeclarationFact>) ->
+                   decls.Add(NodeId 761, mkFact "record" [ "Name" ] [] [ NodeId 751 ] None spaceType))
+              ("conversion application has no argument",
+               fun (decls: Map<NodeId, BoundaryDeclarationFact>) ->
+                   decls.Add(NodeId 760, mkFact "application" [] [] [ NodeId 761 ] None spaceType))
+              ("conversion application has three references",
+               fun (decls: Map<NodeId, BoundaryDeclarationFact>) ->
+                   decls.Add(NodeId 760, mkFact "application" [] [] [ NodeId 761; NodeId 750; NodeId 751 ] None spaceType))
+              ("conversion argument is not a record",
+               fun (decls: Map<NodeId, BoundaryDeclarationFact>) ->
+                   decls.Add(NodeId 760, mkFact "application" [] [] [ NodeId 761; NodeId 751 ] None spaceType))
+              ("conversion argument cycles back to the application",
+               fun (decls: Map<NodeId, BoundaryDeclarationFact>) ->
+                   decls.Add(NodeId 760, mkFact "application" [] [] [ NodeId 761; NodeId 760 ] None spaceType))
+              ("placed record is partial",
+               fun (decls: Map<NodeId, BoundaryDeclarationFact>) ->
+                   decls.Add(NodeId 750, mkFact "record" [ "Name"; "Kind"; "Access" ] [] [ NodeId 751 ] None spaceType))
+              ("placed record names Name twice",
+               fun (decls: Map<NodeId, BoundaryDeclarationFact>) ->
+                   decls.Add(NodeId 750, mkFact "record" [ "Name"; "Name"; "Access" ] [] [ NodeId 751; NodeId 752; NodeId 753 ] None spaceType)) ]
+        for _, change in malformedShapes do
+            let rev, witness = convertWrappedPlacement plainRev plainWitness
+            let defects =
+                regionDefects (withRegionWitness rev { witness with Declarations = change witness.Declarations })
+            Assert.Contains(defects, fun v ->
+                v.Reason = "Region runtime space does not match a unique immutable allocation placement Name.")
+
+    /// Build a standalone region-descriptor fact set anchored at `baseId` naming `spaceName`, `acquireName`, `releaseName`.
+    let private mkSecondaryDescriptorFacts (baseId: int) (spaceName: string) (acquireName: string) (releaseName: string) : Map<NodeId, BoundaryDeclarationFact> =
+        let descriptorType = namedType "RegionMemoryDescriptor"
+        let recId = NodeId baseId
+        [ recId, mkFact "record"
+              [ "Space"; "EscapeSpace"; "Acquire"; "Release"; "FailureAction"
+                "Address"; "Protection"; "Flags"; "FileDescriptor"; "Offset"; "FailureValue"; "ReleaseSuccess" ]
+              []
+              [ for offset in 1 .. 12 -> NodeId (baseId + offset) ]
+              None descriptorType
+          NodeId (baseId + 1), mkFact "string" [ spaceName ] [] [] (Some recId) unitType
+          NodeId (baseId + 2), mkFact "string" [ "heap" ] [] [] (Some recId) unitType
+          NodeId (baseId + 3), mkFact "string" [ acquireName ] [] [] (Some recId) unitType
+          NodeId (baseId + 4), mkFact "string" [ releaseName ] [] [] (Some recId) unitType
+          NodeId (baseId + 5), mkFact "string" [ "trap" ] [] [] (Some recId) unitType
+          NodeId (baseId + 6), mkFact "integer" [ "int64" ] [ 0I ] [] (Some recId) i64Type
+          NodeId (baseId + 7), mkFact "integer" [ "int64" ] [ 3I ] [] (Some recId) i64Type
+          NodeId (baseId + 8), mkFact "integer" [ "int64" ] [ 34I ] [] (Some recId) i64Type
+          NodeId (baseId + 9), mkFact "integer" [ "int64" ] [ -1I ] [] (Some recId) i64Type
+          NodeId (baseId + 10), mkFact "integer" [ "int64" ] [ 0I ] [] (Some recId) i64Type
+          NodeId (baseId + 11), mkFact "integer" [ "int64" ] [ -1I ] [] (Some recId) i64Type
+          NodeId (baseId + 12), mkFact "integer" [ "int64" ] [ 0I ] [] (Some recId) i64Type ]
+        |> Map.ofList
+
+    /// Attach an independently delivered secondary scope (`NodeId 510`) with fresh binding/import
+    /// identities, valid ContextHeaders/Contexts/Ports, and distinct region descriptors.
+    let private withIndependentlyDeliveredDescriptors
+        (rev: Revision)
+        (includeRelease: bool)
+        (duplicateAcquire: bool)
+        (descriptors: (int * string * string * string) list)
+        : Revision =
+        let secondScope = NodeId 510
+        let acqBinding, acqId = NodeId 1110, NodeId 1120
+        let relBinding, relId = NodeId 1150, NodeId 1160
+        let dupBinding, dupId = NodeId 1190, NodeId 1200
+        let extraFacts =
+            descriptors
+            |> List.fold (fun acc (baseId, spaceName, acqName, relName) ->
+                Map.fold (fun m k v -> Map.add k v m) acc (mkSecondaryDescriptorFacts baseId spaceName acqName relName)) Map.empty
+        let acquireImport, _ = mkImport secondScope acqBinding acqId "mmap" (Some(NodeId 997)) extraFacts
+        let releaseImport, _ = mkImport secondScope relBinding relId "munmap" (Some(NodeId 996)) Map.empty
+        let dupAcquireImport, _ = mkImport secondScope dupBinding dupId "mmap" (Some(NodeId 995)) Map.empty
+        let scopeImports =
+            [ yield acqId, acquireImport
+              if includeRelease then yield relId, releaseImport
+              if duplicateAcquire then yield dupId, dupAcquireImport ]
+        let scopeHeader : SourceContextHeader =
+            { Identity = secondScope; Name = "Fidelity.Libc.SecondaryMemory"; Ports = Map.empty }
+        let imports' = scopeImports |> List.fold (fun acc (id, imp) -> Map.add id imp acc) rev.Emission.Boundary.Imports
+        { rev with
+            SourceReadings =
+                { rev.SourceReadings with
+                    ContextHeaders = rev.SourceReadings.ContextHeaders.Add(secondScope, scopeHeader)
+                    Contexts = rev.SourceReadings.Contexts.Add(secondScope, [ [] ]) }
+            Emission =
+                { rev.Emission with
+                    Boundary =
+                        { rev.Emission.Boundary with
+                            Imports = imports'
+                            ByScope = rev.Emission.Boundary.ByScope.Add(secondScope, scopeImports |> List.map fst) } } }
+
+    [<Fact>]
+    let ``off-space Runtime=None rows are corroborated by independently delivered import pairs and refused on coordinated withdrawal`` () =
+        let withdrawalReason = "Region runtime was withdrawn while its allocation placement matches a declared region runtime."
+        let acqName = "Fidelity.Libc.SecondaryMemory.mmap"
+        let relName = "Fidelity.Libc.SecondaryMemory.munmap"
+        let absentRev, _ = buildRegionWitnessFixture "region" false false false false Map.empty
+        let absentBaseline = Integrity.check absentRev
+        let arenaRowRev, _ = buildRegionWitnessFixture "arena" false false false false Map.empty
+        let scratchRowRev, _ = buildRegionWitnessFixture "scratch" false false false false Map.empty
+        let scratchBaseline = Integrity.check scratchRowRev
+
+        // Positive controls (#11616/#11623): an absent runtime with no local descriptor is
+        // admitted with ZERO added violations across full Integrity.check when the independently
+        // delivered pair declares only another space ("arena").
+        let offSpaceRev = withIndependentlyDeliveredDescriptors absentRev true false [ 930, "arena", acqName, relName ]
+        Assert.Empty(regionDefects offSpaceRev)
+        Assert.Equal<IntegrityViolation list>(absentBaseline, Integrity.check offSpaceRev)
+        Assert.Empty(regionDefects absentRev)
+
+        // Exact-reason negative: the same independently delivered pair names the selected
+        // placement space ("region"), so coordinated withdrawal is refused.
+        let matchingRev = withIndependentlyDeliveredDescriptors absentRev true false [ 930, "region", acqName, relName ]
+        let matchingDefects = regionDefects matchingRev
+        Assert.Equal(1, matchingDefects.Length)
+        Assert.Equal(withdrawalReason, matchingDefects[0].Reason)
+
+        // True multi-declaration combination: TWO distinct descriptor identities (930 for "region"
+        // and 950 for "arena") held simultaneously on the same independently delivered pair.
+        let twoDescriptors = [ 930, "region", acqName, relName; 950, "arena", acqName, relName ]
+        Assert.Contains(regionDefects (withIndependentlyDeliveredDescriptors absentRev true false twoDescriptors), fun v ->
+            v.Reason = withdrawalReason)
+        Assert.Contains(regionDefects (withIndependentlyDeliveredDescriptors arenaRowRev true false twoDescriptors), fun v ->
+            v.Reason = withdrawalReason)
+        let unaffectedScratchRev = withIndependentlyDeliveredDescriptors scratchRowRev true false twoDescriptors
+        Assert.Empty(regionDefects unaffectedScratchRev)
+        Assert.Equal<IntegrityViolation list>(scratchBaseline, Integrity.check unaffectedScratchRev)
+
+        // Fault-injection control 1: removing ONLY the release import breaks pair delivery,
+        // clearing the withdrawal refusal (proving both acquire and release imports are required).
+        let missingReleaseRev = withIndependentlyDeliveredDescriptors absentRev false false [ 930, "region", acqName, relName ]
+        Assert.Empty(regionDefects missingReleaseRev)
+        Assert.Equal<IntegrityViolation list>(absentBaseline, Integrity.check missingReleaseRev)
+
+        // Fault-injection control 2: setting Acquire = Release (identical import identity)
+        // clears corroboration (proving acquireId <> releaseId is enforced).
+        let sameRoleRev = withIndependentlyDeliveredDescriptors absentRev true false [ 930, "region", acqName, acqName ]
+        Assert.Empty(regionDefects sameRoleRev)
+
+        // Fault-injection control 3: duplicating the qualified acquire import name (ambiguous name)
+        // MUST NOT weaken withdrawal rejection — corroboration still refuses withdrawal.
+        let ambiguousAcquireRev = withIndependentlyDeliveredDescriptors absentRev true true [ 930, "region", acqName, relName ]
+        Assert.Contains(regionDefects ambiguousAcquireRev, fun v -> v.Reason = withdrawalReason)
+
+        // Fault-injection / causal isolation control 4 (two-site coordinated withdrawal):
+        // Build a two-site revision (Create at 10 + CopyTo at 20), both with Runtime = None and
+        // zero local/primary-import descriptors. Without the secondary pair, NEITHER site has
+        // withdrawalReason; adding ONLY the secondary pair triggers withdrawalReason at BOTH sites.
+        let createLayoutId, createCapId = NodeId 804, NodeId 805
+        let createLayoutClaim : ObligationInfo =
+            { Id = "reg_create_layout_2"; Kind = "memory-region_layout"; Logic = "QF_LIA"; Statement = "layout"; Source = "contract-test.clef:1:0"; Refs = []
+              Body = ObligationBody.ContinuationLayout([ 0, 64, 8 ], 64, 8) }
+        let createCapClaim : ObligationInfo =
+            { Id = "reg_create_cap_2"; Kind = "memory-region_capacity"; Logic = "QF_LIA"; Statement = "cap"; Source = "contract-test.clef:1:0"; Refs = []
+              Body = ObligationBody.CapacityFits(64L, 64L) }
+        let atCreate role ordinal id : Participant = { Node = id; Role = role; Ordinal = ordinal; Group = NodeId 10 }
+        let createObs = [ createLayoutId; createCapId; NodeId 800 ]
+        let _, absentWitness = buildRegionWitnessFixture "region" false false false false Map.empty
+        let createSite : MemoryRegionWitness =
+            { Site = NodeId 10; Region = NodeId 10; Kind = MemoryRegionKind.Create
+              Operand = None; Source = None; Count = None
+              Element = u8Slot; ElementBytes = 1; Length = 64; Offset = 0L; Capacity = 64L; Alignment = 8
+              Space = NodeId 750; Runtime = None; CopyOwner = None
+              Declarations = absentWitness.Declarations; Obligations = createObs
+              Participants =
+                [ atCreate ParticipantRole.Site 0 (NodeId 10)
+                  atCreate ParticipantRole.RegionOwner 0 (NodeId 10)
+                  atCreate ParticipantRole.RegionAllocationSpace 0 (NodeId 750)
+                  { Node = NodeId 10; Role = ParticipantRole.Site; Ordinal = 0; Group = NodeId 10 }
+                  atCreate ParticipantRole.RegionStorageSpace 0 (NodeId 750) ]
+                @ (absentWitness.Declarations |> Map.toList |> List.map (fst >> atCreate ParticipantRole.RegionDeclaration 0))
+                @ (createObs |> List.mapi (atCreate ParticipantRole.RegionProof)) }
+        let twoSiteUncorroborated =
+            { absentRev with
+                CurrentClaims = absentRev.CurrentClaims.Add(createLayoutId, createLayoutClaim).Add(createCapId, createCapClaim)
+                Obligations = absentRev.Obligations @ [ createLayoutClaim; createCapClaim ]
+                ObligationSources = absentRev.ObligationSources.Add(createLayoutId, [ [ NodeId 10 ] ]).Add(createCapId, [ [ NodeId 10 ] ])
+                Emission =
+                    { absentRev.Emission with
+                        Memory =
+                            { absentRev.Emission.Memory with
+                                Operations = absentRev.Emission.Memory.Operations.Add(NodeId 10, MemoryWitnessOperation.Region createSite)
+                                Required = Set.ofList [ NodeId 10; NodeId 20 ] } } }
+        let withdrawalDefects (r: Revision) =
+            Integrity.check r |> List.filter (fun v -> v.Part = "Emission.Memory.Operations.Region" && v.Reason = withdrawalReason)
+        Assert.Empty(withdrawalDefects twoSiteUncorroborated)
+        let twoSiteCorroborated = withIndependentlyDeliveredDescriptors twoSiteUncorroborated true false [ 930, "region", acqName, relName ]
+        let bothDefects = withdrawalDefects twoSiteCorroborated
+        Assert.Contains(bothDefects, fun v -> v.Node = Some(NodeId 10))
+        Assert.Contains(bothDefects, fun v -> v.Node = Some(NodeId 20))

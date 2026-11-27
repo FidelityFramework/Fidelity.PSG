@@ -1389,3 +1389,106 @@ let ``parseSentinelSmtBlock parses flat source and MLIR let blocks and rejects s
         match ObligationBody.parseSentinelSmtBlock anchor obs bad with
         | Result.Error _ -> ()
         | Result.Ok parsed -> failwithf "Expected sentinel block refusal, got %A" parsed
+
+[<Fact>]
+let ``the extracted literal sentinel proof agrees with the published obligation surface`` () =
+    let anchor = "sentinel_extract"
+    let observation = 3, 11, 4, 10, 0x41uy
+
+    Assert.Equal<(string * int * int64 * int64) list>(
+        LiteralSentinelProof.sentinelFields anchor observation,
+        ObligationBody.sentinelFields anchor observation)
+    Assert.Equal<(string list * string list * string list)>(
+        LiteralSentinelProof.sentinelTerms anchor observation,
+        ObligationBody.sentinelTerms anchor observation)
+    Assert.Equal<string>(
+        LiteralSentinelProof.sentinelPremisesQuery anchor observation,
+        ObligationBody.sentinelPremisesQuery anchor observation)
+    Assert.Equal<(int * string * string) list>(
+        LiteralSentinelProof.sentinelClauseQueries anchor observation,
+        ObligationBody.sentinelClauseQueries anchor observation)
+    Assert.Equal<(string * string) list>(
+        LiteralSentinelProof.sentinelParticipantRoles anchor,
+        ObligationBody.sentinelParticipantRoles anchor)
+
+    // The published participant roles carry exactly the declared formula variables,
+    // so the role-wired relevance helper reports the same names as the fields.
+    Assert.Equal<string list>(
+        LiteralSentinelProof.sentinelRoleVariables anchor,
+        LiteralSentinelProof.sentinelFields anchor observation |> List.map (fun (name, _, _, _) -> name))
+    Assert.Equal<string list>(
+        ObligationBody.sentinelMissingVariables anchor observation ["(= anchor_entry anchor_entry)"],
+        LiteralSentinelProof.sentinelMissingVariables anchor observation ["(= anchor_entry anchor_entry)"])
+
+    let decls, premises, expected = LiteralSentinelProof.sentinelTerms anchor observation
+    let block =
+        String.concat "\n" (
+            [ "; materialized sentinel block"
+              "(set-logic QF_BV)"
+              sprintf "(declare-const %s Bool)" anchor ]
+            @ decls
+            @ premises
+            @ [ sprintf "(assert (= %s (and %s)))" anchor (String.concat " " expected)
+                sprintf "(assert (not %s))" anchor
+                "(check-sat)"
+                "(reset)" ])
+    let accepted, acceptedViaBody =
+        LiteralSentinelProof.parseSentinelSmtBlock anchor observation block,
+        ObligationBody.parseSentinelSmtBlock anchor observation block
+    match accepted, acceptedViaBody with
+    | Result.Ok parsed, Result.Ok viaBody ->
+        Assert.Equal<string list>(parsed.Clauses, viaBody.Clauses)
+        Assert.Equal<bool>(parsed.MatchesExpected, viaBody.MatchesExpected)
+    | _ -> failwith "Both surfaces must accept a complete sentinel block."
+
+    // Fault injection: moving (check-sat) before assertions changes solver semantics from UNSAT to SAT
+    // and must be refused with the exact framing-order error.
+    let prematureCheckSatBlock =
+        String.concat "\n" (
+            [ "; tampered execution order"
+              "(set-logic QF_BV)"
+              sprintf "(declare-const %s Bool)" anchor ]
+            @ decls
+            @ [ "(check-sat)" ]
+            @ premises
+            @ [ sprintf "(assert (= %s (and %s)))" anchor (String.concat " " expected)
+                sprintf "(assert (not %s))" anchor
+                "(reset)" ])
+    match LiteralSentinelProof.parseSentinelSmtBlock anchor observation prematureCheckSatBlock,
+          ObligationBody.parseSentinelSmtBlock anchor observation prematureCheckSatBlock with
+    | Result.Error r1, Result.Error r2 ->
+        Assert.Equal<string>(r1, r2)
+        Assert.Contains("inventory differs", r1)
+    | other -> failwithf "Expected premature (check-sat) block to be refused, got %A" other
+
+    let missingResetAfterAssert =
+        String.concat "\n" (
+            [ "(set-logic QF_BV)"
+              sprintf "(declare-const %s Bool)" anchor ]
+            @ decls
+            @ premises
+            @ [ sprintf "(assert (= %s (and %s)))" anchor (String.concat " " expected)
+                sprintf "(assert (not %s))" anchor
+                "(reset)"
+                "(check-sat)" ])
+    match LiteralSentinelProof.parseSentinelSmtBlock anchor observation missingResetAfterAssert,
+          ObligationBody.parseSentinelSmtBlock anchor observation missingResetAfterAssert with
+    | Result.Error r1, Result.Error r2 ->
+        Assert.Equal<string>(r1, r2)
+        Assert.Contains("conclude with (check-sat) followed by (reset)", r1)
+    | other -> failwithf "Expected swapped (reset)/(check-sat) block to be refused, got %A" other
+
+    // Fault injection: every tampered block is refused identically with its exact reason.
+    let tampered =
+        [ block.Replace("(set-logic QF_BV)", "(set-logic QF_LIA)"), "inventory differs"
+          block.Replace(sprintf "(declare-const %s_entry (_ BitVec 32))" anchor, sprintf "(declare-const %s_shadow (_ BitVec 32))" anchor), "inventory differs"
+          block.Replace(sprintf "(assert (= %s_byte #x41))" anchor, sprintf "(assert (= %s_byte #x00))" anchor), "premises differ"
+          block.Replace("(reset)", ""), "conclude with (check-sat) followed by (reset)"
+          block + "\n(", "Unbalanced parentheses" ]
+    for bad, expectedFragment in tampered do
+        match LiteralSentinelProof.parseSentinelSmtBlock anchor observation bad,
+              ObligationBody.parseSentinelSmtBlock anchor observation bad with
+        | Result.Error reason, Result.Error reasonViaBody ->
+            Assert.Equal<string>(reason, reasonViaBody)
+            Assert.Contains(expectedFragment, reason)
+        | _ -> failwithf "Expected an exact refusal for a tampered sentinel block: %A" bad

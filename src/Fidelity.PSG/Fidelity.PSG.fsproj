@@ -27,6 +27,7 @@
     <Compile Include="Numeric.fs" />
     <Compile Include="Dimension.fs" />
     <Compile Include="TypeIdentity.fs" />
+    <Compile Include="LiteralSentinelProof.fs" />
     <Compile Include="Nodes.fs" />
     <Compile Include="Settled.fs" />
     <Compile Include="Edges.fs" />
@@ -38,6 +39,7 @@
     <Compile Include="Revision.fs" />
     <Compile Include="RevisionNavigation.fs" />
     <Compile Include="CallableAggregateIntegrity.fs" />
+    <Compile Include="RegionRuntimeIntegrity.fs" />
     <Compile Include="IntegrityNamed.fs" />
     <Compile Include="Integrity.fs" />
     <Compile Include="BinaryTypes.fs" />
