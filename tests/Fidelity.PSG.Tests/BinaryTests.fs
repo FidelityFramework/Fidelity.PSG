@@ -1492,3 +1492,104 @@ let ``the extracted literal sentinel proof agrees with the published obligation 
             Assert.Equal<string>(reason, reasonViaBody)
             Assert.Contains(expectedFragment, reason)
         | _ -> failwithf "Expected an exact refusal for a tampered sentinel block: %A" bad
+
+[<Fact>]
+let ``interleaved MLIR-exported sentinel blocks parse while use-before-declare and duplicate declarations refuse (#43)`` () =
+    let anchor = "sentinel_hello_world"
+    let observation = 0, 12, 0, 12, 0uy
+    let decls, _, expected = LiteralSentinelProof.sentinelTerms anchor observation
+
+    // Positive control: real Alex SMTTransfer + mlir-translate --export-smtlib interleaved declare/assert shape with let wrappers.
+    let interleavedMlirBlock =
+        String.concat "\n"
+            [ "; mlir-translate --export-smtlib interleaved form"
+              "(set-logic QF_BV)"
+              sprintf "(declare-const %s Bool)" anchor
+              decls[0]
+              sprintf "(assert (let ((tmp (= %s_entry #x00000000))) tmp))" anchor
+              decls[1]
+              sprintf "(assert (let ((tmp (= %s_offset #x0000000c))) tmp))" anchor
+              decls[2]
+              sprintf "(assert (let ((tmp (= %s_byte #x00))) tmp))" anchor
+              sprintf "(assert (let ((tmp (= %s_entry #x00000000)))\n  (let ((tmp_0 (= %s_offset #x0000000c)))\n    (let ((tmp_1 (= %s_byte #x00)))\n      (let ((tmp_2 (and tmp tmp_0 tmp_1)))\n        (let ((tmp_3 (= %s tmp_2)))\n          tmp_3))))))" anchor anchor anchor anchor
+              sprintf "(assert (let ((tmp (not %s))) tmp))" anchor
+              "(check-sat)"
+              "(reset)" ]
+
+    match LiteralSentinelProof.parseSentinelSmtBlock anchor observation interleavedMlirBlock,
+          ObligationBody.parseSentinelSmtBlock anchor observation interleavedMlirBlock with
+    | Result.Ok parsed, Result.Ok viaBody ->
+        Assert.Equal<string list>(expected, parsed.Clauses)
+        Assert.Equal<string list>(expected, viaBody.Clauses)
+        Assert.True(parsed.MatchesExpected)
+        Assert.True(viaBody.MatchesExpected)
+    | other -> failwithf "Expected interleaved MLIR sentinel block to parse cleanly, got %A" other
+
+    // Exact-reason negative 1 (fault injection): assertion referencing _offset before its declaration must fail closed.
+    let useBeforeDeclare =
+        String.concat "\n"
+            [ "(set-logic QF_BV)"
+              sprintf "(declare-const %s Bool)" anchor
+              decls[0]
+              sprintf "(assert (= %s_entry #x00000000))" anchor
+              sprintf "(assert (= %s_offset #x0000000c))" anchor
+              decls[1]
+              decls[2]
+              sprintf "(assert (= %s_byte #x00))" anchor
+              sprintf "(assert (= %s (and %s)))" anchor (String.concat " " expected)
+              sprintf "(assert (not %s))" anchor
+              "(check-sat)"
+              "(reset)" ]
+    match LiteralSentinelProof.parseSentinelSmtBlock anchor observation useBeforeDeclare with
+    | Result.Error reason ->
+        Assert.Contains(sprintf "'%s_offset'" anchor, reason)
+        Assert.Contains("before its declaration", reason)
+    | Result.Ok parsed -> failwithf "Expected use-before-declare refusal, got %A" parsed
+
+    // Exact-reason negative 1b (fault injection): unused let binding referencing _offset before its declaration must still refuse.
+    let unusedLetUseBeforeDeclare =
+        String.concat "\n"
+            [ "(set-logic QF_BV)"
+              sprintf "(declare-const %s Bool)" anchor
+              decls[0]
+              sprintf "(assert (let ((junk %s_offset)) (= %s_entry #x00000000)))" anchor anchor
+              decls[1]
+              sprintf "(assert (= %s_offset #x0000000c))" anchor
+              decls[2]
+              sprintf "(assert (= %s_byte #x00))" anchor
+              sprintf "(assert (= %s (and %s)))" anchor (String.concat " " expected)
+              sprintf "(assert (not %s))" anchor
+              "(check-sat)"
+              "(reset)" ]
+    match LiteralSentinelProof.parseSentinelSmtBlock anchor observation unusedLetUseBeforeDeclare with
+    | Result.Error reason ->
+        Assert.Contains(sprintf "'%s_offset'" anchor, reason)
+        Assert.Contains("before its declaration", reason)
+    | Result.Ok parsed -> failwithf "Expected unused-let use-before-declare refusal, got %A" parsed
+
+    // Exact-reason negative 2: duplicate declaration in interleaved body must refuse with inventory error.
+    let duplicateDecl =
+        String.concat "\n"
+            [ "(set-logic QF_BV)"
+              sprintf "(declare-const %s Bool)" anchor
+              decls[0]
+              sprintf "(assert (= %s_entry #x00000000))" anchor
+              decls[0]
+              decls[1]
+              sprintf "(assert (= %s_offset #x0000000c))" anchor
+              decls[2]
+              sprintf "(assert (= %s_byte #x00))" anchor
+              sprintf "(assert (= %s (and %s)))" anchor (String.concat " " expected)
+              sprintf "(assert (not %s))" anchor
+              "(check-sat)"
+              "(reset)" ]
+    match LiteralSentinelProof.parseSentinelSmtBlock anchor observation duplicateDecl with
+    | Result.Error reason -> Assert.Contains("inventory differs", reason)
+    | Result.Ok parsed -> failwithf "Expected duplicate declaration refusal, got %A" parsed
+
+    // Exact-reason negative 3: declaration after (check-sat) must refuse with trailing framing error.
+    let declAfterCheckSat =
+        interleavedMlirBlock.Replace("(check-sat)\n(reset)", sprintf "(check-sat)\n%s\n(reset)" decls[2])
+    match LiteralSentinelProof.parseSentinelSmtBlock anchor observation declAfterCheckSat with
+    | Result.Error reason -> Assert.Contains("conclude with (check-sat) followed by (reset)", reason)
+    | Result.Ok parsed -> failwithf "Expected declaration-after-check-sat refusal, got %A" parsed

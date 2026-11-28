@@ -153,57 +153,94 @@ module LiteralSentinelProof =
             |> List.map (fun (v, w, observed, _) ->
                 let literal = if w = 8 then sprintf "#x%02x" (byte observed) else sprintf "#x%08x" (uint32 observed)
                 sprintf "(= %s %s)" v literal)
+        let requiredSymbols = Set.ofList (anchor :: sentinelRoleVariables anchor)
         let expectedDeclarations =
             List.sort (sprintf "(declare-const %s Bool)" anchor :: declarations)
         let expectedTail = [ "(check-sat)"; "(reset)" ]
+        let rec collectFreeAtoms bound acc = function
+            | Atom name ->
+                if Set.contains name bound then acc else Set.add name acc
+            | Form [ Atom "let"; Form bindings; inner ] ->
+                let accAfterValues, nextBound =
+                    bindings
+                    |> List.fold (fun (seen, bnd) item ->
+                        match item with
+                        | Form [ Atom name; value ] -> collectFreeAtoms bound seen value, Set.add name bnd
+                        | other -> collectFreeAtoms bound seen other, bnd) (acc, bound)
+                collectFreeAtoms nextBound accAfterValues inner
+            | Form items -> List.fold (collectFreeAtoms bound) acc items
+        let rec containsAssert = function
+            | [] -> false
+            | Form (Atom "assert" :: _) :: _ -> true
+            | _ :: rest -> containsAssert rest
         parseForms (tokenize 0 []) []
         |> Result.bind (fun forms ->
-            // Validate execution order strictly: (set-logic QF_BV) first,
-            // then anchor/field declarations, then all assertions, then (check-sat) followed by (reset).
-            let rec splitHeader acc = function
-                | (Form (Atom "assert" :: _) :: _) as rest -> List.rev acc, rest
-                | other :: rest -> splitHeader (render other :: acc) rest
-                | [] -> List.rev acc, []
-            let rec splitAsserts acc = function
-                | Form [ Atom "assert"; body ] :: rest -> splitAsserts (body :: acc) rest
-                | Form (Atom "assert" :: _) :: _ -> Error "Malformed assert command in sentinel SMT-LIB block."
-                | rest -> Ok (List.rev acc, List.map render rest)
-            let header, afterHeader = splitHeader [] forms
-            splitAsserts [] afterHeader
-            |> Result.bind (fun (rawAssertions, tail) ->
-                let headerValid =
-                    match header with
-                    | "(set-logic QF_BV)" :: restHeader -> List.sort restHeader = expectedDeclarations
-                    | _ -> false
-                if not headerValid then
-                    Error "Sentinel SMT-LIB inventory differs from its checked logic, anchor, declarations, or solver framing."
-                elif tail <> expectedTail then
-                    Error "Sentinel SMT-LIB block must conclude with (check-sat) followed by (reset) after all assertions."
-                else
-                    let rec unwrapAll acc = function
-                        | [] -> Ok (List.rev acc)
-                        | expr :: rest ->
-                            unwrapLet Map.empty expr
-                            |> Result.bind (fun unwrapped -> unwrapAll (unwrapped :: acc) rest)
-                    unwrapAll [] rawAssertions
-                    |> Result.bind (function
-                        | [ entryPremise; offsetPremise; bytePremise; definition; negated ] ->
-                            let observedBodies = [ render entryPremise; render offsetPremise; render bytePremise ]
-                            if observedBodies <> expectedPremiseBodies then
-                                Error "Sentinel SMT-LIB premises differ from the checked storage coordinates or observed byte."
-                            elif negated <> Form [ Atom "not"; Atom anchor ] then
-                                Error "Sentinel SMT-LIB block lacks its exact negated anchor assertion."
-                            else
-                                match definition with
-                                | Form [ Atom "="; Atom anchorName; conclusion ] when anchorName = anchor ->
-                                    match conclusion with
-                                    | Form (Atom "and" :: items) ->
-                                        if items.IsEmpty then Error "Sentinel SMT-LIB conclusion conjunction is empty."
-                                        else
-                                            let clauses = List.map render items
+            // Validate execution order strictly while admitting both grouped-header source form
+            // and per-field interleaved MLIR-exported form (#43):
+            // 1. (set-logic QF_BV) first,
+            // 2. declarations and assertions before (check-sat), with every sentinel symbol
+            //    declared before any assertion (including unused let-binding RHS) that references it,
+            // 3. exact trailing (check-sat) followed by (reset).
+            match forms with
+            | Form [ Atom "set-logic"; Atom "QF_BV" ] :: afterLogic ->
+                let rec walkBody declared declForms asserts = function
+                    | (Form (Atom "declare-const" :: Atom name :: _) as decl) :: rest ->
+                        if Set.contains name declared then
+                            Error "Sentinel SMT-LIB inventory differs from its checked logic, anchor, declarations, or solver framing."
+                        else
+                            walkBody (Set.add name declared) (render decl :: declForms) asserts rest
+                    | Form [ Atom "assert"; body ] :: rest ->
+                        unwrapLet Map.empty body
+                        |> Result.bind (fun unwrapped ->
+                            walkBody declared declForms ((body, unwrapped, declared) :: asserts) rest)
+                    | Form (Atom "assert" :: _) :: _ ->
+                        Error "Malformed assert command in sentinel SMT-LIB block."
+                    | rest ->
+                        Ok (List.rev declForms, List.rev asserts, rest)
+                walkBody Set.empty [] [] afterLogic
+                |> Result.bind (fun (declForms, checkedAsserts, tailForms) ->
+                    let tail = List.map render tailForms
+                    if tail <> expectedTail then
+                        if containsAssert tailForms then
+                            Error "Sentinel SMT-LIB inventory differs from its checked logic, anchor, declarations, or solver framing."
+                        else
+                            Error "Sentinel SMT-LIB block must conclude with (check-sat) followed by (reset) after all assertions."
+                    elif List.sort declForms <> expectedDeclarations then
+                        Error "Sentinel SMT-LIB inventory differs from its checked logic, anchor, declarations, or solver framing."
+                    else
+                        let rec checkDeclareBeforeUse = function
+                            | [] -> Ok ()
+                            | (rawBody, _, declaredAtAssert) :: rest ->
+                                let referenced = collectFreeAtoms Set.empty Set.empty rawBody
+                                let undeclared =
+                                    Set.intersect referenced requiredSymbols
+                                    |> Set.filter (fun name -> not (Set.contains name declaredAtAssert))
+                                match Set.toList undeclared with
+                                | missing :: _ ->
+                                    Error (sprintf "Sentinel SMT-LIB assertion references '%s' before its declaration." missing)
+                                | [] -> checkDeclareBeforeUse rest
+                        checkDeclareBeforeUse checkedAsserts
+                        |> Result.bind (fun () ->
+                            match checkedAsserts |> List.map (fun (_, unwrapped, _) -> unwrapped) with
+                            | [ entryPremise; offsetPremise; bytePremise; definition; negated ] ->
+                                let observedBodies = [ render entryPremise; render offsetPremise; render bytePremise ]
+                                if observedBodies <> expectedPremiseBodies then
+                                    Error "Sentinel SMT-LIB premises differ from the checked storage coordinates or observed byte."
+                                elif negated <> Form [ Atom "not"; Atom anchor ] then
+                                    Error "Sentinel SMT-LIB block lacks its exact negated anchor assertion."
+                                else
+                                    match definition with
+                                    | Form [ Atom "="; Atom anchorName; conclusion ] when anchorName = anchor ->
+                                        match conclusion with
+                                        | Form (Atom "and" :: items) ->
+                                            if items.IsEmpty then Error "Sentinel SMT-LIB conclusion conjunction is empty."
+                                            else
+                                                let clauses = List.map render items
+                                                Ok { Clauses = clauses; MatchesExpected = (clauses = expected) }
+                                        | single ->
+                                            let clauses = [ render single ]
                                             Ok { Clauses = clauses; MatchesExpected = (clauses = expected) }
-                                    | single ->
-                                        let clauses = [ render single ]
-                                        Ok { Clauses = clauses; MatchesExpected = (clauses = expected) }
-                                | _ -> Error "Sentinel SMT-LIB block lacks its exact anchored conclusion definition."
-                        | _ -> Error "Sentinel SMT-LIB block lacks its exact premise, definition, and refutation assertions.")))
+                                    | _ -> Error "Sentinel SMT-LIB block lacks its exact anchored conclusion definition."
+                            | _ -> Error "Sentinel SMT-LIB block lacks its exact premise, definition, and refutation assertions."))
+            | _ ->
+                Error "Sentinel SMT-LIB inventory differs from its checked logic, anchor, declarations, or solver framing.")
