@@ -132,6 +132,8 @@ type PhgRevision =
     val Regions: PhgRegionStore
     val Obligations: PhgObligationStore
     val Boundaries: PhgBoundaryStore
+    val Grades: PhgGradeStore
+    val AccessRegions: PhgAccessRegionStore
     val SourceFingerprint: uint64
     new(revisionId, fileCount, fileNodeBases, fileNodeCounts, syntaxNodeCount, totalNodeCount, rootNodes,
         nodeKind, nodeFile, syntaxOrigin, parent, scopeOwner, refTarget, nodeType,
@@ -140,7 +142,7 @@ type PhgRevision =
         reachable, intrinsicTag, stringPoolId, numericMeet,
         edges, edgeCount, structuralEdgeCount, referenceEdgeCount, semanticEdgeCount,
         csr, types, measures, layouts, strings, srtpWitnesses, srtpWitnessCount,
-        callables, continuations, decisions, regions, obligations, boundaries, sourceFingerprint) =
+        callables, continuations, decisions, regions, obligations, boundaries, grades, accessRegions, sourceFingerprint) =
         { RevisionId = revisionId
           FileCount = fileCount
           FileNodeBases = fileNodeBases
@@ -190,6 +192,8 @@ type PhgRevision =
           Regions = regions
           Obligations = obligations
           Boundaries = boundaries
+          Grades = grades
+          AccessRegions = accessRegions
           SourceFingerprint = sourceFingerprint }
 
     /// Total live SoA bytes occupied by this saturated PhgRevision (excl. source arenas).
@@ -254,6 +258,8 @@ type PhgRevisionWorkspace(?initialNodes: int) =
     let regions = PhgRegionStore(64)
     let obligations = PhgObligationStore(128)
     let boundaries = PhgBoundaryStore(32)
+    let grades = PhgGradeStore()
+    let accessRegions = PhgAccessRegionStore()
 
     member _.EnsureNodeCapacity(needed: int, preserveCount: int) =
         if nodeKind.Length < needed then
@@ -354,6 +360,8 @@ type PhgRevisionWorkspace(?initialNodes: int) =
     member _.Regions = regions
     member _.Obligations = obligations
     member _.Boundaries = boundaries
+    member _.Grades = grades
+    member _.AccessRegions = accessRegions
 
 /// O(N + E) integrity verification for a saturated PhgRevision (incl. CSR, StringPool, Layouts, Measures).
 module PhgRevisionIntegrity =

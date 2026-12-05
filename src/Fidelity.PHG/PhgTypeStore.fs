@@ -40,7 +40,7 @@ module PhgTypeKind =
     let [<Literal>] Seq        = 35uy   // Data0 = elemTypeId, Data1 = 0
     let [<Literal>] Option     = 36uy   // Data0 = elemTypeId, Data1 = 0
     let [<Literal>] Result     = 37uy   // Data0 = okTypeId, Data1 = errTypeId
-    let [<Literal>] ByRef      = 38uy   // Data0 = elemTypeId, Data1 = isInRef (0/1)
+    let [<Literal>] ByRef      = 38uy   // Data0 = elemTypeId, Data1 = 0 (byref/RW), 1 (inref/RO), 2 (outref/WO)
     let [<Literal>] NativePtr  = 39uy   // Data0 = elemTypeId, Data1 = 0
     let [<Literal>] Record     = 40uy   // Data0 = symbolId, Data1 = argsPack
     let [<Literal>] Union      = 41uy   // Data0 = symbolId, Data1 = argsPack
@@ -54,6 +54,9 @@ module PhgTypeKind =
     let [<Literal>] FnPtr      = 49uy   // Data0 = fnTypeId, Data1 = 0 (opaque non-null C/top-level function pointer)
     let [<Literal>] ReadOnlyView = 50uy // Data0 = elemTypeId, Data1 = 0 (borrowed read-only bounded view)
     let [<Literal>] ExprQuote  = 51uy   // Data0 = innerTypeId, Data1 = 0 (compile-time quoted descriptor Expr<'T>)
+    let [<Literal>] View       = 52uy   // Data0 = elemTypeId, Data1 = accessMask (3=RW, 1=RO, 2=WO)
+    let [<Literal>] Arena      = 53uy   // Data0 = elemTypeId, Data1 = 0 (bump-allocated region arena)
+    let [<Literal>] Multivector = 54uy  // Data0 = algebraId, Data1 = parityDimId (0=even, >0=odd/parity, -1=any)
 
 /// Pre-interned canonical primitive TypeIds (indices 0..22 in every PhgTypeStore).
 module PrimType =
@@ -98,6 +101,8 @@ module UnifyStatus =
     let [<Literal>] TupleMismatch   = 3uy // CCS8006
     let [<Literal>] ByrefMismatch   = 4uy // CCS8007
     let [<Literal>] MeasureMismatch = 5uy // CCS8040
+    let [<Literal>] ParityMismatch  = 6uy // CLEF9620
+    let [<Literal>] AccessMismatch  = 7uy // CCS8022
 
 /// Flat Struct-of-Arrays NTU + Hindley-Milner Type Pool with path-compressed array Union-Find.
 /// Zero `Map`, zero per-type-variable heap ref cells, reusable via `Reset()` for pooled checking!
@@ -280,7 +285,8 @@ type PhgTypeStore(?initialCap: int) =
                     this.OccursAndAdjustLevel(varId, targetLevel, data1.[r], depth + 1)
                 | PhgTypeKind.Array | PhgTypeKind.List | PhgTypeKind.Seq | PhgTypeKind.Set | PhgTypeKind.Async
                 | PhgTypeKind.Option | PhgTypeKind.ByRef | PhgTypeKind.NativePtr | PhgTypeKind.Measure
-                | PhgTypeKind.CHandle | PhgTypeKind.FnPtr | PhgTypeKind.ReadOnlyView | PhgTypeKind.ExprQuote ->
+                | PhgTypeKind.CHandle | PhgTypeKind.FnPtr | PhgTypeKind.ReadOnlyView | PhgTypeKind.ExprQuote
+                | PhgTypeKind.View | PhgTypeKind.Arena ->
                     this.OccursAndAdjustLevel(varId, targetLevel, data0.[r], depth + 1)
                 | PhgTypeKind.Tuple ->
                     let s, n = data0.[r], data1.[r]
@@ -334,8 +340,16 @@ type PhgTypeStore(?initialCap: int) =
                             if data1.[r1] <> data1.[r2] then UnifyStatus.ByrefMismatch
                             else unifyRec data0.[r1] data0.[r2] (depth + 1)
                         | PhgTypeKind.List | PhgTypeKind.Seq | PhgTypeKind.Set | PhgTypeKind.Async | PhgTypeKind.Option | PhgTypeKind.NativePtr
-                        | PhgTypeKind.CHandle | PhgTypeKind.FnPtr | PhgTypeKind.ReadOnlyView | PhgTypeKind.ExprQuote ->
+                        | PhgTypeKind.CHandle | PhgTypeKind.FnPtr | PhgTypeKind.ReadOnlyView | PhgTypeKind.ExprQuote | PhgTypeKind.Arena ->
                             unifyRec data0.[r1] data0.[r2] (depth + 1)
+                        | PhgTypeKind.View ->
+                            if data1.[r1] <> data1.[r2] then UnifyStatus.AccessMismatch
+                            else unifyRec data0.[r1] data0.[r2] (depth + 1)
+                        | PhgTypeKind.Multivector ->
+                            // spec/grade-discipline.md §7.8 (distinct algebra identity) & §2.3 (exact parity -> CLEF9620)
+                            if data0.[r1] <> data0.[r2] then UnifyStatus.TypeMismatch
+                            elif data1.[r1] >= 0 && data1.[r2] >= 0 && data1.[r1] <> data1.[r2] then UnifyStatus.ParityMismatch
+                            else UnifyStatus.Ok
                         | PhgTypeKind.Measure ->
                             if data1.[r1] <> data1.[r2] then UnifyStatus.MeasureMismatch
                             else unifyRec data0.[r1] data0.[r2] (depth + 1)
@@ -442,7 +456,8 @@ type PhgTypeStore(?initialCap: int) =
                         if a = data0.[r] && b = data1.[r] then r else this.MakeMap(a, b)
                     | PhgTypeKind.List | PhgTypeKind.Seq | PhgTypeKind.Set | PhgTypeKind.Async | PhgTypeKind.Option
                     | PhgTypeKind.Array | PhgTypeKind.ByRef | PhgTypeKind.NativePtr
-                    | PhgTypeKind.CHandle | PhgTypeKind.FnPtr | PhgTypeKind.ReadOnlyView | PhgTypeKind.ExprQuote ->
+                    | PhgTypeKind.CHandle | PhgTypeKind.FnPtr | PhgTypeKind.ReadOnlyView | PhgTypeKind.ExprQuote
+                    | PhgTypeKind.View | PhgTypeKind.Arena ->
                         let e = copy data0.[r] (depth + 1)
                         if e = data0.[r] then r else this.MakeUnary(kinds.[r], e, data1.[r])
                     | PhgTypeKind.Measure ->
@@ -545,6 +560,9 @@ type PhgTypeStore(?initialCap: int) =
                 | PhgTypeKind.CHandle -> sb.Append("CHandle<") |> ignore; fmt data0.[r] (depth + 1); sb.Append('>') |> ignore
                 | PhgTypeKind.FnPtr -> sb.Append("FnPtr<") |> ignore; fmt data0.[r] (depth + 1); sb.Append('>') |> ignore
                 | PhgTypeKind.ReadOnlyView -> sb.Append("ReadOnlyView<") |> ignore; fmt data0.[r] (depth + 1); sb.Append('>') |> ignore
+                | PhgTypeKind.View -> sb.Append("View<") |> ignore; fmt data0.[r] (depth + 1); sb.Append('>') |> ignore
+                | PhgTypeKind.Arena -> sb.Append("Arena<") |> ignore; fmt data0.[r] (depth + 1); sb.Append('>') |> ignore
+                | PhgTypeKind.Multivector -> sb.Append($"Multivector<alg#{data0.[r]}, p#{data1.[r]}>") |> ignore
                 | PhgTypeKind.ExprQuote -> sb.Append("Expr<") |> ignore; fmt data0.[r] (depth + 1); sb.Append('>') |> ignore
                 | PhgTypeKind.ByRef -> sb.Append("byref<") |> ignore; fmt data0.[r] (depth + 1); sb.Append('>') |> ignore
                 | PhgTypeKind.NativePtr -> sb.Append("nativeptr<") |> ignore; fmt data0.[r] (depth + 1); sb.Append('>') |> ignore

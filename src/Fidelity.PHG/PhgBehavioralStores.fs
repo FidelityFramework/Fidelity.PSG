@@ -719,8 +719,19 @@ module PhgSmtEmitter =
                     writeInt64 &buf &pos ob.HiBound
                     writeAscii &buf &pos ")))\n"B
                 writeAscii &buf &pos "(assert (< x 0))\n(check-sat)\n"B
+            | PhgObligationKind.RegionLifetime ->
+                // Real QF_LIA lifetime ordering (`MemoryRegions.v`): reg_depth <= use_depth!
+                // Violation query `(> reg_d use_d)` is unsat iff backing region outlives target use.
+                if ob.AuxBits = 1 then
+                    writeAscii &buf &pos "(declare-const reg_d Int)\n(declare-const use_d Int)\n(assert (= reg_d "B
+                    writeInt64 &buf &pos ob.LoBound
+                    writeAscii &buf &pos "))\n(assert (= use_d "B
+                    writeInt64 &buf &pos ob.HiBound
+                    writeAscii &buf &pos "))\n(assert (> reg_d use_d))\n(check-sat)\n"B
+                else
+                    writeAscii &buf &pos "(assert true)\n(check-sat)\n"B
             | _ ->
-                // Unmodeled obligation kinds (MatchExhaustive, RegionLifetime, etc.) MUST NOT vacuously return unsat.
+                // Unmodeled obligation kinds (MatchExhaustive, etc.) MUST NOT vacuously return unsat.
                 writeAscii &buf &pos "(assert true)\n(check-sat)\n"B
 
     let private writeFilteredSmt2 (store: PhgObligationStore) (reachable: uint64[]) (totalNodeCount: int) (includeDischarged: bool) (buf: byref<byte[]>) : int =

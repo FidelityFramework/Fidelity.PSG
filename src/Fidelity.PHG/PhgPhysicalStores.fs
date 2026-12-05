@@ -42,6 +42,8 @@ module PhgIntrinsicModule =
     let [<Literal>] Result        = 27uy
     let [<Literal>] Region        = 28uy
     let [<Literal>] Ptr           = 29uy
+    let [<Literal>] View          = 30uy
+    let [<Literal>] Clifford      = 31uy
 
 /// Common intrinsic operation sub-codes packed into the high byte of `uint16` IntrinsicTag.
 module PhgIntrinsicOp =
@@ -152,6 +154,7 @@ type PhgMeasureStore(?initialCap: int) =
     let mutable termExps = GC.AllocateUninitializedArray<int>(initCap * 2)
     let mutable termCount = 0
     let mutable nextBaseId = 1
+    let mutable baseTorsion = Array.zeroCreate<int> 64 // 0 = free Z generator; m > 1 = Z_m torsion (e.g. parity: m = 2)
 
     // Reusable scratch for canonical merge-add (zero alloc!)
     let mutable tmpBases = GC.AllocateUninitializedArray<int> 64
@@ -165,6 +168,7 @@ type PhgMeasureStore(?initialCap: int) =
         dimCount <- 1
         termCount <- 0
         nextBaseId <- 1
+        Array.Clear(baseTorsion, 0, baseTorsion.Length)
 
     do initUnit ()
 
@@ -243,16 +247,44 @@ type PhgMeasureStore(?initialCap: int) =
                 dimCount <- id + 1
                 id
 
+    member private _.EnsureTorsionCap(b: int) =
+        if b >= baseTorsion.Length then
+            let mutable cap = max (b + 1) (baseTorsion.Length * 2)
+            let next = Array.zeroCreate<int> cap
+            Array.Copy(baseTorsion, 0, next, 0, baseTorsion.Length)
+            baseTorsion <- next
+
+    [<MethodImpl(MethodImplOptions.AggressiveInlining)>]
+    member private _.NormalizeExp(b: int, e: int) : int =
+        let m = if b >= 0 && b < baseTorsion.Length then baseTorsion.[b] else 0
+        if m > 1 then
+            let r = e % m
+            if r < 0 then r + m else r
+        else e
+
     /// Allocate a fresh primitive base dimension (e.g. `[<Measure>] type m`) and return its canonical `dimId`.
     member this.AllocBaseDim() : int =
         let b = nextBaseId
         nextBaseId <- b + 1
+        this.EnsureTorsionCap(b)
+        baseTorsion.[b] <- 0
+        tmpBases.[0] <- b
+        tmpExps.[0] <- 1
+        this.InternCanonical(tmpBases, tmpExps, 1)
+
+    /// Allocate a torsion base dimension (`modulus = 2` for `parity`, `parity * parity ≡ 1`, `spec/grade-discipline.md` §2.2).
+    member this.AllocTorsionBaseDim(modulus: int) : int =
+        let b = nextBaseId
+        nextBaseId <- b + 1
+        this.EnsureTorsionCap(b)
+        baseTorsion.[b] <- if modulus > 1 then modulus else 0
         tmpBases.[0] <- b
         tmpExps.[0] <- 1
         this.InternCanonical(tmpBases, tmpExps, 1)
 
     /// Multiply (`sign = 1`) or divide (`sign = -1`) two canonical dimensions in O(|d1| + |d2|),
-    /// cancelling zero exponents per `PhgInvariants.measure_group_abelian`. Returns `-1` on exponent overflow (`|e| > 16`).
+    /// cancelling zero exponents per `PhgInvariants.measure_group_abelian` and reducing torsion exponents mod m.
+    /// Returns `-1` on exponent overflow (`|e| > 16`).
     member this.Combine(d1: int, d2: int, sign2: int) : int =
         if d1 < 0 || d1 >= dimCount || d2 < 0 || d2 >= dimCount then 0
         elif d2 = 0 then d1
@@ -269,25 +301,31 @@ type PhgMeasureStore(?initialCap: int) =
                 let b1 = termBases.[s1 + i]
                 let b2 = termBases.[s2 + j]
                 if b1 < b2 then
-                    tmpBases.[k] <- b1; tmpExps.[k] <- termExps.[s1 + i]
-                    k <- k + 1; i <- i + 1
+                    let e = this.NormalizeExp(b1, termExps.[s1 + i])
+                    if e <> 0 then tmpBases.[k] <- b1; tmpExps.[k] <- e; k <- k + 1
+                    i <- i + 1
                 elif b2 < b1 then
-                    let e = termExps.[s2 + j] * sign2
+                    let e = this.NormalizeExp(b2, termExps.[s2 + j] * sign2)
                     if e < -16 || e > 16 then overflow <- true
-                    else tmpBases.[k] <- b2; tmpExps.[k] <- e; k <- k + 1; j <- j + 1
+                    elif e <> 0 then tmpBases.[k] <- b2; tmpExps.[k] <- e; k <- k + 1
+                    j <- j + 1
                 else
-                    let sum = termExps.[s1 + i] + termExps.[s2 + j] * sign2
+                    let sum = this.NormalizeExp(b1, termExps.[s1 + i] + termExps.[s2 + j] * sign2)
                     if sum < -16 || sum > 16 then overflow <- true
                     elif sum <> 0 then
                         tmpBases.[k] <- b1; tmpExps.[k] <- sum; k <- k + 1
                     i <- i + 1; j <- j + 1
             while i < n1 && not overflow do
-                tmpBases.[k] <- termBases.[s1 + i]; tmpExps.[k] <- termExps.[s1 + i]
-                k <- k + 1; i <- i + 1
+                let b1 = termBases.[s1 + i]
+                let e = this.NormalizeExp(b1, termExps.[s1 + i])
+                if e <> 0 then tmpBases.[k] <- b1; tmpExps.[k] <- e; k <- k + 1
+                i <- i + 1
             while j < n2 && not overflow do
-                let e = termExps.[s2 + j] * sign2
+                let b2 = termBases.[s2 + j]
+                let e = this.NormalizeExp(b2, termExps.[s2 + j] * sign2)
                 if e < -16 || e > 16 then overflow <- true
-                else tmpBases.[k] <- termBases.[s2 + j]; tmpExps.[k] <- e; k <- k + 1; j <- j + 1
+                elif e <> 0 then tmpBases.[k] <- b2; tmpExps.[k] <- e; k <- k + 1
+                j <- j + 1
             if overflow then -1
             else this.InternCanonical(tmpBases, tmpExps, k)
 
@@ -305,14 +343,17 @@ type PhgMeasureStore(?initialCap: int) =
             let s, n = dimStart.[d], dimLen.[d]
             this.EnsureTmp(n)
             let mutable overflow = false
+            let mutable k = 0
             for i = 0 to n - 1 do
-                let e = termExps.[s + i] * exp
+                let b = termBases.[s + i]
+                let e = this.NormalizeExp(b, termExps.[s + i] * exp)
                 if e < -16 || e > 16 then overflow <- true
-                else
-                    tmpBases.[i] <- termBases.[s + i]
-                    tmpExps.[i] <- e
+                elif e <> 0 then
+                    tmpBases.[k] <- b
+                    tmpExps.[k] <- e
+                    k <- k + 1
             if overflow then -1
-            else this.InternCanonical(tmpBases, tmpExps, n)
+            else this.InternCanonical(tmpBases, tmpExps, k)
 
     /// Square root of a canonical dimension: halves every exponent if all are even; returns `-1` if any exponent is odd.
     member this.TrySqrt(d: int) : int =
@@ -555,8 +596,10 @@ type PhgLayoutStore(?initialTypes: int) =
                 | PhgTypeKind.ByRef | PhgTypeKind.NativePtr | PhgTypeKind.Fun
                 | PhgTypeKind.CHandle | PhgTypeKind.FnPtr -> struct (ptrBytes, ptrBytes)
                 | PhgTypeKind.String | PhgTypeKind.Array | PhgTypeKind.ByteArray | PhgTypeKind.List | PhgTypeKind.Seq
-                | PhgTypeKind.ReadOnlyView ->
+                | PhgTypeKind.ReadOnlyView | PhgTypeKind.View | PhgTypeKind.Multivector ->
                     struct (ptrBytes * 2, ptrBytes) // Fat descriptor: (base_ptr, length)
+                | PhgTypeKind.Arena ->
+                    struct (ptrBytes * 3, ptrBytes) // NTUCompound(3) = { Base, Capacity, Position } (`memory-regions.md`)
                 | PhgTypeKind.Measure ->
                     this.ComputeTypeLayout(ts, ts.Data0.[r], depth + 1)
                 | PhgTypeKind.Option ->
@@ -692,3 +735,237 @@ type PhgLayoutStore(?initialTypes: int) =
         closureLayouts.[id] <- PhgClosureEnvLayout(enrichNodeId, lambdaNodeId, prefix, total, maxAl, sStart, n)
         closureCount <- id + 1
         id
+
+// ============================================================================
+// 6. Geometric Algebra Grade & Blade-Support Coeffect Store (`spec/grade-discipline.md`)
+//    Zero cost when `AlgebraCount = 0` (§7.1 Optionality)!
+// ============================================================================
+
+/// Declared Clifford algebra `Cl(p, q, r)` (`spec/grade-discipline.md` §3, §7.8).
+[<Struct; StructLayout(LayoutKind.Sequential)>]
+type PhgAlgebraDesc =
+    val Id: int
+    val P: byte
+    val Q: byte
+    val R: byte
+    val Dim: byte
+    val DeclNodeG: int
+    val ParityDimId: int
+    val Name: string
+    new(id, p, q, r, declNodeG, parityDimId, name) =
+        { Id = id; P = p; Q = q; R = r; Dim = p + q + r; DeclNodeG = declNodeG; ParityDimId = parityDimId; Name = name }
+    member inline this.BladeCount : int = 1 <<< int this.Dim
+    member inline this.NegMask : int =
+        let mutable m = 0
+        for i = int this.P to int this.P + int this.Q - 1 do m <- m ||| (1 <<< i)
+        m
+    member inline this.DegenMask : int =
+        let mutable m = 0
+        for i = int this.P + int this.Q to int this.Dim - 1 do m <- m ||| (1 <<< i)
+        m
+
+/// Blade support bitvector & Cayley sign helpers matching `ClefSpec.Semantics.GradeDiscipline` bit-for-bit!
+module PhgGradeMath =
+    [<MethodImpl(MethodImplOptions.AggressiveInlining)>]
+    let inline popcount32 (x: uint32) : int = System.Numerics.BitOperations.PopCount(x)
+
+    [<MethodImpl(MethodImplOptions.AggressiveInlining)>]
+    let inline popcount64 (x: uint64) : int = System.Numerics.BitOperations.PopCount(x)
+
+    /// Exact Cayley sign in {-1, 0, +1} for basis product `e_a * e_b` in `alg`.
+    let cayleySign (alg: inref<PhgAlgebraDesc>) (a: int) (b: int) : int =
+        let common = a &&& b
+        if (common &&& alg.DegenMask) <> 0 then 0
+        else
+            let mutable swaps = 0
+            let mutable aShift = a >>> 1
+            while aShift <> 0 do
+                swaps <- swaps + popcount32 (uint32 (aShift &&& b))
+                aShift <- aShift >>> 1
+            let negSq = popcount32 (uint32 (common &&& alg.NegMask))
+            if ((swaps + negSq) &&& 1) = 0 then 1 else -1
+
+    let supGp (alg: inref<PhgAlgebraDesc>) (ba: uint64) (bb: uint64) : uint64 =
+        let lim = alg.BladeCount
+        let mutable res = 0UL
+        for a = 0 to lim - 1 do
+            if ((ba >>> a) &&& 1UL) <> 0UL then
+                for b = 0 to lim - 1 do
+                    if ((bb >>> b) &&& 1UL) <> 0UL && cayleySign &alg a b <> 0 then
+                        res <- res ||| (1UL <<< (a ^^^ b))
+        res
+
+    let supOuter (alg: inref<PhgAlgebraDesc>) (ba: uint64) (bb: uint64) : uint64 =
+        let lim = alg.BladeCount
+        let mutable res = 0UL
+        for a = 0 to lim - 1 do
+            if ((ba >>> a) &&& 1UL) <> 0UL then
+                for b = 0 to lim - 1 do
+                    if ((bb >>> b) &&& 1UL) <> 0UL && (a &&& b) = 0 then
+                        res <- res ||| (1UL <<< (a ^^^ b))
+        res
+
+    let supInner (alg: inref<PhgAlgebraDesc>) (ba: uint64) (bb: uint64) : uint64 =
+        let lim = alg.BladeCount
+        let mutable res = 0UL
+        for a = 0 to lim - 1 do
+            if ((ba >>> a) &&& 1UL) <> 0UL then
+                for b = 0 to lim - 1 do
+                    if ((bb >>> b) &&& 1UL) <> 0UL then
+                        let c = a &&& b
+                        if (c = a || c = b) && cayleySign &alg a b <> 0 then
+                            res <- res ||| (1UL <<< (a ^^^ b))
+        res
+
+    let supGradeProj (alg: inref<PhgAlgebraDesc>) (k: int) (beta: uint64) : uint64 =
+        let lim = alg.BladeCount
+        let mutable res = 0UL
+        for a = 0 to lim - 1 do
+            if ((beta >>> a) &&& 1UL) <> 0UL && popcount32 (uint32 a) = k then
+                res <- res ||| (1UL <<< a)
+        res
+
+    let supComplement (alg: inref<PhgAlgebraDesc>) (beta: uint64) : uint64 =
+        let lim = alg.BladeCount
+        let full = lim - 1
+        let mutable res = 0UL
+        for a = 0 to lim - 1 do
+            if ((beta >>> a) &&& 1UL) <> 0UL then
+                res <- res ||| (1UL <<< (full ^^^ a))
+        res
+
+    let supRegressive (alg: inref<PhgAlgebraDesc>) (ba: uint64) (bb: uint64) : uint64 =
+        supComplement &alg (supOuter &alg (supComplement &alg ba) (supComplement &alg bb))
+
+    /// Narrow support `beta` to blades whose grade parity matches `isOdd` (`spec/grade-discipline.md` §4).
+    let narrowByParity (alg: inref<PhgAlgebraDesc>) (isOdd: bool) (beta: uint64) : uint64 =
+        let lim = alg.BladeCount
+        let target = if isOdd then 1 else 0
+        let mutable res = 0UL
+        for a = 0 to lim - 1 do
+            if ((beta >>> a) &&& 1UL) <> 0UL && (popcount32 (uint32 a) &&& 1) = target then
+                res <- res ||| (1UL <<< a)
+        res
+
+    /// Popcount image grade view `sigma(beta)` (`spec/grade-discipline.md` §3.5).
+    let gradeView (alg: inref<PhgAlgebraDesc>) (beta: uint64) : uint64 =
+        let lim = alg.BladeCount
+        let mutable res = 0UL
+        for a = 0 to lim - 1 do
+            if ((beta >>> a) &&& 1UL) <> 0UL then
+                res <- res ||| (1UL <<< popcount32 (uint32 a))
+        res
+
+    /// Compact slot index `[0..|beta|-1]` for basis blade `blade` inside packed support `beta` (`-1` if absent).
+    [<MethodImpl(MethodImplOptions.AggressiveInlining)>]
+    let packedSlotOf (beta: uint64) (blade: int) : int =
+        if blade < 0 || blade >= 64 || ((beta >>> blade) &&& 1UL) = 0UL then -1
+        else
+            let lowerMask = (1UL <<< blade) - 1UL
+            popcount64 (beta &&& lowerMask)
+
+/// Pooled flat SoA blade-support & algebra coeffect store (`O(1)` reset, zero allocation when unused!).
+[<Sealed>]
+type PhgGradeStore() =
+    let mutable algebras = Array.zeroCreate<PhgAlgebraDesc> 8
+    let mutable algebraCount = 0
+    let mutable nodeSupport = Array.empty<uint64>
+    let mutable nodeAlgId = Array.empty<int16>
+    let mutable nodeParity = Array.empty<byte> // 0 = unknown, 1 = even, 2 = odd
+    let mutable nodeHasSupport = Array.empty<byte>
+    let mutable nodeCount = 0
+
+    member _.Algebras = algebras
+    member _.AlgebraCount = algebraCount
+    member _.NodeSupport = nodeSupport
+    member _.NodeAlgId = nodeAlgId
+    member _.NodeParity = nodeParity
+    member _.NodeHasSupport = nodeHasSupport
+    member _.NodeCount = nodeCount
+
+    member _.Reset() =
+        algebraCount <- 0
+        nodeCount <- 0
+
+    member _.AddAlgebra(p: byte, q: byte, r: byte, declNodeG: int, parityDimId: int, name: string) : int =
+        let id = algebraCount
+        if id >= algebras.Length then
+            let next = Array.zeroCreate<PhgAlgebraDesc>(algebras.Length * 2)
+            Array.Copy(algebras, 0, next, 0, algebraCount)
+            algebras <- next
+        algebras.[id] <- PhgAlgebraDesc(id, p, q, r, declNodeG, parityDimId, name)
+        algebraCount <- id + 1
+        id
+
+    member _.PrepareNodes(sn: int) =
+        nodeCount <- sn
+        if sn > 0 then
+            if nodeSupport.Length < sn then
+                let cap = max sn (max 64 (nodeSupport.Length * 2))
+                nodeSupport <- Array.zeroCreate<uint64> cap
+                nodeAlgId <- Array.create cap -1s
+                nodeParity <- Array.zeroCreate<byte> cap
+                nodeHasSupport <- Array.zeroCreate<byte> cap
+            else
+                Array.Clear(nodeSupport, 0, sn)
+                Array.Fill(nodeAlgId, -1s, 0, sn)
+                Array.Clear(nodeParity, 0, sn)
+                Array.Clear(nodeHasSupport, 0, sn)
+
+    [<MethodImpl(MethodImplOptions.AggressiveInlining)>]
+    member _.SetNodeSupport(g: int, algId: int, beta: uint64, parityState: byte) =
+        if g >= 0 && g < nodeCount then
+            nodeAlgId.[g] <- int16 algId
+            nodeSupport.[g] <- beta
+            nodeParity.[g] <- parityState
+            nodeHasSupport.[g] <- 1uy
+
+// ============================================================================
+// 7. 2-Bit Access-Kind & Memory-Region Coeffect Store (`spec/access-kinds.md`, `spec/memory-regions.md`)
+// ============================================================================
+
+module PhgMemoryRegion =
+    let [<Literal>] Unassigned = 0uy
+    let [<Literal>] Stack      = 1uy
+    let [<Literal>] Arena      = 2uy
+    let [<Literal>] Peripheral = 3uy
+    let [<Literal>] Sram       = 4uy
+    let [<Literal>] Flash      = 5uy
+
+/// Pooled flat SoA store carrying settled 2-bit `Permitted`/`Used` access masks (`AccessLattice.v`)
+/// and memory region / scope-depth lifetime coeffects (`MemoryRegions.v`) per syntax node.
+[<Sealed>]
+type PhgAccessRegionStore() =
+    let mutable permitted = Array.empty<byte>
+    let mutable used = Array.empty<byte>
+    let mutable regionKind = Array.empty<byte>
+    let mutable scopeDepth = Array.empty<uint16>
+    let mutable backingScopeDepth = Array.empty<uint16>
+    let mutable nodeCount = 0
+
+    member _.Permitted = permitted
+    member _.Used = used
+    member _.RegionKind = regionKind
+    member _.ScopeDepth = scopeDepth
+    member _.BackingScopeDepth = backingScopeDepth
+    member _.NodeCount = nodeCount
+
+    member _.Reset() =
+        nodeCount <- 0
+
+    member _.Prepare(sn: int) =
+        nodeCount <- sn
+        if sn > 0 then
+            if permitted.Length < sn then
+                let cap = max sn (max 256 (permitted.Length * 2))
+                permitted <- Array.zeroCreate<byte> cap
+                used <- Array.zeroCreate<byte> cap
+                regionKind <- Array.zeroCreate<byte> cap
+                scopeDepth <- Array.zeroCreate<uint16> cap
+                backingScopeDepth <- Array.zeroCreate<uint16> cap
+            else
+                Array.Clear(permitted, 0, sn)
+                Array.Clear(used, 0, sn)
+                Array.Clear(regionKind, 0, sn)
+                Array.Clear(scopeDepth, 0, sn)
+                Array.Clear(backingScopeDepth, 0, sn)
