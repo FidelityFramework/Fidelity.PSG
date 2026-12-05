@@ -46,6 +46,12 @@ module PhgIntrinsicModule =
     let [<Literal>] Clifford      = 31uy
     let [<Literal>] Atomic        = 32uy
     let [<Literal>] Reactive      = 33uy
+    let [<Literal>] Js            = 34uy
+    let [<Literal>] Mbs           = 35uy
+    let [<Literal>] Nss           = 36uy
+    let [<Literal>] CredAuth      = 37uy
+    let [<Literal>] Gpu           = 38uy
+    let [<Literal>] Hw            = 39uy
 
 /// Common intrinsic operation sub-codes packed into the high byte of `uint16` IntrinsicTag.
 module PhgIntrinsicOp =
@@ -973,3 +979,141 @@ type PhgAccessRegionStore() =
                 Array.Clear(regionKind, 0, sn)
                 Array.Clear(scopeDepth, 0, sn)
                 Array.Clear(backingScopeDepth, 0, sn)
+
+// ============================================================================
+// 8. Phase 4 Substrate Store: Platform Predicates, MMIO Evidence, JS Boundary Grade & Durability Coeffects
+//    (`spec/platform-predicates.md`, `spec/javascript-boundary.md`, `spec/modular-blob-storage.md`,
+//     `spec/namespace-storage.md`, `spec/credential-authority.md`)
+// ============================================================================
+
+/// 3-valued compile-time platform predicate state (`Phase4Substrates.v`).
+module PhgPredState =
+    let [<Literal>] Pending      = 0uy
+    let [<Literal>] Established  = 1uy
+    let [<Literal>] Contradicted = 2uy
+
+/// Durability coeffect bitmask carried on the PHG (`modular-blob-storage.md` §7, `namespace-storage.md` §6).
+module PhgDurabilityFlags =
+    let [<Literal>] None              = 0x00uy
+    let [<Literal>] SurvivesPowerLoss = 0x01uy
+    let [<Literal>] AtomicWrite       = 0x02uy
+    let [<Literal>] Sealed            = 0x04uy
+    let [<Literal>] Chained           = 0x08uy
+    let [<Literal>] Replayable        = 0x10uy
+    let [<Literal>] Attenuated        = 0x20uy
+
+/// Settled `ClefPredicate` declaration record stored as PHG codata.
+[<Struct>]
+type PhgPredicateEntry =
+    val Name: string
+    val State: byte
+    val Source: string
+    val DeclNodeG: int
+    new(name, state, source, declNodeG) =
+        { Name = name; State = state; Source = source; DeclNodeG = declNodeG }
+
+/// Settled static MMIO access evidence recorded for each verified `Mmio.bind8/16/32` site.
+[<Struct>]
+type PhgMmioEvidence =
+    val BindNodeG: int
+    val GrantName: string
+    val RegisterName: string
+    val BaseAddress: uint64
+    val Offset: uint32
+    val WidthBytes: byte
+    val PermMask: byte
+    val PredicateName: string
+    new(bindNodeG, grantName, registerName, baseAddress, offset, widthBytes, permMask, predicateName) =
+        { BindNodeG = bindNodeG
+          GrantName = grantName
+          RegisterName = registerName
+          BaseAddress = baseAddress
+          Offset = offset
+          WidthBytes = widthBytes
+          PermMask = permMask
+          PredicateName = predicateName }
+
+/// Pooled flat SoA store carrying Phase 4 substrate codata (zero allocation when unused!).
+[<Sealed>]
+type PhgSubstrateStore() =
+    let mutable predicates = Array.empty<PhgPredicateEntry>
+    let mutable predicateCount = 0
+    let mutable mmioBindings = Array.empty<PhgMmioEvidence>
+    let mutable mmioBindingCount = 0
+    let mutable boundaryGrade = Array.empty<byte>
+    let mutable durabilityFlags = Array.empty<byte>
+    let mutable nodeCount = 0
+
+    member _.Predicates = predicates
+    member _.PredicateCount = predicateCount
+    member _.MmioBindings = mmioBindings
+    member _.MmioBindingCount = mmioBindingCount
+    member _.BoundaryGrade = boundaryGrade
+    member _.DurabilityFlags = durabilityFlags
+    member _.NodeCount = nodeCount
+
+    member _.Reset() =
+        predicateCount <- 0
+        mmioBindingCount <- 0
+        nodeCount <- 0
+
+    member _.PrepareNodes(sn: int) =
+        nodeCount <- sn
+        if sn > 0 then
+            if boundaryGrade.Length < sn then
+                let cap = max sn (max 64 (boundaryGrade.Length * 2))
+                boundaryGrade <- Array.zeroCreate<byte> cap
+                durabilityFlags <- Array.zeroCreate<byte> cap
+            else
+                Array.Clear(boundaryGrade, 0, sn)
+                Array.Clear(durabilityFlags, 0, sn)
+
+    member _.AddPredicate(entry: PhgPredicateEntry) : int =
+        let id = predicateCount
+        if id >= predicates.Length then
+            let cap = max 8 (predicates.Length * 2)
+            let next = Array.zeroCreate<PhgPredicateEntry> cap
+            if predicateCount > 0 then Array.Copy(predicates, 0, next, 0, predicateCount)
+            predicates <- next
+        predicates.[id] <- entry
+        predicateCount <- id + 1
+        id
+
+    member _.AddMmioEvidence(ev: PhgMmioEvidence) : int =
+        let id = mmioBindingCount
+        if id >= mmioBindings.Length then
+            let cap = max 8 (mmioBindings.Length * 2)
+            let next = Array.zeroCreate<PhgMmioEvidence> cap
+            if mmioBindingCount > 0 then Array.Copy(mmioBindings, 0, next, 0, mmioBindingCount)
+            mmioBindings <- next
+        mmioBindings.[id] <- ev
+        mmioBindingCount <- id + 1
+        id
+
+    [<MethodImpl(MethodImplOptions.AggressiveInlining)>]
+    member _.SetBoundaryGrade(g: int, grade: byte) =
+        if g >= 0 && g < nodeCount then
+            if grade > boundaryGrade.[g] then boundaryGrade.[g] <- grade
+
+    [<MethodImpl(MethodImplOptions.AggressiveInlining)>]
+    member _.OrDurability(g: int, flags: byte) =
+        if g >= 0 && g < nodeCount then
+            durabilityFlags.[g] <- durabilityFlags.[g] ||| flags
+
+    member _.TryGetPredicate(name: string) : ValueOption<PhgPredicateEntry> =
+        let mutable i = 0
+        let mutable found = ValueNone
+        while i < predicateCount && found.IsNone do
+            if String.Equals(predicates.[i].Name, name, StringComparison.Ordinal) then
+                found <- ValueSome predicates.[i]
+            i <- i + 1
+        found
+
+    member _.TryGetMmioEvidence(bindNodeG: int) : ValueOption<PhgMmioEvidence> =
+        let mutable i = 0
+        let mutable found = ValueNone
+        while i < mmioBindingCount && found.IsNone do
+            if mmioBindings.[i].BindNodeG = bindNodeG then
+                found <- ValueSome mmioBindings.[i]
+            i <- i + 1
+        found

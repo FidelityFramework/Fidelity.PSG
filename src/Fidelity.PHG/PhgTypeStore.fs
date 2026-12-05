@@ -62,6 +62,10 @@ module PhgTypeKind =
     let [<Literal>] Effect     = 57uy   // Data0 = 0, Data1 = 0 (Ranvier reactive observer Effect handle)
     let [<Literal>] Store      = 58uy   // Data0 = elemTypeId, Data1 = 0 (per-field reactive Store<'T>)
     let [<Literal>] Owner      = 59uy   // Data0 = 0, Data1 = 0 (Ranvier ownership scope Owner)
+    let [<Literal>] JsValue    = 60uy   // Data0 = 0, Data1 = 0 (opaque foreign JavaScript value; no subsumption)
+    let [<Literal>] JsRef      = 61uy   // Data0 = elemTypeId, Data1 = 0 (typed foreign JavaScript handle; no subsumption)
+    let [<Literal>] MbsHandle  = 62uy   // Data0 = recordTypeId, Data1 = 0 (opaque Modular Blob Storage handle)
+    let [<Literal>] CredToken  = 63uy   // Data0 = 0, Data1 = 0 (attenuated Credential Authority capability token)
 
 /// Pre-interned canonical primitive TypeIds (indices 0..22 in every PhgTypeStore).
 module PrimType =
@@ -347,9 +351,11 @@ type PhgTypeStore(?initialCap: int) =
                             else unifyRec data0.[r1] data0.[r2] (depth + 1)
                         | PhgTypeKind.List | PhgTypeKind.Seq | PhgTypeKind.Set | PhgTypeKind.Async | PhgTypeKind.Option | PhgTypeKind.NativePtr
                         | PhgTypeKind.CHandle | PhgTypeKind.FnPtr | PhgTypeKind.ReadOnlyView | PhgTypeKind.ExprQuote | PhgTypeKind.Arena
-                        | PhgTypeKind.Incremental | PhgTypeKind.Signal | PhgTypeKind.Store ->
+                        | PhgTypeKind.Incremental | PhgTypeKind.Signal | PhgTypeKind.Store
+                        | PhgTypeKind.JsRef | PhgTypeKind.MbsHandle ->
                             unifyRec data0.[r1] data0.[r2] (depth + 1)
-                        | PhgTypeKind.Effect | PhgTypeKind.Owner ->
+                        | PhgTypeKind.Effect | PhgTypeKind.Owner
+                        | PhgTypeKind.JsValue | PhgTypeKind.CredToken ->
                             UnifyStatus.Ok
                         | PhgTypeKind.View ->
                             if data1.[r1] <> data1.[r2] then UnifyStatus.AccessMismatch
@@ -467,7 +473,8 @@ type PhgTypeStore(?initialCap: int) =
                     | PhgTypeKind.Array | PhgTypeKind.ByRef | PhgTypeKind.NativePtr
                     | PhgTypeKind.CHandle | PhgTypeKind.FnPtr | PhgTypeKind.ReadOnlyView | PhgTypeKind.ExprQuote
                     | PhgTypeKind.View | PhgTypeKind.Arena
-                    | PhgTypeKind.Incremental | PhgTypeKind.Signal | PhgTypeKind.Store ->
+                    | PhgTypeKind.Incremental | PhgTypeKind.Signal | PhgTypeKind.Store
+                    | PhgTypeKind.JsRef | PhgTypeKind.MbsHandle ->
                         let e = copy data0.[r] (depth + 1)
                         if e = data0.[r] then r else this.MakeUnary(kinds.[r], e, data1.[r])
                     | PhgTypeKind.Measure ->
@@ -578,6 +585,10 @@ type PhgTypeStore(?initialCap: int) =
                 | PhgTypeKind.Effect -> sb.Append("Effect") |> ignore
                 | PhgTypeKind.Store -> sb.Append("Store<") |> ignore; fmt data0.[r] (depth + 1); sb.Append('>') |> ignore
                 | PhgTypeKind.Owner -> sb.Append("Owner") |> ignore
+                | PhgTypeKind.JsValue -> sb.Append("JsValue") |> ignore
+                | PhgTypeKind.JsRef -> sb.Append("JsRef<") |> ignore; fmt data0.[r] (depth + 1); sb.Append('>') |> ignore
+                | PhgTypeKind.MbsHandle -> sb.Append("Handle<") |> ignore; fmt data0.[r] (depth + 1); sb.Append('>') |> ignore
+                | PhgTypeKind.CredToken -> sb.Append("CredToken") |> ignore
                 | PhgTypeKind.ExprQuote -> sb.Append("Expr<") |> ignore; fmt data0.[r] (depth + 1); sb.Append('>') |> ignore
                 | PhgTypeKind.ByRef -> sb.Append("byref<") |> ignore; fmt data0.[r] (depth + 1); sb.Append('>') |> ignore
                 | PhgTypeKind.NativePtr -> sb.Append("nativeptr<") |> ignore; fmt data0.[r] (depth + 1); sb.Append('>') |> ignore
