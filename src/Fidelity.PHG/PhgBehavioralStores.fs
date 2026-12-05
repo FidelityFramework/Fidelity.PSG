@@ -775,6 +775,22 @@ module PhgSmtEmitter =
                     writeAscii &buf &pos "))\n(assert (> reg_d use_d))\n(check-sat)\n"B
                 else
                     writeAscii &buf &pos "(assert true)\n(check-sat)\n"B
+            | PhgObligationKind.RealRangeBounds ->
+                // Real QF_LRA scaled fixed-point bounds check (`numeric-selection.md` §9):
+                // LoBound/HiBound store micro-scaled bounds (1e-6); AuxBits = target finite limit (e.g., 10^9).
+                if ob.LoBound <= ob.HiBound && ob.AuxBits > 0 then
+                    let limit = int64 ob.AuxBits * 1000000L
+                    writeAscii &buf &pos "(assert (and (>= x "B
+                    writeInt64 &buf &pos ob.LoBound
+                    writeAscii &buf &pos ") (<= x "B
+                    writeInt64 &buf &pos ob.HiBound
+                    writeAscii &buf &pos ")))\n(assert (or (< x -"B
+                    writeInt64 &buf &pos limit
+                    writeAscii &buf &pos ") (> x "B
+                    writeInt64 &buf &pos limit
+                    writeAscii &buf &pos ")))\n(check-sat)\n"B
+                else
+                    writeAscii &buf &pos "(assert true)\n(check-sat)\n"B
             | _ ->
                 // Unmodeled obligation kinds (MatchExhaustive, etc.) MUST NOT vacuously return unsat.
                 writeAscii &buf &pos "(assert true)\n(check-sat)\n"B

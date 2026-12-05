@@ -52,6 +52,10 @@ module PhgIntrinsicModule =
     let [<Literal>] CredAuth      = 37uy
     let [<Literal>] Gpu           = 38uy
     let [<Literal>] Hw            = 39uy
+    let [<Literal>] Observable    = 40uy
+    let [<Literal>] Subscription  = 41uy
+    let [<Literal>] Actor         = 42uy
+    let [<Literal>] Ariel         = 43uy
 
 /// Common intrinsic operation sub-codes packed into the high byte of `uint16` IntrinsicTag.
 module PhgIntrinsicOp =
@@ -1033,13 +1037,72 @@ type PhgMmioEvidence =
           PermMask = permMask
           PredicateName = predicateName }
 
-/// Pooled flat SoA store carrying Phase 4 substrate codata (zero allocation when unused!).
+/// Actor synchronous RPC wait classification (`spec/synchronous-rpc-liveness.md`).
+module PhgWaitClass =
+    let [<Literal>] AcyclicStatic        = 0uy
+    let [<Literal>] OrderedCyclic        = 1uy
+    let [<Literal>] UnresolvedRouting    = 2uy
+    let [<Literal>] UnprovedWaitOrder    = 3uy
+    let [<Literal>] RequestedSupervision = 4uy
+
+/// Settled synchronous actor RPC wait-for classification site stored on the PHG.
+[<Struct>]
+type PhgRpcSite =
+    val SiteNodeG: int
+    val CallerActor: string
+    val CalleeActor: string
+    val WaitClass: byte
+    val Priority: int
+    val TimeoutMs: int
+    new(siteNodeG, callerActor, calleeActor, waitClass, priority, timeoutMs) =
+        { SiteNodeG = siteNodeG
+          CallerActor = callerActor
+          CalleeActor = calleeActor
+          WaitClass = waitClass
+          Priority = priority
+          TimeoutMs = timeoutMs }
+
+/// Settled inline module signature summary + `CallableInterfaceDigest` (`spec/namespace-and-module-signatures.md`).
+[<Struct>]
+type PhgSignatureEntry =
+    val ModuleName: string
+    val DeclNodeG: int
+    val SignatureHash: uint64
+    val CallableDigest: uint64
+    val AbstractTypeCount: int
+    val ExposedValCount: int
+    new(moduleName, declNodeG, signatureHash, callableDigest, abstractTypeCount, exposedValCount) =
+        { ModuleName = moduleName
+          DeclNodeG = declNodeG
+          SignatureHash = signatureHash
+          CallableDigest = callableDigest
+          AbstractTypeCount = abstractTypeCount
+          ExposedValCount = exposedValCount }
+
+/// Push-based `Observable<'T>` observer / fusion edge stored on the PHG (`spec/observable-computation.md` §6).
+[<Struct>]
+type PhgObservableEdge =
+    val ObsNodeG: int
+    val TargetNodeG: int
+    val IsFusedToIncremental: bool
+    new(obsNodeG, targetNodeG, isFusedToIncremental) =
+        { ObsNodeG = obsNodeG
+          TargetNodeG = targetNodeG
+          IsFusedToIncremental = isFusedToIncremental }
+
+/// Pooled flat SoA store carrying Phase 4 & Phase 5 substrate codata (zero allocation when unused!).
 [<Sealed>]
 type PhgSubstrateStore() =
     let mutable predicates = Array.empty<PhgPredicateEntry>
     let mutable predicateCount = 0
     let mutable mmioBindings = Array.empty<PhgMmioEvidence>
     let mutable mmioBindingCount = 0
+    let mutable rpcSites = Array.empty<PhgRpcSite>
+    let mutable rpcSiteCount = 0
+    let mutable signatures = Array.empty<PhgSignatureEntry>
+    let mutable signatureCount = 0
+    let mutable observableEdges = Array.empty<PhgObservableEdge>
+    let mutable observableEdgeCount = 0
     let mutable boundaryGrade = Array.empty<byte>
     let mutable durabilityFlags = Array.empty<byte>
     let mutable nodeCount = 0
@@ -1048,6 +1111,12 @@ type PhgSubstrateStore() =
     member _.PredicateCount = predicateCount
     member _.MmioBindings = mmioBindings
     member _.MmioBindingCount = mmioBindingCount
+    member _.RpcSites = rpcSites
+    member _.RpcSiteCount = rpcSiteCount
+    member _.Signatures = signatures
+    member _.SignatureCount = signatureCount
+    member _.ObservableEdges = observableEdges
+    member _.ObservableEdgeCount = observableEdgeCount
     member _.BoundaryGrade = boundaryGrade
     member _.DurabilityFlags = durabilityFlags
     member _.NodeCount = nodeCount
@@ -1055,6 +1124,9 @@ type PhgSubstrateStore() =
     member _.Reset() =
         predicateCount <- 0
         mmioBindingCount <- 0
+        rpcSiteCount <- 0
+        signatureCount <- 0
+        observableEdgeCount <- 0
         nodeCount <- 0
 
     member _.PrepareNodes(sn: int) =
@@ -1088,6 +1160,39 @@ type PhgSubstrateStore() =
             mmioBindings <- next
         mmioBindings.[id] <- ev
         mmioBindingCount <- id + 1
+        id
+
+    member _.AddRpcSite(site: PhgRpcSite) : int =
+        let id = rpcSiteCount
+        if id >= rpcSites.Length then
+            let cap = max 8 (rpcSites.Length * 2)
+            let next = Array.zeroCreate<PhgRpcSite> cap
+            if rpcSiteCount > 0 then Array.Copy(rpcSites, 0, next, 0, rpcSiteCount)
+            rpcSites <- next
+        rpcSites.[id] <- site
+        rpcSiteCount <- id + 1
+        id
+
+    member _.AddSignature(entry: PhgSignatureEntry) : int =
+        let id = signatureCount
+        if id >= signatures.Length then
+            let cap = max 8 (signatures.Length * 2)
+            let next = Array.zeroCreate<PhgSignatureEntry> cap
+            if signatureCount > 0 then Array.Copy(signatures, 0, next, 0, signatureCount)
+            signatures <- next
+        signatures.[id] <- entry
+        signatureCount <- id + 1
+        id
+
+    member _.AddObservableEdge(edge: PhgObservableEdge) : int =
+        let id = observableEdgeCount
+        if id >= observableEdges.Length then
+            let cap = max 8 (observableEdges.Length * 2)
+            let next = Array.zeroCreate<PhgObservableEdge> cap
+            if observableEdgeCount > 0 then Array.Copy(observableEdges, 0, next, 0, observableEdgeCount)
+            observableEdges <- next
+        observableEdges.[id] <- edge
+        observableEdgeCount <- id + 1
         id
 
     [<MethodImpl(MethodImplOptions.AggressiveInlining)>]
