@@ -367,11 +367,14 @@ type PhgTypeStore(?initialCap: int) =
                                         i <- i + 1
                                     st
                         | _ -> UnifyStatus.Ok
-                    elif (k1 = PhgTypeKind.Int && k2 = PhgTypeKind.Int32) || (k1 = PhgTypeKind.Int32 && k2 = PhgTypeKind.Int) then
+                    elif (k1 = PhgTypeKind.Int && (k2 = PhgTypeKind.Int32 || k2 = PhgTypeKind.Int64)) ||
+                         ((k1 = PhgTypeKind.Int32 || k1 = PhgTypeKind.Int64) && k2 = PhgTypeKind.Int) then
                         UnifyStatus.Ok
-                    elif (k1 = PhgTypeKind.UInt && k2 = PhgTypeKind.UInt32) || (k1 = PhgTypeKind.UInt32 && k2 = PhgTypeKind.UInt) then
+                    elif (k1 = PhgTypeKind.UInt && (k2 = PhgTypeKind.UInt32 || k2 = PhgTypeKind.UInt64)) ||
+                         ((k1 = PhgTypeKind.UInt32 || k1 = PhgTypeKind.UInt64) && k2 = PhgTypeKind.UInt) then
                         UnifyStatus.Ok
-                    elif (k1 = PhgTypeKind.Seq && k2 = PhgTypeKind.List) || (k1 = PhgTypeKind.List && k2 = PhgTypeKind.Seq) then
+                    elif (k1 = PhgTypeKind.Seq && (k2 = PhgTypeKind.List || k2 = PhgTypeKind.Array)) ||
+                         ((k1 = PhgTypeKind.List || k1 = PhgTypeKind.Array) && k2 = PhgTypeKind.Seq) then
                         unifyRec data0.[r1] data0.[r2] (depth + 1)
                     elif k1 = PhgTypeKind.Array && k2 = PhgTypeKind.NamedApp then
                         let p2 = data1.[r2]
