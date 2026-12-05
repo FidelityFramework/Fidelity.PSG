@@ -1,6 +1,6 @@
-# Fidelity.PSG
+# Fidelity.PHG
 
-Immutable published Program Semantic Graph / Program HyperGraph (Fidelity.PHG) data contract, Struct-of-Arrays binary image (FPHGIDX1), CSR adjacency index, scope delta batch, and checked BAREWire boundary store.
+Immutable published Program HyperGraph (Fidelity.PHG) data contract, Struct-of-Arrays binary image (FPHGIDX1), CSR adjacency index, scope delta batch, and checked BAREWire boundary store.
 
 ## Specification & Proofs
 
@@ -11,7 +11,7 @@ Immutable published Program Semantic Graph / Program HyperGraph (Fidelity.PHG) d
 ## Build & Verify
 
 ```powershell
-dotnet build src/Fidelity.PSG/Fidelity.PSG.fsproj
+dotnet build src/Fidelity.PHG/Fidelity.PHG.fsproj
 & ..\clef-lang-spec\build.ps1 runners run --name extraction-drift-gate
 & ..\clef-lang-spec\build.ps1 runners run --name clef-arena-diff-fuzzer
 ```
