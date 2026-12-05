@@ -48,6 +48,19 @@ module PhgPlacement =
     let [<Literal>] Arena      = 3uy
     let [<Literal>] Heap       = 4uy
 
+/// Settled numeric width, signedness, real representation & rounding coeffect flags (`width-inference.md` §5, `numeric-selection.md` §9, `rounding.md` §3.2).
+module PhgNumericFlags =
+    let [<Literal>] Unsigned      = 0x01uy // bit 0: settled integer range has lo >= 0 (use extui/shrui/divui/ult)
+    let [<Literal>] Settled       = 0x02uy // bit 1: scalar integer width coeffect is settled
+    let [<Literal>] ElemSettled   = 0x04uy // bit 2: array element cell width coeffect is settled
+    let [<Literal>] ElemUnsigned  = 0x08uy // bit 3: array element cell range has lo >= 0
+    let [<Literal>] RealF32       = 0x10uy // bits 4..5 = 1: IEEE binary32 selected
+    let [<Literal>] RealF64       = 0x20uy // bits 4..5 = 2: IEEE binary64 selected
+    let [<Literal>] RealReprMask  = 0x30uy
+    let [<Literal>] RoundToward0  = 0x40uy // bits 6..7 = 1: truncation toward zero
+    let [<Literal>] RoundDirected = 0x80uy // bits 6..7 = 2: directed outward rounding required
+    let [<Literal>] RoundMask     = 0xC0uy
+
 /// Compact helper for 1-bit-per-node dense bitsets (0.125 bytes/node!).
 module Bitset =
     [<MethodImpl(MethodImplOptions.AggressiveInlining)>]
@@ -91,6 +104,12 @@ type PhgRevision =
     val RangeMin: int64[]
     val RangeMax: int64[]
     val RangeValid: uint64[]
+    val SelectedWidth: byte[]
+    val SelectedFlags: byte[]
+    val ElemSelectedWidth: byte[]
+    val RealRangeMin: float[]
+    val RealRangeMax: float[]
+    val RealRangeValid: uint64[]
     val Reachable: uint64[]
     val IntrinsicTag: uint16[]
     val StringPoolId: int[]
@@ -116,8 +135,9 @@ type PhgRevision =
     val SourceFingerprint: uint64
     new(revisionId, fileCount, fileNodeBases, fileNodeCounts, syntaxNodeCount, totalNodeCount, rootNodes,
         nodeKind, nodeFile, syntaxOrigin, parent, scopeOwner, refTarget, nodeType,
-        escapeClass, demandClass, placement, ssaVersion, rangeMin, rangeMax, rangeValid, reachable,
-        intrinsicTag, stringPoolId, numericMeet,
+        escapeClass, demandClass, placement, ssaVersion, rangeMin, rangeMax, rangeValid,
+        selectedWidth, selectedFlags, elemSelectedWidth, realRangeMin, realRangeMax, realRangeValid,
+        reachable, intrinsicTag, stringPoolId, numericMeet,
         edges, edgeCount, structuralEdgeCount, referenceEdgeCount, semanticEdgeCount,
         csr, types, measures, layouts, strings, srtpWitnesses, srtpWitnessCount,
         callables, continuations, decisions, regions, obligations, boundaries, sourceFingerprint) =
@@ -142,6 +162,12 @@ type PhgRevision =
           RangeMin = rangeMin
           RangeMax = rangeMax
           RangeValid = rangeValid
+          SelectedWidth = selectedWidth
+          SelectedFlags = selectedFlags
+          ElemSelectedWidth = elemSelectedWidth
+          RealRangeMin = realRangeMin
+          RealRangeMax = realRangeMax
+          RealRangeValid = realRangeValid
           Reachable = reachable
           IntrinsicTag = intrinsicTag
           StringPoolId = stringPoolId
@@ -203,6 +229,12 @@ type PhgRevisionWorkspace(?initialNodes: int) =
     let mutable rangeMin = GC.AllocateUninitializedArray<int64> initCap
     let mutable rangeMax = GC.AllocateUninitializedArray<int64> initCap
     let mutable rangeValid = Array.zeroCreate<uint64> (Bitset.wordCount initCap)
+    let mutable selectedWidth = GC.AllocateUninitializedArray<byte> initCap
+    let mutable selectedFlags = GC.AllocateUninitializedArray<byte> initCap
+    let mutable elemSelectedWidth = GC.AllocateUninitializedArray<byte> initCap
+    let mutable realRangeMin = GC.AllocateUninitializedArray<float> initCap
+    let mutable realRangeMax = GC.AllocateUninitializedArray<float> initCap
+    let mutable realRangeValid = Array.zeroCreate<uint64> (Bitset.wordCount initCap)
     let mutable reachable = Array.zeroCreate<uint64> (Bitset.wordCount initCap)
     let mutable intrinsicTag = GC.AllocateUninitializedArray<uint16> initCap
     let mutable stringPoolId = GC.AllocateUninitializedArray<int> initCap
@@ -244,17 +276,25 @@ type PhgRevisionWorkspace(?initialNodes: int) =
             ssaVersion <- grow ssaVersion
             rangeMin <- grow rangeMin
             rangeMax <- grow rangeMax
+            selectedWidth <- grow selectedWidth
+            selectedFlags <- grow selectedFlags
+            elemSelectedWidth <- grow elemSelectedWidth
+            realRangeMin <- grow realRangeMin
+            realRangeMax <- grow realRangeMax
             intrinsicTag <- grow intrinsicTag
             stringPoolId <- grow stringPoolId
             numericMeet <- grow numericMeet
             let wc = Bitset.wordCount cap
             let nrv = Array.zeroCreate<uint64> wc
+            let nrrv = Array.zeroCreate<uint64> wc
             let nrc = Array.zeroCreate<uint64> wc
             if preserveCount > 0 then
                 let pwc = min (Bitset.wordCount preserveCount) rangeValid.Length
                 Array.Copy(rangeValid, 0, nrv, 0, pwc)
+                Array.Copy(realRangeValid, 0, nrrv, 0, pwc)
                 Array.Copy(reachable, 0, nrc, 0, pwc)
             rangeValid <- nrv
+            realRangeValid <- nrrv
             reachable <- nrc
 
     member _.EnsureEdgeCapacity(needed: int, preserveCount: int) =
@@ -290,6 +330,12 @@ type PhgRevisionWorkspace(?initialNodes: int) =
     member _.RangeMin = rangeMin
     member _.RangeMax = rangeMax
     member _.RangeValid = rangeValid
+    member _.SelectedWidth = selectedWidth
+    member _.SelectedFlags = selectedFlags
+    member _.ElemSelectedWidth = elemSelectedWidth
+    member _.RealRangeMin = realRangeMin
+    member _.RealRangeMax = realRangeMax
+    member _.RealRangeValid = realRangeValid
     member _.Reachable = reachable
     member _.IntrinsicTag = intrinsicTag
     member _.StringPoolId = stringPoolId
