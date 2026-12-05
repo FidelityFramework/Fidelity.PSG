@@ -691,13 +691,24 @@ module PhgSmtEmitter =
                     writeAscii &buf &pos ") (<= x "B
                     writeInt64 &buf &pos ob.HiBound
                     writeAscii &buf &pos ")))\n"B
-                let maxVal =
-                    match ob.AuxBits with
-                    | 8 -> 255L
-                    | 16 -> 65535L
-                    | 32 -> int64 UInt32.MaxValue
-                    | _ -> Int64.MaxValue
-                writeAscii &buf &pos "(assert (or (< x 0) (> x "B
+                let bw = ob.AuxBits &&& 0xFF
+                let isSigned = (ob.AuxBits &&& 0x100) <> 0
+                let minVal, maxVal =
+                    if isSigned then
+                        match bw with
+                        | 8 -> -128L, 127L
+                        | 16 -> -32768L, 32767L
+                        | 32 -> int64 Int32.MinValue, int64 Int32.MaxValue
+                        | _ -> Int64.MinValue, Int64.MaxValue
+                    else
+                        match bw with
+                        | 8 -> 0L, 255L
+                        | 16 -> 0L, 65535L
+                        | 32 -> 0L, int64 UInt32.MaxValue
+                        | _ -> 0L, Int64.MaxValue
+                writeAscii &buf &pos "(assert (or (< x "B
+                writeInt64 &buf &pos minVal
+                writeAscii &buf &pos ") (> x "B
                 writeInt64 &buf &pos maxVal
                 writeAscii &buf &pos ")))\n(check-sat)\n"B
             | PhgObligationKind.ArrayIndexBounds ->
@@ -709,7 +720,8 @@ module PhgSmtEmitter =
                     writeAscii &buf &pos ")))\n"B
                 writeAscii &buf &pos "(assert (< x 0))\n(check-sat)\n"B
             | _ ->
-                writeAscii &buf &pos "(assert false)\n(check-sat)\n"B
+                // Unmodeled obligation kinds (MatchExhaustive, RegionLifetime, etc.) MUST NOT vacuously return unsat.
+                writeAscii &buf &pos "(assert true)\n(check-sat)\n"B
 
     let private writeFilteredSmt2 (store: PhgObligationStore) (reachable: uint64[]) (totalNodeCount: int) (includeDischarged: bool) (buf: byref<byte[]>) : int =
         let mutable pos = 0
