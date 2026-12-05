@@ -674,6 +674,18 @@ module PhgSmtEmitter =
             writeInt64 &buf &pos v
             writeAscii &buf &pos ".0"B
 
+    let private writeSignedBv64 (buf: byref<byte[]>) (pos: byref<int>) (v: int64) =
+        if v >= 0L then
+            writeAscii &buf &pos "(_ bv"B
+            writeInt64 &buf &pos v
+            writeAscii &buf &pos " 64)"B
+        elif v = Int64.MinValue then
+            writeAscii &buf &pos "#x8000000000000000"B
+        else
+            writeAscii &buf &pos "(bvneg (_ bv"B
+            writeInt64 &buf &pos (-v)
+            writeAscii &buf &pos " 64))"B
+
     let private writeSingleObligation (ob: PhgObligation) (buf: byref<byte[]>) (pos: byref<int>) =
         writeAscii &buf &pos "; solver scope ob_"B
         writeInt64 &buf &pos (int64 ob.Id)
@@ -682,24 +694,16 @@ module PhgSmtEmitter =
         match ob.Kind with
         | PhgObligationKind.BitwiseBounds ->
             let bw = if ob.AuxBits = 8 || ob.AuxBits = 16 || ob.AuxBits = 32 || ob.AuxBits = 64 then ob.AuxBits else 64
-            writeAscii &buf &pos "\n(reset)\n(set-logic QF_BV)\n(declare-const x (_ BitVec "B
+            writeAscii &buf &pos "\n(reset)\n(set-logic QF_BV)\n(declare-const x (_ BitVec 64))\n"B
+            if ob.LoBound <= ob.HiBound then
+                writeAscii &buf &pos "(assert (and (bvsge x "B
+                writeSignedBv64 &buf &pos ob.LoBound
+                writeAscii &buf &pos ") (bvsle x "B
+                writeSignedBv64 &buf &pos ob.HiBound
+                writeAscii &buf &pos ")))\n"B
+            writeAscii &buf &pos "(assert (or (bvslt x (_ bv0 64)) (bvsge x (_ bv"B
             writeInt64 &buf &pos (int64 bw)
-            writeAscii &buf &pos "))\n"B
-            if ob.LoBound >= 0L && ob.LoBound <= ob.HiBound then
-                writeAscii &buf &pos "(assert (and (bvuge x (_ bv"B
-                writeInt64 &buf &pos ob.LoBound
-                writeAscii &buf &pos " "B
-                writeInt64 &buf &pos (int64 bw)
-                writeAscii &buf &pos ")) (bvule x (_ bv"B
-                writeInt64 &buf &pos ob.HiBound
-                writeAscii &buf &pos " "B
-                writeInt64 &buf &pos (int64 bw)
-                writeAscii &buf &pos "))))\n"B
-            writeAscii &buf &pos "(assert (bvuge x (_ bv"B
-            writeInt64 &buf &pos (int64 bw)
-            writeAscii &buf &pos " "B
-            writeInt64 &buf &pos (int64 bw)
-            writeAscii &buf &pos ")))\n(check-sat)\n"B
+            writeAscii &buf &pos " 64))))\n(check-sat)\n"B
         | PhgObligationKind.RealRangeBounds ->
             writeAscii &buf &pos "\n(reset)\n(set-logic QF_LRA)\n(declare-const x Real)\n"B
             if ob.LoBound <= ob.HiBound then
@@ -708,7 +712,16 @@ module PhgSmtEmitter =
                 writeAscii &buf &pos ") (<= x "B
                 writeRealInt64 &buf &pos ob.HiBound
                 writeAscii &buf &pos ")))\n"B
-            writeAscii &buf &pos "(assert (= x 0.0))\n(check-sat)\n"B
+            if ob.AuxBits > 0 then
+                // Micro-scaled finite range check (`numeric-selection.md` §9): |x| <= AuxBits * 1_000_000
+                let limit = int64 ob.AuxBits * 1000000L
+                writeAscii &buf &pos "(assert (or (< x (- "B
+                writeInt64 &buf &pos limit
+                writeAscii &buf &pos ".0)) (> x "B
+                writeInt64 &buf &pos limit
+                writeAscii &buf &pos ".0)))\n(check-sat)\n"B
+            else
+                writeAscii &buf &pos "(assert (= x 0.0))\n(check-sat)\n"B
         | PhgObligationKind.NonlinearRealBounds ->
             writeAscii &buf &pos "\n(reset)\n(set-logic QF_NRA)\n(declare-const x Real)\n"B
             if ob.LoBound <= ob.HiBound then
@@ -773,22 +786,6 @@ module PhgSmtEmitter =
                     writeAscii &buf &pos "))\n(assert (= use_d "B
                     writeInt64 &buf &pos ob.HiBound
                     writeAscii &buf &pos "))\n(assert (> reg_d use_d))\n(check-sat)\n"B
-                else
-                    writeAscii &buf &pos "(assert true)\n(check-sat)\n"B
-            | PhgObligationKind.RealRangeBounds ->
-                // Real QF_LRA scaled fixed-point bounds check (`numeric-selection.md` §9):
-                // LoBound/HiBound store micro-scaled bounds (1e-6); AuxBits = target finite limit (e.g., 10^9).
-                if ob.LoBound <= ob.HiBound && ob.AuxBits > 0 then
-                    let limit = int64 ob.AuxBits * 1000000L
-                    writeAscii &buf &pos "(assert (and (>= x "B
-                    writeInt64 &buf &pos ob.LoBound
-                    writeAscii &buf &pos ") (<= x "B
-                    writeInt64 &buf &pos ob.HiBound
-                    writeAscii &buf &pos ")))\n(assert (or (< x -"B
-                    writeInt64 &buf &pos limit
-                    writeAscii &buf &pos ") (> x "B
-                    writeInt64 &buf &pos limit
-                    writeAscii &buf &pos ")))\n(check-sat)\n"B
                 else
                     writeAscii &buf &pos "(assert true)\n(check-sat)\n"B
             | _ ->
