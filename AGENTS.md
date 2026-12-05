@@ -3,7 +3,7 @@
 - **Repository Role:** Pure immutable SoA Program HyperGraph (PHG) contract, CSR adjacency, FPHGIDX1 binary framing, scope deltas, and Farscape boundary schema.
 - **Authoritative Spec Chapters (under $SpecRoot):** `spec/program-hypergraph.md`, `spec/access-kinds.md`, `spec/ffi-boundary.md`, `spec/backend-lowering-architecture.md`
 - **Backing ClefSpec Rocq Proofs:** `ClefSpec.Phg.PhgInvariants`, `ClefSpec.Phg.PhgStorageAndDelta`, `ClefSpec.Boundary.FarscapeBoundary`, `ClefSpec.Semantics.AccessLattice`, `ClefSpec.EndToEnd.WorkspaceBridge`
-- **Repo-Specific Invariants:** Enforced mechanically by `build/Contract.targets` (`PHG001`–`PHG003`). `GeneratedBoundaryPlan.fs` and mirrored `.v` files are verified by `extraction-drift-gate`. Reachability pruning MUST use the `Reachable` bitset (soft-delete), preserving dense SoA node indices; `AccReadOnly` MUST NEVER widen to `AccReadWrite`.
+- **Repo-Specific Invariants:** Enforced mechanically by `extraction-drift-gate` (`GeneratedBoundaryPlan.fs`, `GeneratedAccessLattice.fs`, mirrored `.v` files, and `sourceHygiene`) plus `Composer/build/WitnessArchitecture.targets` (`PHG001`–`PHG003`). Reachability pruning MUST use the `Reachable` bitset (soft-delete), preserving dense SoA node indices; `AccReadOnly` MUST NEVER widen to `AccReadWrite`.
 - **Mandatory Verification:** `& "$SpecRoot\build.ps1" ci`, `& "$SpecRoot\build.ps1" runners run --name extraction-drift-gate`, and `dotnet build C:\wk\ClefWorkspace\Composer\Composer.slnx -c Release`
 
 ## Anti-Drift & Spec-Immutability Contract (Mandatory)
@@ -23,7 +23,7 @@ Never assume `../clef-lang-spec` exists — inside a detached or nested git work
 1. Sibling checkout: `../clef-lang-spec` (if `spec/Catalog.json` exists there)
 2. Git common-dir sibling (works from **any** git worktree anywhere on disk):
    ```powershell
-   $common = git rev-parse --path-format=absolute --git-common-dir
+   $common = git -c safe.directory='*' rev-parse --path-format=absolute --git-common-dir
    $SpecRoot = Join-Path (Split-Path (Split-Path $common -Parent) -Parent) 'clef-lang-spec'
    ```
 3. Environment override: `$env:CLEF_SPEC_ROOT`

@@ -13,6 +13,7 @@
     <ProjectReference Include="$(ClefArenaProject)" />
     <Compile Include="PhgTypes.fs" />
     <Compile Include="GeneratedBoundaryPlan.fs" />
+    <Compile Include="GeneratedAccessLattice.fs" />
     <Compile Include="PhgBoundaryStore.fs" />
     <Compile Include="PhgTypeStore.fs" />
     <Compile Include="PhgCsrGraph.fs" />
