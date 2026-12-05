@@ -57,6 +57,11 @@ module PhgTypeKind =
     let [<Literal>] View       = 52uy   // Data0 = elemTypeId, Data1 = accessMask (3=RW, 1=RO, 2=WO)
     let [<Literal>] Arena      = 53uy   // Data0 = elemTypeId, Data1 = 0 (bump-allocated region arena)
     let [<Literal>] Multivector = 54uy  // Data0 = algebraId, Data1 = parityDimId (0=even, >0=odd/parity, -1=any)
+    let [<Literal>] Incremental = 55uy  // Data0 = elemTypeId, Data1 = 0 (canonical compiler-known Incremental<'T>; Memo<'T> is its alias)
+    let [<Literal>] Signal     = 56uy   // Data0 = elemTypeId, Data1 = 0 (Ranvier reactive source cell Signal<'T>)
+    let [<Literal>] Effect     = 57uy   // Data0 = 0, Data1 = 0 (Ranvier reactive observer Effect handle)
+    let [<Literal>] Store      = 58uy   // Data0 = elemTypeId, Data1 = 0 (per-field reactive Store<'T>)
+    let [<Literal>] Owner      = 59uy   // Data0 = 0, Data1 = 0 (Ranvier ownership scope Owner)
 
 /// Pre-interned canonical primitive TypeIds (indices 0..22 in every PhgTypeStore).
 module PrimType =
@@ -286,7 +291,8 @@ type PhgTypeStore(?initialCap: int) =
                 | PhgTypeKind.Array | PhgTypeKind.List | PhgTypeKind.Seq | PhgTypeKind.Set | PhgTypeKind.Async
                 | PhgTypeKind.Option | PhgTypeKind.ByRef | PhgTypeKind.NativePtr | PhgTypeKind.Measure
                 | PhgTypeKind.CHandle | PhgTypeKind.FnPtr | PhgTypeKind.ReadOnlyView | PhgTypeKind.ExprQuote
-                | PhgTypeKind.View | PhgTypeKind.Arena ->
+                | PhgTypeKind.View | PhgTypeKind.Arena
+                | PhgTypeKind.Incremental | PhgTypeKind.Signal | PhgTypeKind.Store ->
                     this.OccursAndAdjustLevel(varId, targetLevel, data0.[r], depth + 1)
                 | PhgTypeKind.Tuple ->
                     let s, n = data0.[r], data1.[r]
@@ -340,8 +346,11 @@ type PhgTypeStore(?initialCap: int) =
                             if data1.[r1] <> data1.[r2] then UnifyStatus.ByrefMismatch
                             else unifyRec data0.[r1] data0.[r2] (depth + 1)
                         | PhgTypeKind.List | PhgTypeKind.Seq | PhgTypeKind.Set | PhgTypeKind.Async | PhgTypeKind.Option | PhgTypeKind.NativePtr
-                        | PhgTypeKind.CHandle | PhgTypeKind.FnPtr | PhgTypeKind.ReadOnlyView | PhgTypeKind.ExprQuote | PhgTypeKind.Arena ->
+                        | PhgTypeKind.CHandle | PhgTypeKind.FnPtr | PhgTypeKind.ReadOnlyView | PhgTypeKind.ExprQuote | PhgTypeKind.Arena
+                        | PhgTypeKind.Incremental | PhgTypeKind.Signal | PhgTypeKind.Store ->
                             unifyRec data0.[r1] data0.[r2] (depth + 1)
+                        | PhgTypeKind.Effect | PhgTypeKind.Owner ->
+                            UnifyStatus.Ok
                         | PhgTypeKind.View ->
                             if data1.[r1] <> data1.[r2] then UnifyStatus.AccessMismatch
                             else unifyRec data0.[r1] data0.[r2] (depth + 1)
@@ -457,7 +466,8 @@ type PhgTypeStore(?initialCap: int) =
                     | PhgTypeKind.List | PhgTypeKind.Seq | PhgTypeKind.Set | PhgTypeKind.Async | PhgTypeKind.Option
                     | PhgTypeKind.Array | PhgTypeKind.ByRef | PhgTypeKind.NativePtr
                     | PhgTypeKind.CHandle | PhgTypeKind.FnPtr | PhgTypeKind.ReadOnlyView | PhgTypeKind.ExprQuote
-                    | PhgTypeKind.View | PhgTypeKind.Arena ->
+                    | PhgTypeKind.View | PhgTypeKind.Arena
+                    | PhgTypeKind.Incremental | PhgTypeKind.Signal | PhgTypeKind.Store ->
                         let e = copy data0.[r] (depth + 1)
                         if e = data0.[r] then r else this.MakeUnary(kinds.[r], e, data1.[r])
                     | PhgTypeKind.Measure ->
@@ -563,6 +573,11 @@ type PhgTypeStore(?initialCap: int) =
                 | PhgTypeKind.View -> sb.Append("View<") |> ignore; fmt data0.[r] (depth + 1); sb.Append('>') |> ignore
                 | PhgTypeKind.Arena -> sb.Append("Arena<") |> ignore; fmt data0.[r] (depth + 1); sb.Append('>') |> ignore
                 | PhgTypeKind.Multivector -> sb.Append($"Multivector<alg#{data0.[r]}, p#{data1.[r]}>") |> ignore
+                | PhgTypeKind.Incremental -> sb.Append("Incremental<") |> ignore; fmt data0.[r] (depth + 1); sb.Append('>') |> ignore
+                | PhgTypeKind.Signal -> sb.Append("Signal<") |> ignore; fmt data0.[r] (depth + 1); sb.Append('>') |> ignore
+                | PhgTypeKind.Effect -> sb.Append("Effect") |> ignore
+                | PhgTypeKind.Store -> sb.Append("Store<") |> ignore; fmt data0.[r] (depth + 1); sb.Append('>') |> ignore
+                | PhgTypeKind.Owner -> sb.Append("Owner") |> ignore
                 | PhgTypeKind.ExprQuote -> sb.Append("Expr<") |> ignore; fmt data0.[r] (depth + 1); sb.Append('>') |> ignore
                 | PhgTypeKind.ByRef -> sb.Append("byref<") |> ignore; fmt data0.[r] (depth + 1); sb.Append('>') |> ignore
                 | PhgTypeKind.NativePtr -> sb.Append("nativeptr<") |> ignore; fmt data0.[r] (depth + 1); sb.Append('>') |> ignore

@@ -91,6 +91,35 @@ module PhgFrontierKind =
     let [<Literal>] Return     = 2uy
     let [<Literal>] UnitVoid   = 3uy
 
+/// Verification condition discharge bitmask for delimited continuation frames (`spec/dcont-representation.md §4`).
+module PhgContVcFlags =
+    let [<Literal>] None    = 0uy
+    let [<Literal>] VcExt   = 1uy   // Frame extent E equals packed slot size + alignment padding
+    let [<Literal>] VcState = 2uy   // Discriminant in [0..N+1] and transitions strictly bounded
+    let [<Literal>] VcAcc   = 4uy   // Segment k reads only slots present in live(k)
+    let [<Literal>] VcDom   = 8uy   // Every read slot is dominated by a prior write on all paths
+    let [<Literal>] VcOne   = 16uy  // One-shot invariant: terminal/resumed frame rejects re-resume
+    let [<Literal>] VcAll   = 31uy
+
+/// Flat 24-byte delimited continuation cut descriptor (`spec/dcont-representation.md §3`).
+/// Represents graph structure (no continuation dialect ops above witness boundary):
+/// cut site, state discriminant, enclosing delimiter edge, live-across slot bitmask, and discharged VCs.
+[<Struct; StructLayout(LayoutKind.Sequential)>]
+type PhgContCut =
+    val FrameIdx: int
+    val CutNodeG: int
+    val StateId: int
+    val DelimiterNodeG: int
+    val LiveSlotMask: uint64
+    val VcFlags: byte
+    new(frameIdx: int, cutNodeG: int, stateId: int, delimiterNodeG: int, liveSlotMask: uint64, vcFlags: byte) =
+        { FrameIdx = frameIdx
+          CutNodeG = cutNodeG
+          StateId = stateId
+          DelimiterNodeG = delimiterNodeG
+          LiveSlotMask = liveSlotMask
+          VcFlags = vcFlags }
+
 /// Flat 32-byte continuation frame descriptor (4-byte StateTag at offset 0 + aligned payload slots).
 [<Struct; StructLayout(LayoutKind.Sequential)>]
 type PhgContinuationFrame =
@@ -155,6 +184,8 @@ type PhgContinuationStore(?initialFrames: int) =
     let mutable slotCount = 0
     let mutable frontiers = GC.AllocateUninitializedArray<PhgEagerFrontier> initF
     let mutable frontierCount = 0
+    let mutable cuts = GC.AllocateUninitializedArray<PhgContCut> initF
+    let mutable cutCount = 0
 
     member _.Frames = frames
     member _.FrameCount = frameCount
@@ -162,11 +193,14 @@ type PhgContinuationStore(?initialFrames: int) =
     member _.SlotCount = slotCount
     member _.Frontiers = frontiers
     member _.FrontierCount = frontierCount
+    member _.Cuts = cuts
+    member _.CutCount = cutCount
 
     member _.Reset() =
         frameCount <- 0
         slotCount <- 0
         frontierCount <- 0
+        cutCount <- 0
 
     member private _.EnsureSlotCap(need: int) =
         if slots.Length < need then
@@ -238,6 +272,17 @@ type PhgContinuationStore(?initialFrames: int) =
             frontiers <- next
         frontiers.[id] <- f
         frontierCount <- id + 1
+        id
+
+    [<MethodImpl(MethodImplOptions.AggressiveInlining)>]
+    member _.AddCut(c: PhgContCut) : int =
+        let id = cutCount
+        if id >= cuts.Length then
+            let next = GC.AllocateUninitializedArray<PhgContCut>(cuts.Length * 2)
+            Array.Copy(cuts, 0, next, 0, cutCount)
+            cuts <- next
+        cuts.[id] <- c
+        cutCount <- id + 1
         id
 
 // ============================================================================

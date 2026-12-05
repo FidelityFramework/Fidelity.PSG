@@ -16,6 +16,7 @@ module PhgEdgeClass =
     let [<Literal>] Range      = 7uy
     let [<Literal>] Boundary   = 8uy
     let [<Literal>] Spatial    = 9uy
+    let [<Literal>] Reactive   = 10uy
 
 /// EdgeRole codes for Fidelity.PHG hyperedges.
 module PhgEdgeRole =
@@ -38,6 +39,11 @@ module PhgEdgeRole =
     let [<Literal>] BoundaryRelease     = 16uy
     let [<Literal>] BoundaryCallbackCtx = 17uy
     let [<Literal>] BoundaryCompanion   = 18uy
+    let [<Literal>] ReactiveSource      = 19uy
+    let [<Literal>] ReactiveObserver    = 20uy
+    let [<Literal>] ReactiveOwnerScope  = 21uy
+    let [<Literal>] ReactiveCleanup     = 22uy
+    let [<Literal>] ContDelimiter       = 23uy
 
 /// Flat 16-byte hyperedge struct (4 x int32), mirroring ordered-source multi-way hyperedges.
 /// When SrcCount = 1, SrcStart holds the single source NodeId directly (zero indirection).

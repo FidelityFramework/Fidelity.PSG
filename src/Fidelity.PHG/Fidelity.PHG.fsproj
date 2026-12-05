@@ -14,7 +14,9 @@
     <Compile Include="PhgTypes.fs" />
     <Compile Include="GeneratedBoundaryPlan.fs" />
     <Compile Include="GeneratedAccessLattice.fs" />
+    <Compile Include="GeneratedRanvierPlan.fs" />
     <Compile Include="PhgBoundaryStore.fs" />
+    <Compile Include="PhgReactiveStore.fs" />
     <Compile Include="PhgTypeStore.fs" />
     <Compile Include="PhgCsrGraph.fs" />
     <Compile Include="PhgPhysicalStores.fs" />

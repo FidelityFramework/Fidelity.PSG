@@ -44,6 +44,8 @@ module PhgIntrinsicModule =
     let [<Literal>] Ptr           = 29uy
     let [<Literal>] View          = 30uy
     let [<Literal>] Clifford      = 31uy
+    let [<Literal>] Atomic        = 32uy
+    let [<Literal>] Reactive      = 33uy
 
 /// Common intrinsic operation sub-codes packed into the high byte of `uint16` IntrinsicTag.
 module PhgIntrinsicOp =
@@ -594,7 +596,9 @@ type PhgLayoutStore(?initialTypes: int) =
                 | PhgTypeKind.Int | PhgTypeKind.UInt -> struct (regBytes, regBytes)
                 | PhgTypeKind.NativeInt | PhgTypeKind.UNativeInt
                 | PhgTypeKind.ByRef | PhgTypeKind.NativePtr | PhgTypeKind.Fun
-                | PhgTypeKind.CHandle | PhgTypeKind.FnPtr -> struct (ptrBytes, ptrBytes)
+                | PhgTypeKind.CHandle | PhgTypeKind.FnPtr
+                | PhgTypeKind.Incremental | PhgTypeKind.Signal | PhgTypeKind.Effect | PhgTypeKind.Store | PhgTypeKind.Owner ->
+                    struct (ptrBytes, ptrBytes)
                 | PhgTypeKind.String | PhgTypeKind.Array | PhgTypeKind.ByteArray | PhgTypeKind.List | PhgTypeKind.Seq
                 | PhgTypeKind.ReadOnlyView | PhgTypeKind.View | PhgTypeKind.Multivector ->
                     struct (ptrBytes * 2, ptrBytes) // Fat descriptor: (base_ptr, length)

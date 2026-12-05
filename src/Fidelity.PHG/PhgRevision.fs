@@ -10,6 +10,7 @@ open Fidelity.PHG.PhgCsrGraph
 open Fidelity.PHG.PhgPhysicalStores
 open Fidelity.PHG.PhgBehavioralStores
 open Fidelity.PHG.PhgBoundaryStore
+open Fidelity.PHG.PhgReactiveStore
 
 /// Synthetic Baker/saturation enrichment node kinds appended at `NodeId >= SyntaxNodeCount`.
 module PhgEnrichmentKind =
@@ -134,6 +135,7 @@ type PhgRevision =
     val Boundaries: PhgBoundaryStore
     val Grades: PhgGradeStore
     val AccessRegions: PhgAccessRegionStore
+    val Reactive: PhgReactiveStore
     val SourceFingerprint: uint64
     new(revisionId, fileCount, fileNodeBases, fileNodeCounts, syntaxNodeCount, totalNodeCount, rootNodes,
         nodeKind, nodeFile, syntaxOrigin, parent, scopeOwner, refTarget, nodeType,
@@ -142,7 +144,7 @@ type PhgRevision =
         reachable, intrinsicTag, stringPoolId, numericMeet,
         edges, edgeCount, structuralEdgeCount, referenceEdgeCount, semanticEdgeCount,
         csr, types, measures, layouts, strings, srtpWitnesses, srtpWitnessCount,
-        callables, continuations, decisions, regions, obligations, boundaries, grades, accessRegions, sourceFingerprint) =
+        callables, continuations, decisions, regions, obligations, boundaries, grades, accessRegions, reactive, sourceFingerprint) =
         { RevisionId = revisionId
           FileCount = fileCount
           FileNodeBases = fileNodeBases
@@ -194,6 +196,7 @@ type PhgRevision =
           Boundaries = boundaries
           Grades = grades
           AccessRegions = accessRegions
+          Reactive = reactive
           SourceFingerprint = sourceFingerprint }
 
     /// Total live SoA bytes occupied by this saturated PhgRevision (excl. source arenas).
