@@ -65,6 +65,16 @@ let [<Literal>] ST_DIAG_CNT = 54
 let [<Literal>] ST_MEAS_CNT = 55
 let [<Literal>] ST_DIM_CNT = 56
 let [<Literal>] ST_USE_FMT_FLOAT = 57
+// Per-function MLIR entry-block constant cache slots (`ssaId + 1`; 0 = uncached; within 64-int `st` array)
+let [<Literal>] ST_C0_I64 = 58
+let [<Literal>] ST_C1_I64 = 59
+let [<Literal>] ST_C2_I64 = 60
+let [<Literal>] ST_C0_IDX = 61
+let [<Literal>] ST_C1_IDX = 62
+let [<Literal>] ST_C0_I32 = 63
+
+prove st_const_cache_slots_in_bounds =
+    ensure (ST_C0_I64 > ST_USE_FMT_FLOAT && ST_C0_I32 < 64 && ST_C0_I64 < ST_C1_I64 && ST_C1_I64 < ST_C2_I64 && ST_C2_I64 < ST_C0_IDX && ST_C0_IDX < ST_C1_IDX && ST_C1_IDX < ST_C0_I32)
 
 // Settled symbol table base offsets inside `sym: int array` (size 524288)
 let [<Literal>] SYM_CONST_BASE = 0
