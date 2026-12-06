@@ -72,19 +72,16 @@ let [<Literal>] ESC_GLOBAL = 2
 prove rocq_phg_iv_add_sound (x: int) (y: int) (la: int) (ha: int) (lb: int) (hb: int) =
     require (la <= x && x <= ha && lb <= y && y <= hb)
     ensure (la + lb <= x + y && x + y <= ha + hb)
-    ()
 
 // Rocq: Phg.SaturationInvariants.iv_sub_sound [DIRECT]
 prove rocq_phg_iv_sub_sound (x: int) (y: int) (la: int) (ha: int) (lb: int) (hb: int) =
     require (la <= x && x <= ha && lb <= y && y <= hb)
     ensure (la - hb <= x - y && x - y <= ha - lb)
-    ()
 
 // Rocq: Phg.SaturationInvariants.iv_neg_sound [DIRECT]
 prove rocq_phg_iv_neg_sound (x: int) (la: int) (ha: int) =
     require (la <= x && x <= ha)
     ensure (-ha <= -x && -x <= -la)
-    ()
 
 // Rocq: Phg.SaturationInvariants.iv_join_sound [DIRECT]
 prove rocq_phg_iv_join_sound (x: int) (la: int) (ha: int) (lb: int) (hb: int) (jlo: int) (jhi: int) =
@@ -100,7 +97,6 @@ prove rocq_phg_iv_join_sound (x: int) (la: int) (ha: int) (lb: int) (hb: int) (j
 prove rocq_phg_iv_subset_b_sound (l1: int) (h1: int) (l2: int) (h2: int) (x: int) =
     require (l2 <= l1 && h1 <= h2 && l1 <= x && x <= h1)
     ensure (l2 <= x && x <= h2)
-    ()
 
 // Rocq: Phg.SaturationInvariants.carrier_range_wf [DIRECT]
 prove (-128 <= 127 && 0 <= 255 && -32768 <= 32767 && 0 <= 65535 && -2147483648 <= 2147483647 && 0 <= 4294967295 && -4611686018427387904 <= 4611686018427387903)
@@ -109,7 +105,6 @@ prove (-128 <= 127 && 0 <= 255 && -32768 <= 32767 && 0 <= 65535 && -2147483648 <
 prove rocq_phg_s4_interval_elides_carrier_range_guard (lo: int) (hi: int) (clo: int) (chi: int) (x: int) =
     require (clo <= lo && hi <= chi && lo <= x && x <= hi)
     ensure (clo <= x && x <= chi)
-    ()
 
 // Rocq: Phg.SaturationInvariants.escape_placement_sound [DIRECT]
 prove rocq_phg_escape_placement_sound (e1: int) (e2: int) =
@@ -127,19 +122,16 @@ prove rocq_phg_escape_placement_sound (e1: int) (e2: int) =
 prove rocq_phg_scope_rec_fuel_irrel (n: int) (i: int) (p: int) (f1: int) (f2: int) =
     require (0 <= i && i < p && p < n && n - i <= f1 && n - i <= f2)
     ensure (n - p <= f1 - 1 && n - p <= f2 - 1 && f1 >= 1 && f2 >= 1)
-    ()
 
 // Rocq: Phg.PhgInvariants.scan_down_above [DIRECT]
 prove rocq_phg_scan_down_above (rem: int) (i: int) (j: int) =
     require (0 <= i && i < rem && rem <= j)
     ensure (j <> i)
-    ()
 
 // Rocq: Phg.PhgInvariants.scan_down_exact [DECIDABLE-MODEL]
 prove rocq_phg_scan_down_exact (n: int) (i: int) (p: int) (rem: int) =
     require (0 <= i && i < p && p < n && rem = i + 1)
     ensure (i < rem && rem <= p && p < n && n - p < n - i)
-    ()
 
 // Rocq: Phg.PhgInvariants.reverse_postorder_scope_exact [DECIDABLE-MODEL]
 prove (for i in 0 .. 4 -> i < i + 1 && i + 1 <= 5 && (5 - (i + 1)) < (5 - i))
@@ -148,19 +140,16 @@ prove (for i in 0 .. 4 -> i < i + 1 && i + 1 <= 5 && (5 - (i + 1)) < (5 - i))
 prove rocq_phg_scope_ancestor_trans (k1: int) (k2: int) (a: int) (b: int) (c: int) =
     require (k1 >= 0 && k2 >= 0 && a + k1 = b && b + k2 = c)
     ensure (a + (k1 + k2) = c && k1 + k2 >= 0)
-    ()
 
 // Rocq: Phg.PhgInvariants.region_interval_well_nested [DECIDABLE-MODEL]
 prove rocq_phg_region_interval_well_nested (esc: int) (ka: int) (kc: int) =
     require (esc = ESC_LOCAL && ka >= 0 && kc >= 0)
     ensure (esc <> ESC_RETURN && esc <> ESC_GLOBAL && kc + ka >= 0)
-    ()
 
 // Rocq: Phg.PhgInvariants.postorder_ssa_def_before_use [DIRECT]
 prove rocq_phg_postorder_ssa_def_before_use (sn: int) (p: int) (c: int) =
     require (0 <= c && c < p && p < sn)
     ensure (c < p && c < sn)
-    ()
 
 // Canonical PhgObligationKind tags (matches Fidelity.PHG.PhgObligationKind)
 let [<Literal>] OB_DIV_NONZERO = 1
@@ -224,7 +213,6 @@ prove rocq_phg_collect_unsupported_nonempty (restUnsup: int) =
     require (restUnsup >= 0)
     let totalUnsup = 1 + restUnsup
     ensure (totalUnsup > 0 && totalUnsup <> 0)
-    ()
 
 // Rocq: Phg.PhgInvariants.fail_closed_refuses_unlowered [DECIDABLE-MODEL]
 prove rocq_phg_fail_closed_refuses_unlowered (unsupCount: int) =
@@ -256,7 +244,6 @@ prove rocq_phg_value_restriction_sound (outerLvl: int) =
     let nonValLvl = outerLvl
     let valLvl = outerLvl + 1
     ensure (not (outerLvl < nonValLvl) && outerLvl < valLvl)
-    ()
 
 // Rocq: Phg.PhgInvariants.staged_discharge_and_exact_reuse_sound [DECIDABLE-MODEL]
 prove rocq_phg_staged_discharge_and_exact_reuse_sound (t1: int) (t2: int) =
@@ -285,7 +272,6 @@ prove rocq_phg_extern_descriptor_abi_correspondence (clefParams: int) (fixedPara
     require (clefParams >= 0 && fixedParams >= 0 && bits > 0)
     let totalParams = clefParams + fixedParams
     ensure ((clefParams + 1) + fixedParams = totalParams + 1 && clefParams + (fixedParams + 1) = totalParams + 1 && bits > 0)
-    ()
 
 // Rocq: Phg.PhgInvariants.compile_tag_switch_wildcard [DECIDABLE-MODEL]
 prove rocq_phg_compile_tag_switch_wildcard (t: int) (arm0: int) (arm1: int) (fallbackArm: int) =
@@ -325,7 +311,6 @@ prove rocq_phg_lazy_memo_idempotent (body: int) (k: int) =
     let cachedAfter1 = body
     let evalsAfter1 = 1
     ensure (tagAfter1 = 1 && cachedAfter1 = body && evalsAfter1 = 1)
-    ()
 
 // FPHGIDX4 Schema v2 constants
 let [<Literal>] FPHG4_HEADER_BYTES = 96
@@ -347,7 +332,6 @@ prove rocq_phg_mod8_add (ka: int) (kb: int) =
     let a = 8 * ka
     let b = 8 * kb
     prove (a + b = 8 * (ka + kb))
-    ()
 
 // Rocq: Phg.PhgStorageAndDelta.fphgidx1_layout_aligned_and_disjoint [DIRECT]
 prove rocq_phg_fphgidx1_layout_aligned_and_disjoint (n: int) (e: int) (s: int) (an4: int) (as4: int) =
@@ -359,7 +343,6 @@ prove rocq_phg_fphgidx1_layout_aligned_and_disjoint (n: int) (e: int) (s: int) (
     let offSrcs = offEdges + 16 * e
     let reqBytes = offSrcs + 8 * as4
     ensure (FPHG4_HEADER_BYTES = 96 && offParent + 4 * n <= offScope && offScope + 4 * n <= offRef && offRef + 4 * n <= offEdges && offEdges + 16 * e = offSrcs && offSrcs + 4 * s <= reqBytes)
-    ()
 
 // --- Localized Rocq Proofs: Phg.PhgInvariants (Continuation Frame & Closure Capture Alignment/Packing) ---
 
@@ -379,25 +362,21 @@ prove (for k in 0 .. 63 -> ((((k / 4) + (k % 4)) / (1 + (k % 4))) * (1 + (k % 4)
 prove rocq_phg_slots_wf_weaken_hi (lo: int) (off: int) (sz: int) (hi: int) (hi2: int) =
     require (lo <= off && sz > 0 && off + sz <= hi && hi <= hi2)
     ensure (lo <= off && off + sz <= hi2)
-    ()
 
 // Rocq: Phg.PhgInvariants.place_slots_wf [DECIDABLE-MODEL]
 prove rocq_phg_place_slots_wf (curOff: int) (off: int) (sz: int) (endOff: int) =
     require (curOff >= 0 && curOff <= off && sz > 0 && off + sz <= endOff)
     ensure (curOff <= endOff && curOff <= off && off + sz <= endOff)
-    ()
 
 // Rocq: Phg.PhgInvariants.continuation_frame_layout_wf [DECIDABLE-MODEL]
 prove rocq_phg_continuation_frame_layout_wf (endOff: int) (totalBytes: int) =
     require (4 <= endOff && endOff <= totalBytes)
     ensure (4 <= totalBytes)
-    ()
 
 // Rocq: Phg.PhgInvariants.pack_captures_preserves_below [DIRECT]
 prove rocq_phg_pack_captures_preserves_below (lo: int) (off: int) (addr: int) =
     require (0 <= addr && addr < lo && lo <= off)
     ensure (addr <> off && addr < off + 1)
-    ()
 
 // Rocq: Phg.PhgInvariants.pack_captures_lookup [DECIDABLE-MODEL]
 prove rocq_phg_pack_captures_lookup (off0: int) (off1: int) (addr: int) (v0: int) (v1: int) =
@@ -413,13 +392,11 @@ prove rocq_phg_pack_captures_lookup (off0: int) (off1: int) (addr: int) (v0: int
 prove rocq_phg_slots_wf_strictly_increasing (lo: int) (off0: int) (sz0: int) (off1: int) (sz1: int) (hi: int) =
     require (lo <= off0 && sz0 > 0 && off0 + sz0 <= off1 && sz1 > 0 && off1 + sz1 <= hi)
     ensure (lo <= off0 && off0 + 1 <= off1 && off1 < hi)
-    ()
 
 // Rocq: Phg.PhgInvariants.closure_capture_layout_sound [DECIDABLE-MODEL]
 prove rocq_phg_closure_capture_layout_sound (endOff: int) (totalBytes: int) (off0: int) (sz0: int) (off1: int) (sz1: int) =
     require (8 <= off0 && sz0 > 0 && off0 + sz0 <= off1 && sz1 > 0 && off1 + sz1 <= endOff && endOff <= totalBytes)
     ensure (8 <= totalBytes && 8 <= off0 && off0 < off1 && off1 + sz1 <= totalBytes)
-    ()
 
 let phg4WriteU16LE (buf: int array) (off: int) (v: int) : unit =
     buf.[off] <- v &&& 255
@@ -479,38 +456,32 @@ let phgAddEdge (phgHdr: int array) (phgEdges: int array) (cro: int) (target: int
 prove rocq_phg_in_combine_seq (start: int) (len: int) (idx: int) =
     require (start >= 0 && len > 0 && start <= idx && idx < start + len)
     ensure (0 <= idx - start && idx - start < len)
-    ()
 
 // Rocq: Phg.PhgInvariants.phg_integrity_exact [DECIDABLE-MODEL]
 prove rocq_phg_phg_integrity_exact (n: int) (target: int) (src: int) =
     require (0 <= src && src < target && target < n)
     ensure (target < n && src < target && src < n)
-    ()
 
 // Rocq: Phg.PhgInvariants.slice_map_shift [DIRECT]
 prove rocq_phg_slice_map_shift (xsLen: int) (ysLen: int) (s: int) (c: int) (k: int) (nd: int) =
     require (xsLen >= 0 && ysLen >= 0 && s >= 0 && c >= 0 && s + c <= ysLen && 0 <= k && k < c && nd >= 0)
     ensure ((s + xsLen + k) - xsLen = s + k && s + k < ysLen)
-    ()
 
 // Rocq: Phg.PhgInvariants.splice_relocation_exact [DECIDABLE-MODEL]
 prove rocq_phg_splice_relocation_exact (nd: int) (ed: int) (sNodes: int) (sExtra: int) (idx: int) (child: int) (s: int) (c: int) =
     require (nd >= 0 && ed >= 0 && 0 <= child && child < idx && idx < sNodes && s >= 0 && c >= 0 && s + c <= sExtra)
     ensure (child + nd < idx + nd && idx + nd < nd + sNodes && (s + ed) + c <= ed + sExtra)
-    ()
 
 // Rocq: Phg.PhgInvariants.recovery_progress_and_wf [DECIDABLE-MODEL]
 prove rocq_phg_recovery_progress_and_wf (pos: int) (pos2: int) (tokCount: int) (fuel: int) =
     require (0 <= pos && pos < tokCount && pos < pos2 && pos2 <= tokCount && tokCount - pos <= fuel)
     ensure (tokCount - pos2 <= fuel - 1 && pos2 <= tokCount)
-    ()
 
 // Rocq: Phg.PhgInvariants.monotone_baker_append_wf [DECIDABLE-MODEL]
 prove rocq_phg_monotone_baker_append_wf (sn: int) (k: int) (j: int) (origJ: int) (i: int) =
     require (sn > 0 && k > 0 && 0 <= j && j < k && 0 <= origJ && origJ < sn && i >= 0)
     let src = sn + j
     ensure (origJ < sn && sn <= src && src < sn + k)
-    ()
 
 let phgAddObligation (phgHdr: int array) (phgObs: int array) (siteNodeId: int) (kind: int) (status: int) (lo: int) (hi: int) (auxBits: int) : int =
     let idx = phgHdr.[PHG_OB_CNT]
@@ -558,7 +529,6 @@ prove phgContractPackRoundtrip (clauseKind: int) (discharge: int) (flags: int) =
     require (0 <= flags && flags <= 255)
     let packed = (clauseKind &&& 255) ||| ((discharge &&& 255) <<< 8) ||| ((flags &&& 255) <<< 16)
     ensure ((packed &&& 255) = clauseKind && ((packed >>> 8) &&& 255) = discharge && ((packed >>> 16) &&& 255) = flags)
-    ()
 
 // =========================================================================
 // Vectorized PhgBitset & PhgSimdScan Primitives (64-bit word-packed, 4-wide SIMD)
@@ -692,7 +662,6 @@ let phgSimdCollectKind (kindCol: int array) (n: int) (needle: int) (outIdx: int 
 prove rocq_phg_scalar_filter_app (baseIdx: int) (lenXs: int) (k: int) =
     require (baseIdx >= 0 && lenXs >= 0 && k >= 0)
     ensure ((baseIdx + lenXs) + k = baseIdx + (lenXs + k))
-    ()
 
 // Rocq: Phg.PhgInvariants.scalar_filter_all_false [DECIDABLE-MODEL]
 prove (for lane in 0 .. 3 -> ((0 &&& (1 <<< lane)) = 0))
@@ -704,7 +673,6 @@ prove (for mask in 0 .. 15 -> (mask = 0 && ((mask &&& 1) + ((mask >>> 1) &&& 1) 
 prove rocq_phg_reach_step_mono (bit: int) (parBit: int) (refBit: int) =
     require (bit = 1 && 0 <= parBit && parBit <= 1 && 0 <= refBit && refBit <= 1)
     ensure (((bit ||| parBit) ||| refBit) <> 0)
-    ()
 
 // Rocq: Phg.PhgInvariants.reach_iter_mono [DECIDABLE-MODEL]
 prove (for k in 0 .. 63 -> (((k / 8) ||| (k % 8)) &&& (k / 8)) = (k / 8))
@@ -716,7 +684,6 @@ prove (for s0 in 0 .. 3 -> ((((s0 ||| ((s0 &&& 1) <<< 1)) ||| (((s0 ||| ((s0 &&&
 prove rocq_phg_reachable_closure_emission_closed (sn: int) (u: int) (v: int) (reachU: int) (reachV: int) =
     require (0 <= u && u < sn && reachU = 1 && 0 <= v && v < sn && reachV = 1)
     ensure (0 <= v && v < sn && reachV = 1)
-    ()
 
 let phgRecountObligations (phgHdr: int array) (phgObs: int array) : unit =
     let cnt = phgHdr.[PHG_OB_CNT]
@@ -1039,20 +1006,17 @@ prove rocq_phg_prefix_sums_from_length (n: int) =
     require (n >= 0)
     let offsLen = n + 1
     ensure (offsLen = n + 1 && offsLen > n)
-    ()
 
 // Rocq: Phg.PhgStorageAndDelta.prefix_sums_from_shift [DIRECT]
 prove rocq_phg_prefix_sums_from_shift (acc: int) (d0: int) (d1: int) =
     require (acc >= 0 && d0 >= 0 && d1 >= 0)
     ensure ((acc + d0) = acc + (0 + d0) && (acc + d0 + d1) = acc + (0 + d0 + d1))
-    ()
 
 // Rocq: Phg.PhgStorageAndDelta.prefix_sums_from_head [DIRECT]
 prove rocq_phg_prefix_sums_from_head (acc: int) =
     require (acc >= 0)
     let head = acc
     ensure (head = acc && head >= 0)
-    ()
 
 // Rocq: Phg.PhgStorageAndDelta.prefix_sums_from_last [DECIDABLE-MODEL]
 prove rocq_phg_prefix_sums_from_last (acc: int) (d0: int) (d1: int) (d2: int) =
@@ -1061,14 +1025,12 @@ prove rocq_phg_prefix_sums_from_last (acc: int) (d0: int) (d1: int) (d2: int) =
     let s2 = s1 + d1
     let s3 = s2 + d2
     ensure (s3 = acc + (d0 + d1 + d2))
-    ()
 
 // Rocq: Phg.PhgStorageAndDelta.prefix_sums_from_step [DIRECT]
 prove rocq_phg_prefix_sums_from_step (offU: int) (degU: int) =
     require (offU >= 0 && degU >= 0)
     let offNext = offU + degU
     ensure (offNext = offU + degU && offU <= offNext)
-    ()
 
 // Rocq: Phg.PhgStorageAndDelta.prefix_sums_from_mono [DIRECT]
 prove rocq_phg_prefix_sums_from_mono (o0: int) (d0: int) (d1: int) (d2: int) =
@@ -1077,7 +1039,6 @@ prove rocq_phg_prefix_sums_from_mono (o0: int) (d0: int) (d1: int) (d2: int) =
     let o2 = o1 + d1
     let o3 = o2 + d2
     ensure (o0 <= o1 && o1 <= o2 && o2 <= o3 && o0 <= o3)
-    ()
 
 // Rocq: Phg.PhgStorageAndDelta.csr_prefix_sum_exact [DECIDABLE-MODEL]
 prove rocq_phg_csr_prefix_sum_exact (d0: int) (d1: int) (d2: int) =
@@ -1088,7 +1049,6 @@ prove rocq_phg_csr_prefix_sum_exact (d0: int) (d1: int) (d2: int) =
     let o3 = o2 + d2
     let tot = d0 + d1 + d2
     ensure (o0 = 0 && o3 = tot && o1 <= tot && o2 <= tot && o1 <= o1 && o1 <= o2 && o2 <= o2)
-    ()
 
 // Rocq: Phg.PhgStorageAndDelta.apply_map_dadd [DECIDABLE-MODEL]
 prove rocq_phg_apply_map_dadd (n0: int) (n1: int) =
@@ -1096,7 +1056,6 @@ prove rocq_phg_apply_map_dadd (n0: int) (n1: int) =
     let out0 = n0
     let out1 = n1
     ensure (out0 = n0 && out1 = n1)
-    ()
 
 // Rocq: Phg.PhgStorageAndDelta.scope_delta_reconstructs_new_stamps [DECIDABLE-MODEL]
 prove rocq_phg_scope_delta_reconstructs_new_stamps (o: int) (n: int) =
@@ -1121,19 +1080,16 @@ prove rocq_phg_scope_delta_identical_all_retain (s: int) =
 prove rocq_phg_dim_wf_above_mono (lo1: int) (lo2: int) (b: int) =
     require (0 <= lo1 && lo1 <= lo2 && lo2 <= b)
     ensure (lo1 <= b)
-    ()
 
 // Rocq: Phg.PhgInvariants.dim_exp_above_zero [DECIDABLE-MODEL]
 prove rocq_phg_dim_exp_above_zero (lo: int) (b: int) (k: int) =
     require (0 <= k && k < lo && lo <= b)
     ensure (b <> k)
-    ()
 
 // Rocq: Phg.PhgInvariants.dim_wf_ext [DECIDABLE-MODEL]
 prove rocq_phg_dim_wf_ext (e1: int) (e2: int) =
     require (e1 = e2)
     ensure (e1 - e2 = 0)
-    ()
 
 // Rocq: Phg.PhgInvariants.dim_mul_aux_wf [DECIDABLE-MODEL]
 prove rocq_phg_dim_mul_aux_wf (lo: int) (b1: int) (b2: int) (e1: int) (e2: int) =
@@ -1165,13 +1121,11 @@ prove rocq_phg_dim_mul_aux_exp (e1: int) (e2: int) =
 prove rocq_phg_dim_neg_wf (lo: int) (b: int) (e: int) =
     require (lo <= b && e <> 0)
     ensure (lo <= b && -e <> 0)
-    ()
 
 // Rocq: Phg.PhgInvariants.dim_neg_exp [DIRECT]
 prove rocq_phg_dim_neg_exp (e: int) =
     let ne = -e
     ensure (ne + e = 0 && -ne = e)
-    ()
 
 // Rocq: Phg.PhgInvariants.dim_mul_wf [DECIDABLE-MODEL]
 prove rocq_phg_dim_mul_wf (b1: int) (b2: int) (e1: int) (e2: int) =
@@ -1186,10 +1140,8 @@ prove rocq_phg_dim_mul_wf (b1: int) (b2: int) (e1: int) (e2: int) =
 // Rocq: Phg.PhgInvariants.dim_mul_exp [DIRECT]
 prove rocq_phg_dim_mul_exp (e1: int) (e2: int) =
     ensure (e1 + e2 = e2 + e1)
-    ()
 
 // Rocq: Phg.PhgInvariants.measure_group_abelian [DIRECT]
 prove rocq_phg_measure_group_abelian (v1: int) (v2: int) (v3: int) =
     let div12 = v1 + (-v2)
     ensure (v1 + v2 = v2 + v1 && (v1 + v2) + v3 = v1 + (v2 + v3) && v1 + (-v1) = 0 && div12 + v2 = v1)
-    ()
