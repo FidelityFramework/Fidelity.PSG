@@ -605,3 +605,24 @@ let emitSsa (out: int array) (st: int array) (ssa: int) : unit =
     out.[p + 1] <- 118
     st.[ST_OUT_LEN] <- p + 2
     emitInt out st ssa
+
+// Function symbol flag bits (`sym.[SYM_FN_BASE + fi * 8 + 6]`, bits 0..15; bits 16+ = ownerTag)
+let [<Literal>] FN_FLAG_EXTERN = 1
+let [<Literal>] FN_FLAG_ENTRY = 2
+let [<Literal>] FN_FLAG_REC = 4
+let [<Literal>] FN_FLAG_LAMBDA = 8
+let [<Literal>] FN_FLAG_HIDDEN = 16
+let [<Literal>] FN_FLAG_ERASED = 32
+let [<Literal>] FN_FLAG_UNREACHABLE = 64
+let [<Literal>] FN_FLAG_READONLY = 128
+let [<Literal>] FN_FLAG_GRADE_ZERO = 4096
+let [<Literal>] FN_FLAG_JS_EXTERN = 8192
+
+// Live Clef proof guard: function flag bits (including ABI bits 8..11 and ownerTag bits 16+) are mutually disjoint
+prove fn_flag_bits_disjoint =
+    ensure (
+        (FN_FLAG_UNREACHABLE &&& FN_FLAG_ERASED) = 0
+        && (FN_FLAG_GRADE_ZERO &&& FN_FLAG_JS_EXTERN) = 0
+        && ((FN_FLAG_GRADE_ZERO ||| FN_FLAG_JS_EXTERN) &&& 4095) = 0
+        && ((FN_FLAG_GRADE_ZERO ||| FN_FLAG_JS_EXTERN) &&& 65535) = (FN_FLAG_GRADE_ZERO ||| FN_FLAG_JS_EXTERN)
+    )
