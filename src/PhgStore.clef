@@ -24,13 +24,16 @@ let [<Literal>] PHG_T4_FLAGS = 13
 let [<Literal>] PHG_T3_CACHE_HITS = 14
 let [<Literal>] PHG_T4_PROVED_CNT = 15
 let [<Literal>] PHG_THM_CNT = 16
+let [<Literal>] PHG_HAS_CONTRACTS = 17
 
 // T4 lowering preservation flags (ErasableContracts.v `T4LoweringFlags`)
 let [<Literal>] PHG_T4_NO_FASTMATH = 1
 let [<Literal>] PHG_T4_BRANCHLESS = 2
 
-// Pooled SoA PhgTheoremStore layout (stride 8: thmId, premiseFp, bodyFp, verdict, kind, owner, flags, hits)
+// Pooled Columnar SoA PhgTheoremStore layout (THM_CAP = 512 entries, 8 contiguous columns = 4096 ints).
+// Column 0 (`thmIdCol` at 0..511) is contiguous i64 for 4-wide `Simd.matchEq4` probing!
 let [<Literal>] THM_STRIDE = 8
+let [<Literal>] THM_CAP = 512
 let [<Literal>] THM_ID = 0
 let [<Literal>] THM_PREMISE_FP = 1
 let [<Literal>] THM_BODY_FP = 2
@@ -116,6 +119,9 @@ let [<Literal>] FPHG4_SCHEMA_VER = 2
 let [<Literal>] FPHG4_FLAG_CONTRACTS = 1
 
 let phg4Align8 (n: int) : int = (n + 7) &&& (~~~7)
+
+// Compile-time sanity check directly beside `phg4Align8` (inlined from Rocq `PhgStorageAndDelta.v`; zero runtime MLIR ops).
+prove (for n in 0 .. 32 -> ((n + 7) &&& (~~~7)) >= n && ((n + 7) &&& (~~~7)) < n + 8 && (((n + 7) &&& (~~~7)) &&& 7) = 0)
 
 let phg4WriteU16LE (buf: int array) (off: int) (v: int) : unit =
     buf.[off] <- v &&& 255
@@ -207,6 +213,129 @@ let phgContractOwner (phgCts: int array) (idx: int) : int = phgCts.[idx * CT_STR
 let phgContractSite (phgCts: int array) (idx: int) : int = phgCts.[idx * CT_STRIDE + 1]
 let phgContractKind (phgCts: int array) (idx: int) : int = phgCts.[idx * CT_STRIDE + 4] &&& 255
 let phgContractDischarge (phgCts: int array) (idx: int) : int = (phgCts.[idx * CT_STRIDE + 4] >>> 8) &&& 255
+
+// =========================================================================
+// Vectorized PhgBitset & PhgSimdScan Primitives (64-bit word-packed, 4-wide SIMD)
+// Zero scalar full-graph sparse scans; all word buffers padded to multiples of 4 words (256 bits).
+// =========================================================================
+
+/// Word count required for `n` bits, padded to a multiple of 4 words (256 bits) for safe 4-wide SIMD ops.
+let phgBitsetWords (n: int) : int =
+    ensure fun r -> r >= 0
+    if n <= 0 then 0
+    else
+        let w = (((n + 63) / 64) + 3) &&& (~~~3)
+        if w > 0 then w else 0
+
+let phgBitsetSet (bits: int array) (idx: int) : unit =
+    require (idx >= 0)
+    let w = idx >>> 6
+    if w < bits.Length then
+        bits.[w] <- bits.[w] ||| (1 <<< (idx &&& 63))
+
+let phgBitsetClear (bits: int array) (idx: int) : unit =
+    require (idx >= 0)
+    let w = idx >>> 6
+    if w < bits.Length then
+        bits.[w] <- bits.[w] &&& (~~~(1 <<< (idx &&& 63)))
+
+let phgBitsetTest (bits: int array) (idx: int) : int =
+    require (idx >= 0)
+    let w = idx >>> 6
+    if w < bits.Length then
+        if (bits.[w] &&& (1 <<< (idx &&& 63))) <> 0 then 1 else 0
+    else 0
+
+/// 4-wide 256-bit vectorized bitset union (`dst |= src`) using `Simd.or4` (`vector<4xi64>`).
+let phgBitsetOr4 (dst: int array) (src: int array) (wordCount: int) : unit =
+    require (wordCount >= 0)
+    let mutable w = 0
+    while w + 4 <= wordCount && w + 4 <= dst.Length && w + 4 <= src.Length do
+        Simd.or4 dst src w
+        w <- w + 4
+    while w < wordCount && w < dst.Length && w < src.Length do
+        dst.[w] <- dst.[w] ||| src.[w]
+        w <- w + 1
+
+/// 4-wide 256-bit vectorized bitset intersection (`dst &= src`) using `Simd.and4` (`vector<4xi64>`).
+let phgBitsetAnd4 (dst: int array) (src: int array) (wordCount: int) : unit =
+    require (wordCount >= 0)
+    let mutable w = 0
+    while w + 4 <= wordCount && w + 4 <= dst.Length && w + 4 <= src.Length do
+        Simd.and4 dst src w
+        w <- w + 4
+    while w < wordCount && w < dst.Length && w < src.Length do
+        dst.[w] <- dst.[w] &&& src.[w]
+        w <- w + 1
+
+/// Vectorized bitset popcount: skips 256-bit zero blocks with `Simd.anyNonZero4` and counts via `Bits.popcount`.
+let phgBitsetPopcount (bits: int array) (wordCount: int) : int =
+    require (wordCount >= 0)
+    let mutable total = 0
+    let mutable w = 0
+    while w + 4 <= wordCount && w + 4 <= bits.Length do
+        if Simd.anyNonZero4 bits w <> 0 then
+            total <- total + Bits.popcount bits.[w] + Bits.popcount bits.[w + 1] + Bits.popcount bits.[w + 2] + Bits.popcount bits.[w + 3]
+        w <- w + 4
+    while w < wordCount && w < bits.Length do
+        let v = bits.[w]
+        if v <> 0 then total <- total + Bits.popcount v
+        w <- w + 1
+    total
+
+/// Collect all set bit indices `< maxNodes` into pooled `outIdx` in O(words/4 + popcount) via `Simd.anyNonZero4` + `Bits.ctz`.
+let phgBitsetCollectSet (bits: int array) (wordCount: int) (maxNodes: int) (outIdx: int array) : int =
+    require (wordCount >= 0 && maxNodes >= 0)
+    let mutable cnt = 0
+    let mutable w = 0
+    while w + 4 <= wordCount && w + 4 <= bits.Length do
+        if Simd.anyNonZero4 bits w <> 0 then
+            let mutable lane = 0
+            while lane < 4 do
+                let mutable v = bits.[w + lane]
+                let baseIdx = (w + lane) * 64
+                while v <> 0 do
+                    let b = Bits.ctz v
+                    let ni = baseIdx + b
+                    if ni < maxNodes && cnt < outIdx.Length then
+                        outIdx.[cnt] <- ni
+                        cnt <- cnt + 1
+                    v <- v &&& (v - 1)
+                lane <- lane + 1
+        w <- w + 4
+    while w < wordCount && w < bits.Length do
+        let mutable v = bits.[w]
+        let baseIdx = w * 64
+        while v <> 0 do
+            let b = Bits.ctz v
+            let ni = baseIdx + b
+            if ni < maxNodes && cnt < outIdx.Length then
+                outIdx.[cnt] <- ni
+                cnt <- cnt + 1
+            v <- v &&& (v - 1)
+        w <- w + 1
+    cnt
+
+/// 4-wide SIMD scan over a dense columnar `kindCol` using `Simd.matchEq4` + `Bits.ctz` (tail only for final `< 4` nodes).
+let phgSimdCollectKind (kindCol: int array) (n: int) (needle: int) (outIdx: int array) : int =
+    require (n >= 0)
+    let mutable cnt = 0
+    let mutable i = 0
+    while i + 4 <= n && i + 4 <= kindCol.Length do
+        let mutable m = Simd.matchEq4 kindCol i needle
+        while m <> 0 do
+            let lane = Bits.ctz m
+            if cnt < outIdx.Length then
+                outIdx.[cnt] <- i + lane
+                cnt <- cnt + 1
+            m <- m &&& (m - 1)
+        i <- i + 4
+    while i < n && i < kindCol.Length do
+        if kindCol.[i] = needle && cnt < outIdx.Length then
+            outIdx.[cnt] <- i
+            cnt <- cnt + 1
+        i <- i + 1
+    cnt
 
 let phgRecountObligations (phgHdr: int array) (phgObs: int array) : unit =
     let cnt = phgHdr.[PHG_OB_CNT]
@@ -477,35 +606,47 @@ let phgHex64 (v: int) : string =
     String.fromBytes buf
 
 /// Lookup a cached T3/T4 theorem verdict keyed by `(thmId, premiseFp, bodyFp)` (`lookup_thm_cache`).
-/// Returns cached verdict (>= 0) on exact key hit, or -1 on cache miss / invalidated fingerprint.
+/// Uses 4-wide `Simd.matchEq4` over contiguous columnar `thmIdCol` (`0 .. THM_CAP - 1`) + `Bits.ctz`.
 let phgThmLookup (phgHdr: int array) (thmStore: int array) (thmId: int) (premiseFp: int) (bodyFp: int) : int =
     let cnt = phgHdr.[PHG_THM_CNT]
     let mutable i = 0
     let mutable found = -1
+    while i + 4 <= cnt && found < 0 do
+        let mutable m = Simd.matchEq4 thmStore i thmId
+        while m <> 0 && found < 0 do
+            let lane = Bits.ctz m
+            let idx = i + lane
+            if thmStore.[THM_PREMISE_FP * THM_CAP + idx] = premiseFp && thmStore.[THM_BODY_FP * THM_CAP + idx] = bodyFp then
+                thmStore.[THM_HITS * THM_CAP + idx] <- thmStore.[THM_HITS * THM_CAP + idx] + 1
+                phgHdr.[PHG_T3_CACHE_HITS] <- phgHdr.[PHG_T3_CACHE_HITS] + 1
+                found <- thmStore.[THM_VERDICT * THM_CAP + idx]
+            m <- m &&& (m - 1)
+        i <- i + 4
     while i < cnt && found < 0 do
-        let o = i * THM_STRIDE
-        if thmStore.[o + THM_ID] = thmId && thmStore.[o + THM_PREMISE_FP] = premiseFp && thmStore.[o + THM_BODY_FP] = bodyFp then
-            thmStore.[o + THM_HITS] <- thmStore.[o + THM_HITS] + 1
+        if thmStore.[i] = thmId && thmStore.[THM_PREMISE_FP * THM_CAP + i] = premiseFp && thmStore.[THM_BODY_FP * THM_CAP + i] = bodyFp then
+            thmStore.[THM_HITS * THM_CAP + i] <- thmStore.[THM_HITS * THM_CAP + i] + 1
             phgHdr.[PHG_T3_CACHE_HITS] <- phgHdr.[PHG_T3_CACHE_HITS] + 1
-            found <- thmStore.[o + THM_VERDICT]
+            found <- thmStore.[THM_VERDICT * THM_CAP + i]
         i <- i + 1
     found
 
-/// Insert or update a T3/T4 theorem verdict entry in the pooled SoA `PhgTheoremStore`.
+/// Insert a T3/T4 theorem verdict entry into the pooled columnar SoA `PhgTheoremStore`.
 let phgThmInsert (phgHdr: int array) (thmStore: int array) (thmId: int) (premiseFp: int) (bodyFp: int) (verdict: int) (kind: int) (owner: int) (flags: int) : unit =
     let cnt = phgHdr.[PHG_THM_CNT]
-    if (cnt + 1) * THM_STRIDE <= thmStore.Length then
-        let o = cnt * THM_STRIDE
-        thmStore.[o + THM_ID] <- thmId
-        thmStore.[o + THM_PREMISE_FP] <- premiseFp
-        thmStore.[o + THM_BODY_FP] <- bodyFp
-        thmStore.[o + THM_VERDICT] <- verdict
-        thmStore.[o + THM_KIND] <- kind
-        thmStore.[o + THM_OWNER] <- owner
-        thmStore.[o + THM_FLAGS] <- flags
-        thmStore.[o + THM_HITS] <- 0
+    if cnt >= 0 && cnt < THM_CAP && THM_STRIDE * THM_CAP <= thmStore.Length then
+        thmStore.[cnt] <- thmId
+        thmStore.[THM_PREMISE_FP * THM_CAP + cnt] <- premiseFp
+        thmStore.[THM_BODY_FP * THM_CAP + cnt] <- bodyFp
+        thmStore.[THM_VERDICT * THM_CAP + cnt] <- verdict
+        thmStore.[THM_KIND * THM_CAP + cnt] <- kind
+        thmStore.[THM_OWNER * THM_CAP + cnt] <- owner
+        thmStore.[THM_FLAGS * THM_CAP + cnt] <- flags
+        thmStore.[THM_HITS * THM_CAP + cnt] <- 0
         phgHdr.[PHG_THM_CNT] <- cnt + 1
 
 /// Stamp a T4 lowering-preservation flag (`PHG_T4_NO_FASTMATH` or `PHG_T4_BRANCHLESS`) onto the settled PHG header.
 let phgSetT4Flag (phgHdr: int array) (flag: int) : unit =
     phgHdr.[PHG_T4_FLAGS] <- phgHdr.[PHG_T4_FLAGS] ||| flag
+
+// Compile-time sanity check (inlined from Rocq `PhgInvariants.v` & `PhgStorageAndDelta.v`; zero runtime MLIR ops).
+prove (FPHG4_HEADER_BYTES = 96 && CT_STRIDE = 6 && PN_STRIDE = 12 && THM_STRIDE = 8 && THM_CAP = 512)
