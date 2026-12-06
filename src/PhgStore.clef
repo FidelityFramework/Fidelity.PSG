@@ -675,7 +675,8 @@ prove rocq_phg_reach_step_mono (bit: int) (parBit: int) (refBit: int) =
     ensure (((bit ||| parBit) ||| refBit) <> 0)
 
 // Rocq: Phg.PhgInvariants.reach_iter_mono [DECIDABLE-MODEL]
-prove (for k in 0 .. 63 -> (((k / 8) ||| (k % 8)) &&& (k / 8)) = (k / 8))
+prove rocq_phg_reach_iter_mono_step (s: int) (delta: int) =
+    ensure (((s ||| delta) &&& s) = s)
 
 // Rocq: Phg.PhgInvariants.bit_parallel_reach_exact [DECIDABLE-MODEL]
 prove (for s0 in 0 .. 3 -> ((((s0 ||| ((s0 &&& 1) <<< 1)) ||| (((s0 ||| ((s0 &&& 1) <<< 1)) &&& 2) <<< 1)) &&& s0) = s0) && ((s0 &&& 1) = 0 || (((s0 ||| ((s0 &&& 1) <<< 1)) ||| (((s0 ||| ((s0 &&& 1) <<< 1)) &&& 2) <<< 1)) &&& 4) = 4))
