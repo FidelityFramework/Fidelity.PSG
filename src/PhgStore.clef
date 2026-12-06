@@ -187,10 +187,12 @@ let phgSetObligationStatus (phgHdr: int array) (phgObs: int array) (idx: int) (n
     if idx >= 0 && idx < phgHdr.[PHG_OB_CNT] then
         phgObs.[idx * 6 + 2] <- newStatus
 
+let [<Literal>] CT_STRIDE = 6
+
 let phgAddContract (phgHdr: int array) (phgCts: int array) (ownerId: int) (clauseId: int) (predId: int) (elseId: int) (clauseKind: int) (discharge: int) (flags: int) (auxId: int) : int =
     let idx = phgHdr.[PHG_CT_CNT]
-    let o = idx * 6
-    if o + 6 <= phgCts.Length then
+    let o = idx * CT_STRIDE
+    if o + CT_STRIDE <= phgCts.Length then
         phgCts.[o] <- ownerId
         phgCts.[o + 1] <- clauseId
         phgCts.[o + 2] <- predId
@@ -200,6 +202,11 @@ let phgAddContract (phgHdr: int array) (phgCts: int array) (ownerId: int) (claus
         phgHdr.[PHG_CT_CNT] <- idx + 1
         idx
     else -1
+
+let phgContractOwner (phgCts: int array) (idx: int) : int = phgCts.[idx * CT_STRIDE]
+let phgContractSite (phgCts: int array) (idx: int) : int = phgCts.[idx * CT_STRIDE + 1]
+let phgContractKind (phgCts: int array) (idx: int) : int = phgCts.[idx * CT_STRIDE + 4] &&& 255
+let phgContractDischarge (phgCts: int array) (idx: int) : int = (phgCts.[idx * CT_STRIDE + 4] >>> 8) &&& 255
 
 let phgRecountObligations (phgHdr: int array) (phgObs: int array) : unit =
     let cnt = phgHdr.[PHG_OB_CNT]
