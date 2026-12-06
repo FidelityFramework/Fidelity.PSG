@@ -11,5 +11,6 @@ word_size = 64
 [build]
 output_kind = "library"
 sources = [
+    "PhgIrContract.clef",
     "PhgStore.clef"
 ]
