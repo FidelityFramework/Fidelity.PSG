@@ -56,6 +56,8 @@ module PhgIntrinsicModule =
     let [<Literal>] Subscription  = 41uy
     let [<Literal>] Actor         = 42uy
     let [<Literal>] Ariel         = 43uy
+    let [<Literal>] Neg           = 44uy
+    let [<Literal>] Frac          = 45uy
 
 /// Common intrinsic operation sub-codes packed into the high byte of `uint16` IntrinsicTag.
 module PhgIntrinsicOp =
@@ -1090,6 +1092,165 @@ type PhgObservableEdge =
           TargetNodeG = targetNodeG
           IsFusedToIncremental = isFusedToIncremental }
 
+/// Three-lane execution classification (`spec/fractional-permissions.md` §1, `FractionalPermissions.v`).
+module PhgExecutionLane =
+    let [<Literal>] Unclassified    = 0uy
+    let [<Literal>] DContSequential = 1uy
+    let [<Literal>] TensorParallel  = 2uy
+    let [<Literal>] InetParallel    = 3uy
+
+/// Compact-closed dual wire kind (`spec/negative-and-fractional-types.md`, `NegativeAndFractionalTypes.v`).
+module PhgDualWireKind =
+    let [<Literal>] NegWire  = 0uy
+    let [<Literal>] FracWire = 1uy
+
+/// Settled fractional split/join record for `use`/`use!` + `and!` (`FractionalPermissions.v`).
+[<Struct; StructLayout(LayoutKind.Sequential)>]
+type PhgFractionalJoin =
+    val SplitNodeG: int
+    val JoinNodeG: int
+    val ResourceNodeG: int
+    val ArmCount: int
+    val SumNum: uint32
+    val SumDen: uint32
+    val IsBalanced: bool
+    new(splitNodeG, joinNodeG, resourceNodeG, armCount, sumNum, sumDen, isBalanced) =
+        { SplitNodeG = splitNodeG
+          JoinNodeG = joinNodeG
+          ResourceNodeG = resourceNodeG
+          ArmCount = armCount
+          SumNum = sumNum
+          SumDen = sumDen
+          IsBalanced = isBalanced }
+
+/// Settled compact-closed `Neg<'A>` / `Frac<'A>` dual wire (`NegativeAndFractionalTypes.v`).
+[<Struct; StructLayout(LayoutKind.Sequential)>]
+type PhgDualWire =
+    val ProducerNodeG: int
+    val ConsumerNodeG: int
+    val ValueExprG: int
+    val WireKind: byte
+    val DischargeTier: byte      // 0 = Tier-0 static elision, 1 = Tier-1 runtime Result, 2 = Tier-2 sat trap
+    val IsCancelledStatically: bool
+    new(producerNodeG, consumerNodeG, valueExprG, wireKind, dischargeTier, isCancelledStatically) =
+        { ProducerNodeG = producerNodeG
+          ConsumerNodeG = consumerNodeG
+          ValueExprG = valueExprG
+          WireKind = wireKind
+          DischargeTier = dischargeTier
+          IsCancelledStatically = isCancelledStatically }
+
+/// Pooled flat SoA store carrying Boyland fractional permission shares (`QF_LRA`),
+/// three-lane execution classification (`DCont`/`Tensor`/`Inet`), deterministic `use` cleanup sites,
+/// and compact-closed `Neg<'A>`/`Frac<'A>` dual wires (zero allocation when unused!).
+[<Sealed>]
+type PhgFractionalStore() =
+    let mutable shareNum = Array.empty<uint32>
+    let mutable shareDen = Array.empty<uint32>
+    let mutable splitRoot = Array.empty<int>
+    let mutable laneClass = Array.empty<byte>
+    let mutable useCleanupNodes = Array.empty<int>
+    let mutable useCleanupCount = 0
+    let mutable joins = Array.empty<PhgFractionalJoin>
+    let mutable joinCount = 0
+    let mutable dualWires = Array.empty<PhgDualWire>
+    let mutable dualWireCount = 0
+    let mutable nodeCount = 0
+    let mutable isPrepared = false
+
+    member _.ShareNum = shareNum
+    member _.ShareDen = shareDen
+    member _.SplitRoot = splitRoot
+    member _.LaneClass = laneClass
+    member _.UseCleanupNodes = useCleanupNodes
+    member _.UseCleanupCount = useCleanupCount
+    member _.Joins = joins
+    member _.JoinCount = joinCount
+    member _.DualWires = dualWires
+    member _.DualWireCount = dualWireCount
+    member _.NodeCount = nodeCount
+    member _.IsPrepared = isPrepared
+
+    member _.Reset() =
+        useCleanupCount <- 0
+        joinCount <- 0
+        dualWireCount <- 0
+        nodeCount <- 0
+        isPrepared <- false
+
+    member _.Prepare(sn: int) =
+        nodeCount <- sn
+        isPrepared <- true
+        if sn > 0 then
+            if shareNum.Length < sn then
+                let cap = max sn (max 64 (shareNum.Length * 2))
+                shareNum <- Array.zeroCreate<uint32> cap
+                shareDen <- Array.zeroCreate<uint32> cap
+                splitRoot <- Array.create cap -1
+                laneClass <- Array.zeroCreate<byte> cap
+            else
+                Array.Clear(shareNum, 0, sn)
+                Array.Clear(shareDen, 0, sn)
+                Array.Fill(splitRoot, -1, 0, sn)
+                Array.Clear(laneClass, 0, sn)
+
+    [<MethodImpl(MethodImplOptions.AggressiveInlining)>]
+    member _.SetShare(g: int, num: uint32, den: uint32, rootG: int) =
+        if isPrepared && g >= 0 && g < nodeCount then
+            shareNum.[g] <- num
+            shareDen.[g] <- den
+            splitRoot.[g] <- rootG
+
+    [<MethodImpl(MethodImplOptions.AggressiveInlining)>]
+    member _.SetLane(g: int, lane: byte) =
+        if isPrepared && g >= 0 && g < nodeCount then
+            laneClass.[g] <- lane
+
+    member _.GetLane(g: int) : byte =
+        if isPrepared && g >= 0 && g < nodeCount then laneClass.[g] else PhgExecutionLane.Unclassified
+
+    member _.AddUseCleanup(bindingNodeG: int) =
+        let id = useCleanupCount
+        if id >= useCleanupNodes.Length then
+            let cap = max 8 (useCleanupNodes.Length * 2)
+            let next = Array.zeroCreate<int> cap
+            if useCleanupCount > 0 then Array.Copy(useCleanupNodes, 0, next, 0, useCleanupCount)
+            useCleanupNodes <- next
+        useCleanupNodes.[id] <- bindingNodeG
+        useCleanupCount <- id + 1
+
+    member _.AddJoin(entry: PhgFractionalJoin) : int =
+        let id = joinCount
+        if id >= joins.Length then
+            let cap = max 8 (joins.Length * 2)
+            let next = Array.zeroCreate<PhgFractionalJoin> cap
+            if joinCount > 0 then Array.Copy(joins, 0, next, 0, joinCount)
+            joins <- next
+        joins.[id] <- entry
+        joinCount <- id + 1
+        id
+
+    member _.AddDualWire(wire: PhgDualWire) : int =
+        let id = dualWireCount
+        if id >= dualWires.Length then
+            let cap = max 8 (dualWires.Length * 2)
+            let next = Array.zeroCreate<PhgDualWire> cap
+            if dualWireCount > 0 then Array.Copy(dualWires, 0, next, 0, dualWireCount)
+            dualWires <- next
+        dualWires.[id] <- wire
+        dualWireCount <- id + 1
+        id
+
+    member _.IsStaticallyCancelled(siteNodeG: int) : bool =
+        let mutable i = 0
+        let mutable found = false
+        while i < dualWireCount && not found do
+            let w = dualWires.[i]
+            if (w.ConsumerNodeG = siteNodeG || w.ProducerNodeG = siteNodeG) && w.IsCancelledStatically then
+                found <- true
+            i <- i + 1
+        found
+
 /// Pooled flat SoA store carrying Phase 4 & Phase 5 substrate codata (zero allocation when unused!).
 [<Sealed>]
 type PhgSubstrateStore() =
@@ -1106,6 +1267,7 @@ type PhgSubstrateStore() =
     let mutable boundaryGrade = Array.empty<byte>
     let mutable durabilityFlags = Array.empty<byte>
     let mutable nodeCount = 0
+    let fractional = PhgFractionalStore()
 
     member _.Predicates = predicates
     member _.PredicateCount = predicateCount
@@ -1120,6 +1282,7 @@ type PhgSubstrateStore() =
     member _.BoundaryGrade = boundaryGrade
     member _.DurabilityFlags = durabilityFlags
     member _.NodeCount = nodeCount
+    member _.Fractional = fractional
 
     member _.Reset() =
         predicateCount <- 0

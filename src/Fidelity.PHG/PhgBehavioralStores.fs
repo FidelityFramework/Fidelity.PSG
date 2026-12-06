@@ -501,8 +501,10 @@ module PhgObligationKind =
     let [<Literal>] MeasureConsistency  = 5uy
     let [<Literal>] NonNullHandle       = 6uy
     let [<Literal>] BitwiseBounds       = 7uy
-    let [<Literal>] RealRangeBounds     = 8uy
-    let [<Literal>] NonlinearRealBounds = 9uy
+    let [<Literal>] RealRangeBounds        = 8uy
+    let [<Literal>] NonlinearRealBounds    = 9uy
+    let [<Literal>] FractionalConservation = 10uy
+    let [<Literal>] FracValueDischarge     = 11uy
 
     let name (kind: byte) : string =
         match kind with
@@ -516,6 +518,8 @@ module PhgObligationKind =
         | 7uy -> "BitwiseBounds"
         | 8uy -> "RealRangeBounds"
         | 9uy -> "NonlinearRealBounds"
+        | 10uy -> "FractionalConservation"
+        | 11uy -> "FracValueDischarge"
         | _   -> "Obligation"
 
 module PhgObligationStatus =
@@ -651,7 +655,8 @@ module PhgSmtEmitter =
     let selectLogic (ob: PhgObligation) : string =
         match ob.Kind with
         | PhgObligationKind.BitwiseBounds -> "QF_BV"
-        | PhgObligationKind.RealRangeBounds -> "QF_LRA"
+        | PhgObligationKind.RealRangeBounds
+        | PhgObligationKind.FractionalConservation -> "QF_LRA"
         | PhgObligationKind.NonlinearRealBounds -> "QF_NRA"
         | _ -> "QF_LIA"
 
@@ -722,6 +727,15 @@ module PhgSmtEmitter =
                 writeAscii &buf &pos ".0)))\n(check-sat)\n"B
             else
                 writeAscii &buf &pos "(assert (= x 0.0))\n(check-sat)\n"B
+        | PhgObligationKind.FractionalConservation ->
+            // Separate QF_LRA fractional share conservation query (`spec/fractional-permissions.md` §3):
+            // LoBound = returned share numerator, HiBound = returned share denominator (> 0).
+            writeAscii &buf &pos "\n(reset)\n(set-logic QF_LRA)\n(declare-const share_num Real)\n(declare-const share_den Real)\n"B
+            writeAscii &buf &pos "(assert (= share_num "B
+            writeRealInt64 &buf &pos ob.LoBound
+            writeAscii &buf &pos "))\n(assert (= share_den "B
+            writeRealInt64 &buf &pos ob.HiBound
+            writeAscii &buf &pos "))\n(assert (or (<= share_den 0.0) (not (= share_num share_den))))\n(check-sat)\n"B
         | PhgObligationKind.NonlinearRealBounds ->
             writeAscii &buf &pos "\n(reset)\n(set-logic QF_NRA)\n(declare-const x Real)\n"B
             if ob.LoBound <= ob.HiBound then
@@ -786,6 +800,17 @@ module PhgSmtEmitter =
                     writeAscii &buf &pos "))\n(assert (= use_d "B
                     writeInt64 &buf &pos ob.HiBound
                     writeAscii &buf &pos "))\n(assert (> reg_d use_d))\n(check-sat)\n"B
+                else
+                    writeAscii &buf &pos "(assert true)\n(check-sat)\n"B
+            | PhgObligationKind.FracValueDischarge ->
+                // Value-indexed fractional discharge (`spec/negative-and-fractional-types.md` §3):
+                // AuxBits = 1: exact witness (v = LoBound, w = HiBound); query `(not (= v w))` is unsat iff v = w!
+                if ob.AuxBits = 1 then
+                    writeAscii &buf &pos "(declare-const v Int)\n(declare-const w Int)\n(assert (= v "B
+                    writeInt64 &buf &pos ob.LoBound
+                    writeAscii &buf &pos "))\n(assert (= w "B
+                    writeInt64 &buf &pos ob.HiBound
+                    writeAscii &buf &pos "))\n(assert (not (= v w)))\n(check-sat)\n"B
                 else
                     writeAscii &buf &pos "(assert true)\n(check-sat)\n"B
             | _ ->

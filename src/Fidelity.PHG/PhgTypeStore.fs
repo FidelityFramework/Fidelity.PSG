@@ -70,6 +70,8 @@ module PhgTypeKind =
     let [<Literal>] Subscription = 65uy // Data0 = 0, Data1 = 0 (owner-scoped deterministic Subscription handle)
     let [<Literal>] ActorRef   = 66uy   // Data0 = msgTypeId, Data1 = 0 (actor handle ActorRef<'Msg>)
     let [<Literal>] ReplyChannel = 67uy // Data0 = replyTypeId, Data1 = 0 (synchronous RPC reply channel)
+    let [<Literal>] Neg        = 68uy   // Data0 = innerTypeId, Data1 = 0 (compact-closed additive dual Neg<'A>)
+    let [<Literal>] Frac       = 69uy   // Data0 = innerTypeId, Data1 = 0 (value-indexed multiplicative dual Frac<'A>)
 
 /// Pre-interned canonical primitive TypeIds (indices 0..22 in every PhgTypeStore).
 module PrimType =
@@ -300,7 +302,10 @@ type PhgTypeStore(?initialCap: int) =
                 | PhgTypeKind.Option | PhgTypeKind.ByRef | PhgTypeKind.NativePtr | PhgTypeKind.Measure
                 | PhgTypeKind.CHandle | PhgTypeKind.FnPtr | PhgTypeKind.ReadOnlyView | PhgTypeKind.ExprQuote
                 | PhgTypeKind.View | PhgTypeKind.Arena
-                | PhgTypeKind.Incremental | PhgTypeKind.Signal | PhgTypeKind.Store ->
+                | PhgTypeKind.Incremental | PhgTypeKind.Signal | PhgTypeKind.Store
+                | PhgTypeKind.JsRef | PhgTypeKind.MbsHandle
+                | PhgTypeKind.Observable | PhgTypeKind.ActorRef | PhgTypeKind.ReplyChannel
+                | PhgTypeKind.Neg | PhgTypeKind.Frac ->
                     this.OccursAndAdjustLevel(varId, targetLevel, data0.[r], depth + 1)
                 | PhgTypeKind.Tuple ->
                     let s, n = data0.[r], data1.[r]
@@ -357,7 +362,8 @@ type PhgTypeStore(?initialCap: int) =
                         | PhgTypeKind.CHandle | PhgTypeKind.FnPtr | PhgTypeKind.ReadOnlyView | PhgTypeKind.ExprQuote | PhgTypeKind.Arena
                         | PhgTypeKind.Incremental | PhgTypeKind.Signal | PhgTypeKind.Store
                         | PhgTypeKind.JsRef | PhgTypeKind.MbsHandle
-                        | PhgTypeKind.Observable | PhgTypeKind.ActorRef | PhgTypeKind.ReplyChannel ->
+                        | PhgTypeKind.Observable | PhgTypeKind.ActorRef | PhgTypeKind.ReplyChannel
+                        | PhgTypeKind.Neg | PhgTypeKind.Frac ->
                             unifyRec data0.[r1] data0.[r2] (depth + 1)
                         | PhgTypeKind.Effect | PhgTypeKind.Owner
                         | PhgTypeKind.JsValue | PhgTypeKind.CredToken | PhgTypeKind.Subscription ->
@@ -480,7 +486,8 @@ type PhgTypeStore(?initialCap: int) =
                     | PhgTypeKind.View | PhgTypeKind.Arena
                     | PhgTypeKind.Incremental | PhgTypeKind.Signal | PhgTypeKind.Store
                     | PhgTypeKind.JsRef | PhgTypeKind.MbsHandle
-                    | PhgTypeKind.Observable | PhgTypeKind.ActorRef | PhgTypeKind.ReplyChannel ->
+                    | PhgTypeKind.Observable | PhgTypeKind.ActorRef | PhgTypeKind.ReplyChannel
+                    | PhgTypeKind.Neg | PhgTypeKind.Frac ->
                         let e = copy data0.[r] (depth + 1)
                         if e = data0.[r] then r else this.MakeUnary(kinds.[r], e, data1.[r])
                     | PhgTypeKind.Measure ->
@@ -599,6 +606,8 @@ type PhgTypeStore(?initialCap: int) =
                 | PhgTypeKind.Subscription -> sb.Append("Subscription") |> ignore
                 | PhgTypeKind.ActorRef -> sb.Append("ActorRef<") |> ignore; fmt data0.[r] (depth + 1); sb.Append('>') |> ignore
                 | PhgTypeKind.ReplyChannel -> sb.Append("ReplyChannel<") |> ignore; fmt data0.[r] (depth + 1); sb.Append('>') |> ignore
+                | PhgTypeKind.Neg -> sb.Append("Neg<") |> ignore; fmt data0.[r] (depth + 1); sb.Append('>') |> ignore
+                | PhgTypeKind.Frac -> sb.Append("Frac<") |> ignore; fmt data0.[r] (depth + 1); sb.Append('>') |> ignore
                 | PhgTypeKind.ExprQuote -> sb.Append("Expr<") |> ignore; fmt data0.[r] (depth + 1); sb.Append('>') |> ignore
                 | PhgTypeKind.ByRef -> sb.Append("byref<") |> ignore; fmt data0.[r] (depth + 1); sb.Append('>') |> ignore
                 | PhgTypeKind.NativePtr -> sb.Append("nativeptr<") |> ignore; fmt data0.[r] (depth + 1); sb.Append('>') |> ignore
