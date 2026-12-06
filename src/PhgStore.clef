@@ -21,10 +21,24 @@ let [<Literal>] PHG_OB_SOLVER = 10
 let [<Literal>] PHG_OB_VIOLATED = 11
 let [<Literal>] PHG_T3_KERNEL_CNT = 12
 let [<Literal>] PHG_T4_FLAGS = 13
+let [<Literal>] PHG_T3_CACHE_HITS = 14
+let [<Literal>] PHG_T4_PROVED_CNT = 15
+let [<Literal>] PHG_THM_CNT = 16
 
 // T4 lowering preservation flags (ErasableContracts.v `T4LoweringFlags`)
 let [<Literal>] PHG_T4_NO_FASTMATH = 1
 let [<Literal>] PHG_T4_BRANCHLESS = 2
+
+// Pooled SoA PhgTheoremStore layout (stride 8: thmId, premiseFp, bodyFp, verdict, kind, owner, flags, hits)
+let [<Literal>] THM_STRIDE = 8
+let [<Literal>] THM_ID = 0
+let [<Literal>] THM_PREMISE_FP = 1
+let [<Literal>] THM_BODY_FP = 2
+let [<Literal>] THM_VERDICT = 3
+let [<Literal>] THM_KIND = 4
+let [<Literal>] THM_OWNER = 5
+let [<Literal>] THM_FLAGS = 6
+let [<Literal>] THM_HITS = 7
 
 // PhgNodes stride 12 per node (0 .. n-1)
 let [<Literal>] PN_STRIDE = 12
@@ -454,3 +468,37 @@ let phgHex64 (v: int) : string =
         buf.[i] <- if nib < 10 then 48 + nib else 87 + nib
         i <- i + 1
     String.fromBytes buf
+
+/// Lookup a cached T3/T4 theorem verdict keyed by `(thmId, premiseFp, bodyFp)` (`lookup_thm_cache`).
+/// Returns cached verdict (>= 0) on exact key hit, or -1 on cache miss / invalidated fingerprint.
+let phgThmLookup (phgHdr: int array) (thmStore: int array) (thmId: int) (premiseFp: int) (bodyFp: int) : int =
+    let cnt = phgHdr.[PHG_THM_CNT]
+    let mutable i = 0
+    let mutable found = -1
+    while i < cnt && found < 0 do
+        let o = i * THM_STRIDE
+        if thmStore.[o + THM_ID] = thmId && thmStore.[o + THM_PREMISE_FP] = premiseFp && thmStore.[o + THM_BODY_FP] = bodyFp then
+            thmStore.[o + THM_HITS] <- thmStore.[o + THM_HITS] + 1
+            phgHdr.[PHG_T3_CACHE_HITS] <- phgHdr.[PHG_T3_CACHE_HITS] + 1
+            found <- thmStore.[o + THM_VERDICT]
+        i <- i + 1
+    found
+
+/// Insert or update a T3/T4 theorem verdict entry in the pooled SoA `PhgTheoremStore`.
+let phgThmInsert (phgHdr: int array) (thmStore: int array) (thmId: int) (premiseFp: int) (bodyFp: int) (verdict: int) (kind: int) (owner: int) (flags: int) : unit =
+    let cnt = phgHdr.[PHG_THM_CNT]
+    if (cnt + 1) * THM_STRIDE <= thmStore.Length then
+        let o = cnt * THM_STRIDE
+        thmStore.[o + THM_ID] <- thmId
+        thmStore.[o + THM_PREMISE_FP] <- premiseFp
+        thmStore.[o + THM_BODY_FP] <- bodyFp
+        thmStore.[o + THM_VERDICT] <- verdict
+        thmStore.[o + THM_KIND] <- kind
+        thmStore.[o + THM_OWNER] <- owner
+        thmStore.[o + THM_FLAGS] <- flags
+        thmStore.[o + THM_HITS] <- 0
+        phgHdr.[PHG_THM_CNT] <- cnt + 1
+
+/// Stamp a T4 lowering-preservation flag (`PHG_T4_NO_FASTMATH` or `PHG_T4_BRANCHLESS`) onto the settled PHG header.
+let phgSetT4Flag (phgHdr: int array) (flag: int) : unit =
+    phgHdr.[PHG_T4_FLAGS] <- phgHdr.[PHG_T4_FLAGS] ||| flag
