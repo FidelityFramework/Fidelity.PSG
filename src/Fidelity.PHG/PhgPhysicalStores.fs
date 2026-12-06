@@ -1252,22 +1252,40 @@ type PhgFractionalStore() =
             i <- i + 1
         found
 
-/// Clause kind tags for RFC 0004 erasable contracts (`spec/erasable-contracts.md`).
+/// Clause kind tags for RFC 0004 erasable contracts (`spec/erasable-contracts.md`)
+/// plus reserved post-bootstrap T3/T4 theorem and relational clause slots.
 module PhgContractClauseKind =
+    // Tier 1 / Tier 2 (active, RFC 0004)
     let [<Literal>] Require   = 0uy
     let [<Literal>] Ensure    = 1uy
     let [<Literal>] Prove     = 2uy
     let [<Literal>] Check     = 3uy
     let [<Literal>] Invariant = 4uy
     let [<Literal>] Decreases = 5uy
+    // Tier 3 / Tier 4 reserved slots (post-bootstrap inline proofs & relational judgments)
+    let [<Literal>] ReservedTheoremDecl       = 6uy
+    let [<Literal>] ReservedTheoremApp        = 7uy
+    let [<Literal>] ReservedForallQuant       = 8uy
+    let [<Literal>] ReservedRelationalEq      = 9uy
+    let [<Literal>] ReservedTraceProperty     = 10uy
+    let [<Literal>] ReservedDistributionBound = 11uy
 
-/// Discharge status tags for RFC 0004 erasable contracts.
+/// Discharge status tags for RFC 0004 erasable contracts + reserved T3/T4 kernel/product-PHG statuses.
 module PhgContractDischarge =
-    let [<Literal>] Proved          = 0uy
-    let [<Literal>] DynamicCheck    = 1uy
-    let [<Literal>] Refuted         = 2uy
-    let [<Literal>] Unsettled       = 3uy
-    let [<Literal>] AssumedBoundary = 4uy
+    let [<Literal>] Proved                 = 0uy
+    let [<Literal>] DynamicCheck           = 1uy
+    let [<Literal>] Refuted                = 2uy
+    let [<Literal>] Unsettled              = 3uy
+    let [<Literal>] AssumedBoundary        = 4uy
+    let [<Literal>] ReservedKernelVerified = 5uy
+    let [<Literal>] ReservedProductPhg     = 6uy
+
+/// Feature flags for FPHGIDX4 header (`SchemaVersion` + T3/T4 extension bitmask).
+module PhgContractFeatureFlags =
+    let [<Literal>] None             = 0us
+    let [<Literal>] HasContracts     = 0x0001us
+    let [<Literal>] ReservedTheorems = 0x0002us
+    let [<Literal>] ReservedRelation = 0x0004us
 
 /// Flat 24-byte naturally aligned contract record (zero heap strings!).
 [<Struct; StructLayout(LayoutKind.Sequential)>]

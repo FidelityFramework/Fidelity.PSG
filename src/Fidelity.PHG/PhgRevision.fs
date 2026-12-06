@@ -531,6 +531,9 @@ module PhgRevisionIntegrity =
 module PhgRevisionBinary =
     let [<Literal>] HeaderBytes = 96
     let [<Literal>] MagicU64 = 0x3458444947485046UL // ASCII "FPHGIDX4"
+    /// SchemaVersion 2: appends aligned 24-byte `PhgContractEntry` table after `Obligations`
+    /// and reserves T3/T4 feature flag bits in header bytes 94..95.
+    let [<Literal>] CurrentSchemaVersion = 2us
 
     [<MethodImpl(MethodImplOptions.AggressiveInlining)>]
     let inline private align8 (n: int) : int = (n + 7) &&& ~~~7
@@ -566,6 +569,7 @@ module PhgRevisionBinary =
         let rgc = rev.Regions.RegionCount
         let cop = rev.Regions.OpCount
         let obc = rev.Obligations.Count
+        let ctc = rev.Contracts.EntryCount
         HeaderBytes
         + align8 n                     // NodeKind
         + align8 (n * 4)               // Parent
@@ -599,6 +603,7 @@ module PhgRevisionBinary =
         + align8 (rgc * 24)            // Regions
         + align8 (cop * 24)            // CollectionOps
         + align8 (obc * 32)            // Obligations
+        + align8 (ctc * 24)            // Contracts (PhgContractEntry, T1/T2 + reserved T3/T4 slots)
 
     let encodeInto (rev: PhgRevision) (dest: Span<byte>) : int =
         let total = requiredBytes rev
@@ -619,6 +624,7 @@ module PhgRevisionBinary =
         let rgc = rev.Regions.RegionCount
         let cop = rev.Regions.OpCount
         let obc = rev.Obligations.Count
+        let ctc = rev.Contracts.EntryCount
         let mutable off = HeaderBytes
 
         writeSpan dest &off (ReadOnlySpan<byte>(rev.NodeKind, 0, n))
@@ -653,8 +659,10 @@ module PhgRevisionBinary =
         writeSpan dest &off (MemoryMarshal.AsBytes(ReadOnlySpan<PhgRegionDescriptor>(rev.Regions.Regions, 0, rgc)))
         writeSpan dest &off (MemoryMarshal.AsBytes(ReadOnlySpan<PhgCollectionOp>(rev.Regions.Ops, 0, cop)))
         writeSpan dest &off (MemoryMarshal.AsBytes(ReadOnlySpan<PhgObligation>(rev.Obligations.Items, 0, obc)))
+        writeSpan dest &off (MemoryMarshal.AsBytes(ReadOnlySpan<PhgContractEntry>(rev.Contracts.Entries, 0, ctc)))
 
         let checksum = hashBytes64 (Span<byte>.op_Implicit(dest.Slice(HeaderBytes, total - HeaderBytes)))
+        let featureFlags = if ctc > 0 then PhgContractFeatureFlags.HasContracts else PhgContractFeatureFlags.None
         BinaryPrimitives.WriteUInt64LittleEndian(dest.Slice(0, 8), MagicU64)
         BinaryPrimitives.WriteInt64LittleEndian(dest.Slice(8, 8), rev.RevisionId)
         BinaryPrimitives.WriteUInt64LittleEndian(dest.Slice(16, 8), rev.SourceFingerprint)
@@ -673,7 +681,9 @@ module PhgRevisionBinary =
         BinaryPrimitives.WriteInt32LittleEndian(dest.Slice(76, 4), dnd)
         BinaryPrimitives.WriteInt32LittleEndian(dest.Slice(80, 4), (rgc &&& 0xFFFF) ||| (cop <<< 16))
         BinaryPrimitives.WriteInt32LittleEndian(dest.Slice(84, 4), obc)
-        BinaryPrimitives.WriteInt64LittleEndian(dest.Slice(88, 8), 0L)
+        BinaryPrimitives.WriteInt32LittleEndian(dest.Slice(88, 4), ctc)
+        BinaryPrimitives.WriteUInt16LittleEndian(dest.Slice(92, 2), CurrentSchemaVersion)
+        BinaryPrimitives.WriteUInt16LittleEndian(dest.Slice(94, 2), featureFlags)
         total
 
     let encode (rev: PhgRevision) : byte[] =
@@ -718,9 +728,12 @@ module PhgRevisionBinary =
         val Regions: ReadOnlySpan<PhgRegionDescriptor>
         val CollectionOps: ReadOnlySpan<PhgCollectionOp>
         val Obligations: ReadOnlySpan<PhgObligation>
+        val Contracts: ReadOnlySpan<PhgContractEntry>
+        val SchemaVersion: uint16
+        val FeatureFlags: uint16
         new(revisionId, fp, sn, n, nk, parent, scope, refT, nodeTy, esc, dem, plc, ssa, reach, rv,
             intr, spid, nm, edges, tk, ls, la, spb, cl, sw,
-            cab, cfr, csl, efr, mpl, dnd, rg, cop, obs) =
+            cab, cfr, csl, efr, mpl, dnd, rg, cop, obs, contracts, schemaVer, featureFlags) =
             { RevisionId = revisionId; SourceFingerprint = fp; SyntaxNodeCount = sn; TotalNodeCount = n
               NodeKind = nk; Parent = parent; ScopeOwner = scope; RefTarget = refT; NodeType = nodeTy
               EscapeClass = esc; DemandClass = dem; Placement = plc; SsaVersion = ssa
@@ -728,7 +741,8 @@ module PhgRevisionBinary =
               Edges = edges; TypeKinds = tk; LayoutSizes = ls; LayoutAligns = la; StringPoolBytes = spb
               ClosureLayouts = cl; SrtpWitnesses = sw
               Callables = cab; ContinuationFrames = cfr; ContinuationSlots = csl; EagerFrontiers = efr
-              MatchPlans = mpl; DecisionNodes = dnd; Regions = rg; CollectionOps = cop; Obligations = obs }
+              MatchPlans = mpl; DecisionNodes = dnd; Regions = rg; CollectionOps = cop; Obligations = obs
+              Contracts = contracts; SchemaVersion = schemaVer; FeatureFlags = featureFlags }
 
     let openZeroCopy (data: ReadOnlySpan<byte>) (verifyChecksum: bool) (view: outref<PhgRevisionView>) : Result<unit, string> =
         if data.Length < HeaderBytes then Error "FPHGIDX4 truncated header"
@@ -759,8 +773,12 @@ module PhgRevisionBinary =
             let rgc = packRg &&& 0xFFFF
             let cop = int (uint32 packRg >>> 16)
             let obc = BinaryPrimitives.ReadInt32LittleEndian(data.Slice(84, 4))
+            let ctc = BinaryPrimitives.ReadInt32LittleEndian(data.Slice(88, 4))
+            let schemaVer = BinaryPrimitives.ReadUInt16LittleEndian(data.Slice(92, 2))
+            let featureFlags = BinaryPrimitives.ReadUInt16LittleEndian(data.Slice(94, 2))
             if magic <> MagicU64 then Error "Invalid FPHGIDX4 magic"
-            elif total < HeaderBytes || total > data.Length || n < 0 || ec < 0 || tc < 0 || lt < 0 || sb < 0 || cab < 0 || dnd < 0 || obc < 0 then
+            elif schemaVer > CurrentSchemaVersion then Error $"Unsupported FPHGIDX4 schema version {schemaVer}"
+            elif total < HeaderBytes || total > data.Length || n < 0 || ec < 0 || tc < 0 || lt < 0 || sb < 0 || cab < 0 || dnd < 0 || obc < 0 || ctc < 0 then
                 Error "Invalid FPHGIDX4 lengths"
             elif verifyChecksum && hashBytes64 (data.Slice(HeaderBytes, total - HeaderBytes)) <> checksum then
                 Error "FPHGIDX4 payload checksum mismatch"
@@ -799,8 +817,13 @@ module PhgRevisionBinary =
                 let rgSpan = MemoryMarshal.Cast<byte, PhgRegionDescriptor>(takeSpan data &off (rgc * 24))
                 let copSpan = MemoryMarshal.Cast<byte, PhgCollectionOp>(takeSpan data &off (cop * 24))
                 let obSpan = MemoryMarshal.Cast<byte, PhgObligation>(takeSpan data &off (obc * 32))
+                let ctSpan =
+                    if ctc > 0 && off + align8 (ctc * 24) <= total then
+                        MemoryMarshal.Cast<byte, PhgContractEntry>(takeSpan data &off (ctc * 24))
+                    else ReadOnlySpan<PhgContractEntry>.Empty
                 view <- PhgRevisionView(
                     revId, fp, sn, n, nk, par, scArr, rf, nt, esc, dem, plc, ssa, rch, rv, intr, spid, nm,
                     edg, tk, ls, la, spb, cl, sw,
-                    cabSpan, cfrSpan, cslSpan, efrSpan, mplSpan, dndSpan, rgSpan, copSpan, obSpan)
+                    cabSpan, cfrSpan, cslSpan, efrSpan, mplSpan, dndSpan, rgSpan, copSpan, obSpan,
+                    ctSpan, schemaVer, featureFlags)
                 Ok ()
