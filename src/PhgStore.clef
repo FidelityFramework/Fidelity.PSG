@@ -214,6 +214,15 @@ let phgContractSite (phgCts: int array) (idx: int) : int = phgCts.[idx * CT_STRI
 let phgContractKind (phgCts: int array) (idx: int) : int = phgCts.[idx * CT_STRIDE + 4] &&& 255
 let phgContractDischarge (phgCts: int array) (idx: int) : int = (phgCts.[idx * CT_STRIDE + 4] >>> 8) &&& 255
 
+// Compile-time theorem directly beside contract bit-packing (inlined from Rocq `PhgRevisionBinary.v`; zero runtime MLIR ops).
+prove phgContractPackRoundtrip (clauseKind: int) (discharge: int) (flags: int) =
+    require (0 <= clauseKind && clauseKind <= 255)
+    require (0 <= discharge && discharge <= 255)
+    require (0 <= flags && flags <= 255)
+    let packed = (clauseKind &&& 255) ||| ((discharge &&& 255) <<< 8) ||| ((flags &&& 255) <<< 16)
+    ensure ((packed &&& 255) = clauseKind && ((packed >>> 8) &&& 255) = discharge && ((packed >>> 16) &&& 255) = flags)
+    ()
+
 // =========================================================================
 // Vectorized PhgBitset & PhgSimdScan Primitives (64-bit word-packed, 4-wide SIMD)
 // Zero scalar full-graph sparse scans; all word buffers padded to multiples of 4 words (256 bits).
@@ -226,6 +235,9 @@ let phgBitsetWords (n: int) : int =
     else
         let w = (((n + 63) / 64) + 3) &&& (~~~3)
         if w > 0 then w else 0
+
+// Compile-time sanity check directly beside `phgBitsetWords` (inlined from bitset SIMD 4-word padding invariant; zero runtime MLIR ops).
+prove (for n in 1 .. 256 -> ((((n + 63) / 64) + 3) &&& (~~~3)) % 4 = 0 && ((((n + 63) / 64) + 3) &&& (~~~3)) * 64 >= n)
 
 let phgBitsetSet (bits: int array) (idx: int) : unit =
     require (idx >= 0)
