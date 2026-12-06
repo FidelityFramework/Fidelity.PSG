@@ -92,6 +92,194 @@ module SimdScan =
             i <- i + 1
         written
 
+    /// Collect all ascending indices `i in [0 .. count)` where `kinds.[i]` matches any of `k1..k3`.
+    let collectKind3 (kinds: byte[]) (count: int) (k1: byte) (k2: byte) (k3: byte) (outBuf: int[]) : int =
+        let mutable written = 0
+        let mutable i = 0
+        if Vector256.IsHardwareAccelerated && count >= 32 then
+            let v1 = Vector256.Create(k1)
+            let v2 = Vector256.Create(k2)
+            let v3 = Vector256.Create(k3)
+            let span = ReadOnlySpan<byte>(kinds, 0, count)
+            let limit = count - 32
+            while i <= limit do
+                let chunk = Vector256.Create<byte>(span.Slice(i, 32))
+                let hit = Vector256.Equals(chunk, v1) ||| Vector256.Equals(chunk, v2) ||| Vector256.Equals(chunk, v3)
+                let mutable mask = hit.ExtractMostSignificantBits()
+                while mask <> 0u do
+                    let tz = BitOperations.TrailingZeroCount(mask)
+                    outBuf.[written] <- i + tz
+                    written <- written + 1
+                    mask <- mask &&& (mask - 1u)
+                i <- i + 32
+        while i < count do
+            let b = kinds.[i]
+            if b = k1 || b = k2 || b = k3 then
+                outBuf.[written] <- i
+                written <- written + 1
+            i <- i + 1
+        written
+
+    /// Collect all ascending indices `i in [0 .. count)` where `loKind <= kinds.[i] <= hiKind`.
+    let collectKindRange (kinds: byte[]) (count: int) (loKind: byte) (hiKind: byte) (outBuf: int[]) : int =
+        let mutable written = 0
+        let mutable i = 0
+        let width = hiKind - loKind
+        if Vector256.IsHardwareAccelerated && count >= 32 then
+            let vLo = Vector256.Create(loKind)
+            let vWidth = Vector256.Create(width)
+            let span = ReadOnlySpan<byte>(kinds, 0, count)
+            let limit = count - 32
+            while i <= limit do
+                let chunk = Vector256.Create<byte>(span.Slice(i, 32))
+                let diff = Vector256.Subtract(chunk, vLo)
+                let hit = Vector256.LessThanOrEqual(diff, vWidth)
+                let mutable mask = hit.ExtractMostSignificantBits()
+                while mask <> 0u do
+                    let tz = BitOperations.TrailingZeroCount(mask)
+                    outBuf.[written] <- i + tz
+                    written <- written + 1
+                    mask <- mask &&& (mask - 1u)
+                i <- i + 32
+        while i < count do
+            let b = kinds.[i]
+            if byte (b - loKind) <= width then
+                outBuf.[written] <- i
+                written <- written + 1
+            i <- i + 1
+        written
+
+    /// Vectorized early-exit predicate: true iff any `kinds.[i]` matches `k1..k4` (32 nodes/instruction).
+    let anyKind4 (kinds: byte[]) (count: int) (k1: byte) (k2: byte) (k3: byte) (k4: byte) : bool =
+        let mutable i = 0
+        let mutable found = false
+        if Vector256.IsHardwareAccelerated && count >= 32 then
+            let v1 = Vector256.Create(k1)
+            let v2 = Vector256.Create(k2)
+            let v3 = Vector256.Create(k3)
+            let v4 = Vector256.Create(k4)
+            let span = ReadOnlySpan<byte>(kinds, 0, count)
+            let limit = count - 32
+            while i <= limit && not found do
+                let chunk = Vector256.Create<byte>(span.Slice(i, 32))
+                let hit =
+                    Vector256.Equals(chunk, v1) ||| Vector256.Equals(chunk, v2) |||
+                    Vector256.Equals(chunk, v3) ||| Vector256.Equals(chunk, v4)
+                if hit.ExtractMostSignificantBits() <> 0u then found <- true
+                i <- i + 32
+        while i < count && not found do
+            let b = kinds.[i]
+            if b = k1 || b = k2 || b = k3 || b = k4 then found <- true
+            i <- i + 1
+        found
+
+    /// Vectorized early-exit predicate: true iff any `kinds.[i]` is in `[loKind .. hiKind]` or equals `k1` or `k2`.
+    let anyKindRangeOr2 (kinds: byte[]) (count: int) (loKind: byte) (hiKind: byte) (k1: byte) (k2: byte) : bool =
+        let mutable i = 0
+        let mutable found = false
+        let width = hiKind - loKind
+        if Vector256.IsHardwareAccelerated && count >= 32 then
+            let vLo = Vector256.Create(loKind)
+            let vWidth = Vector256.Create(width)
+            let v1 = Vector256.Create(k1)
+            let v2 = Vector256.Create(k2)
+            let span = ReadOnlySpan<byte>(kinds, 0, count)
+            let limit = count - 32
+            while i <= limit && not found do
+                let chunk = Vector256.Create<byte>(span.Slice(i, 32))
+                let hit =
+                    Vector256.LessThanOrEqual(Vector256.Subtract(chunk, vLo), vWidth) |||
+                    Vector256.Equals(chunk, v1) ||| Vector256.Equals(chunk, v2)
+                if hit.ExtractMostSignificantBits() <> 0u then found <- true
+                i <- i + 32
+        while i < count && not found do
+            let b = kinds.[i]
+            if byte (b - loKind) <= width || b = k1 || b = k2 then found <- true
+            i <- i + 1
+        found
+
+    /// Vectorized early-exit scan over `IntrinsicTag[]` (`uint16`, low byte = moduleId) for `modA` or `modB` (16 nodes/instruction).
+    let anyIntrinsicMod2 (intr: uint16[]) (count: int) (modA: byte) (modB: byte) : bool =
+        let mutable i = 0
+        let mutable found = false
+        let mA = uint16 modA
+        let mB = uint16 modB
+        if Vector256.IsHardwareAccelerated && count >= 16 then
+            let vMask = Vector256.Create(0x00FFus)
+            let vA = Vector256.Create(mA)
+            let vB = Vector256.Create(mB)
+            let span = ReadOnlySpan<uint16>(intr, 0, count)
+            let limit = count - 16
+            while i <= limit && not found do
+                let chunk = Vector256.Create<uint16>(span.Slice(i, 16))
+                let mods = chunk &&& vMask
+                let hit = Vector256.Equals(mods, vA) ||| Vector256.Equals(mods, vB)
+                if hit <> Vector256<uint16>.Zero then found <- true
+                i <- i + 16
+        while i < count && not found do
+            let m = intr.[i] &&& 0xFFus
+            if m = mA || m = mB then found <- true
+            i <- i + 1
+        found
+
+    /// Vectorized scan over `IntrinsicTag[]` (`uint16`, low byte = moduleId) collecting indices where `(intr.[i] &&& 0xFFus)` equals `modA` or `modB`.
+    let collectIntrinsicMod2 (intr: uint16[]) (count: int) (modA: byte) (modB: byte) (outBuf: int[]) : int =
+        let mutable written = 0
+        let mutable i = 0
+        let mA = uint16 modA
+        let mB = uint16 modB
+        if Vector256.IsHardwareAccelerated && count >= 16 then
+            let vMask = Vector256.Create(0x00FFus)
+            let vA = Vector256.Create(mA)
+            let vB = Vector256.Create(mB)
+            let span = ReadOnlySpan<uint16>(intr, 0, count)
+            let limit = count - 16
+            while i <= limit do
+                let chunk = Vector256.Create<uint16>(span.Slice(i, 16))
+                let mods = chunk &&& vMask
+                let hit = Vector256.Equals(mods, vA) ||| Vector256.Equals(mods, vB)
+                if hit <> Vector256<uint16>.Zero then
+                    let mutable mask = hit.AsByte().ExtractMostSignificantBits()
+                    // Each uint16 lane occupies 2 consecutive bits (even bit = low byte, odd bit = high byte) -> step by bit >> 1!
+                    while mask <> 0u do
+                        let tz = BitOperations.TrailingZeroCount(mask)
+                        outBuf.[written] <- i + (tz >>> 1)
+                        written <- written + 1
+                        mask <- mask &&& ~~~(3u <<< (tz &&& ~~~1))
+                i <- i + 16
+        while i < count do
+            let m = intr.[i] &&& 0xFFus
+            if m = mA || m = mB then
+                outBuf.[written] <- i
+                written <- written + 1
+            i <- i + 1
+        written
+
+    /// Vectorized scan over `IntrinsicTag[]` (`uint16`) for any non-zero tag (`intr.[i] <> 0us`).
+    let collectNonZeroIntrinsics (intr: uint16[]) (count: int) (outBuf: int[]) : int =
+        let mutable written = 0
+        let mutable i = 0
+        if Vector256.IsHardwareAccelerated && count >= 16 then
+            let vZero = Vector256<uint16>.Zero
+            let span = ReadOnlySpan<uint16>(intr, 0, count)
+            let limit = count - 16
+            while i <= limit do
+                let chunk = Vector256.Create<uint16>(span.Slice(i, 16))
+                let eqZero = Vector256.Equals(chunk, vZero)
+                let mutable mask = ~~~(eqZero.AsByte().ExtractMostSignificantBits())
+                while mask <> 0u do
+                    let tz = BitOperations.TrailingZeroCount(mask)
+                    outBuf.[written] <- i + (tz >>> 1)
+                    written <- written + 1
+                    mask <- mask &&& ~~~(3u <<< (tz &&& ~~~1))
+                i <- i + 16
+        while i < count do
+            if intr.[i] <> 0us then
+                outBuf.[written] <- i
+                written <- written + 1
+            i <- i + 1
+        written
+
 /// AVX2 Vector256<uint64> bit-parallel operations over 1-bit-per-node dense bitsets (256 nodes/instruction).
 module BitsetSimd =
     /// Vectorized `dst |= src` over `wordCount` 64-bit words. Returns `true` if any bit newly flipped 0 -> 1.

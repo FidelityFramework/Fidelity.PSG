@@ -58,6 +58,7 @@ module PhgIntrinsicModule =
     let [<Literal>] Ariel         = 43uy
     let [<Literal>] Neg           = 44uy
     let [<Literal>] Frac          = 45uy
+    let [<Literal>] Contract      = 46uy
 
 /// Common intrinsic operation sub-codes packed into the high byte of `uint16` IntrinsicTag.
 module PhgIntrinsicOp =
@@ -1251,6 +1252,127 @@ type PhgFractionalStore() =
             i <- i + 1
         found
 
+/// Clause kind tags for RFC 0004 erasable contracts (`spec/erasable-contracts.md`).
+module PhgContractClauseKind =
+    let [<Literal>] Require   = 0uy
+    let [<Literal>] Ensure    = 1uy
+    let [<Literal>] Prove     = 2uy
+    let [<Literal>] Check     = 3uy
+    let [<Literal>] Invariant = 4uy
+    let [<Literal>] Decreases = 5uy
+
+/// Discharge status tags for RFC 0004 erasable contracts.
+module PhgContractDischarge =
+    let [<Literal>] Proved          = 0uy
+    let [<Literal>] DynamicCheck    = 1uy
+    let [<Literal>] Refuted         = 2uy
+    let [<Literal>] Unsettled       = 3uy
+    let [<Literal>] AssumedBoundary = 4uy
+
+/// Flat 24-byte naturally aligned contract record (zero heap strings!).
+[<Struct; StructLayout(LayoutKind.Sequential)>]
+type PhgContractEntry =
+    val OwnerNodeId: int
+    val ClauseNodeId: int
+    val PredNodeId: int
+    val ElseNodeId: int
+    val KindAndStatus: int // bits 0..7: clauseKind, bits 8..15: discharge, bits 16..23: flags
+    val AuxNodeId: int
+    new(ownerNodeId: int, clauseNodeId: int, predNodeId: int, elseNodeId: int, clauseKind: byte, discharge: byte, flags: byte, auxNodeId: int) =
+        { OwnerNodeId = ownerNodeId
+          ClauseNodeId = clauseNodeId
+          PredNodeId = predNodeId
+          ElseNodeId = elseNodeId
+          KindAndStatus = int clauseKind ||| (int discharge <<< 8) ||| (int flags <<< 16)
+          AuxNodeId = auxNodeId }
+    member inline this.ClauseKind : byte = byte (this.KindAndStatus &&& 0xFF)
+    member inline this.Discharge : byte = byte ((this.KindAndStatus >>> 8) &&& 0xFF)
+    member inline this.Flags : byte = byte ((this.KindAndStatus >>> 16) &&& 0xFF)
+
+/// Lazy pooled flat SoA store for RFC 0004 erasable contracts (zero allocation when unused!).
+[<Sealed>]
+type PhgContractStore() =
+    let mutable entries = Array.empty<PhgContractEntry>
+    let mutable entryCount = 0
+    let mutable elidedChecks = Array.empty<int>
+    let mutable elidedCheckCount = 0
+    let mutable namedRequires = Array.empty<int>
+    let mutable namedRequireCount = 0
+    let mutable namedProves = Array.empty<int>
+    let mutable namedProveCount = 0
+
+    member _.Entries = entries
+    member _.EntryCount = entryCount
+    member _.ElidedChecks = elidedChecks
+    member _.ElidedCheckCount = elidedCheckCount
+    member _.NamedRequires = namedRequires
+    member _.NamedRequireCount = namedRequireCount
+    member _.NamedProves = namedProves
+    member _.NamedProveCount = namedProveCount
+
+    member _.Reset() =
+        entryCount <- 0
+        elidedCheckCount <- 0
+        namedRequireCount <- 0
+        namedProveCount <- 0
+
+    member _.AddClause(ownerNodeId: int, clauseNodeId: int, predNodeId: int, elseNodeId: int, clauseKind: byte, discharge: byte, flags: byte, auxNodeId: int) : int =
+        let idx = entryCount
+        if idx >= entries.Length then
+            let newCap = if entries.Length = 0 then 16 else entries.Length * 2
+            Array.Resize(&entries, newCap)
+        entries.[idx] <- PhgContractEntry(ownerNodeId, clauseNodeId, predNodeId, elseNodeId, clauseKind, discharge, flags, auxNodeId)
+        entryCount <- idx + 1
+        idx
+
+    member _.MarkCheckElided(checkNodeId: int) =
+        let idx = elidedCheckCount
+        if idx >= elidedChecks.Length then
+            let newCap = if elidedChecks.Length = 0 then 8 else elidedChecks.Length * 2
+            Array.Resize(&elidedChecks, newCap)
+        elidedChecks.[idx] <- checkNodeId
+        elidedCheckCount <- idx + 1
+
+    member _.IsCheckElided(checkNodeId: int) : bool =
+        let mutable i = 0
+        let mutable found = false
+        while i < elidedCheckCount && not found do
+            if elidedChecks.[i] = checkNodeId then found <- true
+            i <- i + 1
+        found
+
+    member _.AddNamedRequire(bindingNodeId: int) =
+        let idx = namedRequireCount
+        if idx >= namedRequires.Length then
+            let newCap = if namedRequires.Length = 0 then 8 else namedRequires.Length * 2
+            Array.Resize(&namedRequires, newCap)
+        namedRequires.[idx] <- bindingNodeId
+        namedRequireCount <- idx + 1
+
+    member _.IsNamedRequire(bindingNodeId: int) : bool =
+        let mutable i = 0
+        let mutable found = false
+        while i < namedRequireCount && not found do
+            if namedRequires.[i] = bindingNodeId then found <- true
+            i <- i + 1
+        found
+
+    member _.AddNamedProve(bindingNodeId: int) =
+        let idx = namedProveCount
+        if idx >= namedProves.Length then
+            let newCap = if namedProves.Length = 0 then 8 else namedProves.Length * 2
+            Array.Resize(&namedProves, newCap)
+        namedProves.[idx] <- bindingNodeId
+        namedProveCount <- idx + 1
+
+    member _.IsNamedProve(bindingNodeId: int) : bool =
+        let mutable i = 0
+        let mutable found = false
+        while i < namedProveCount && not found do
+            if namedProves.[i] = bindingNodeId then found <- true
+            i <- i + 1
+        found
+
 /// Pooled flat SoA store carrying Phase 4 & Phase 5 substrate codata (zero allocation when unused!).
 [<Sealed>]
 type PhgSubstrateStore() =
@@ -1268,6 +1390,7 @@ type PhgSubstrateStore() =
     let mutable durabilityFlags = Array.empty<byte>
     let mutable nodeCount = 0
     let fractional = PhgFractionalStore()
+    let contracts = PhgContractStore()
 
     member _.Predicates = predicates
     member _.PredicateCount = predicateCount
@@ -1283,6 +1406,7 @@ type PhgSubstrateStore() =
     member _.DurabilityFlags = durabilityFlags
     member _.NodeCount = nodeCount
     member _.Fractional = fractional
+    member _.Contracts = contracts
 
     member _.Reset() =
         predicateCount <- 0

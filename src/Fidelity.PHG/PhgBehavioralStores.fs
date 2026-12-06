@@ -505,6 +505,7 @@ module PhgObligationKind =
     let [<Literal>] NonlinearRealBounds    = 9uy
     let [<Literal>] FractionalConservation = 10uy
     let [<Literal>] FracValueDischarge     = 11uy
+    let [<Literal>] ContractCheck          = 12uy
 
     let name (kind: byte) : string =
         match kind with
@@ -520,6 +521,7 @@ module PhgObligationKind =
         | 9uy -> "NonlinearRealBounds"
         | 10uy -> "FractionalConservation"
         | 11uy -> "FracValueDischarge"
+        | 12uy -> "ContractCheck"
         | _   -> "Obligation"
 
 module PhgObligationStatus =
@@ -811,6 +813,18 @@ module PhgSmtEmitter =
                     writeAscii &buf &pos "))\n(assert (= w "B
                     writeInt64 &buf &pos ob.HiBound
                     writeAscii &buf &pos "))\n(assert (not (= v w)))\n(check-sat)\n"B
+                else
+                    writeAscii &buf &pos "(assert true)\n(check-sat)\n"B
+            | PhgObligationKind.ContractCheck ->
+                // RFC 0004 erasable contract check in exact Z (`QF_LIA`):
+                // AuxBits = 1: proved interval/comparison witness (LoBound <= HiBound -> query `(> lo hi)` unsat)
+                // AuxBits = 2: refuted witness -> `(assert true)` (sat)
+                if ob.AuxBits = 1 then
+                    writeAscii &buf &pos "(declare-const lhs Int)\n(declare-const rhs Int)\n(assert (= lhs "B
+                    writeInt64 &buf &pos ob.LoBound
+                    writeAscii &buf &pos "))\n(assert (= rhs "B
+                    writeInt64 &buf &pos ob.HiBound
+                    writeAscii &buf &pos "))\n(assert (> lhs rhs))\n(check-sat)\n"B
                 else
                     writeAscii &buf &pos "(assert true)\n(check-sat)\n"B
             | _ ->

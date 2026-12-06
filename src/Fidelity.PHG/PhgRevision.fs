@@ -202,6 +202,7 @@ type PhgRevision =
           SourceFingerprint = sourceFingerprint }
 
     member this.Fractional : PhgFractionalStore = this.Substrates.Fractional
+    member this.Contracts : PhgContractStore = this.Substrates.Contracts
 
     /// Total live SoA bytes occupied by this saturated PhgRevision (excl. source arenas).
     member this.LiveBytes : int =
@@ -372,6 +373,7 @@ type PhgRevisionWorkspace(?initialNodes: int) =
     member _.AccessRegions = accessRegions
     member _.Substrates = substrates
     member _.Fractional = substrates.Fractional
+    member _.Contracts = substrates.Contracts
 
 /// O(N + E) integrity verification for a saturated PhgRevision (incl. CSR, StringPool, Layouts, Measures).
 module PhgRevisionIntegrity =

@@ -459,7 +459,7 @@ let private buildCore (a: ParseArena) (resolveRefs: bool) (ws: PhgWorkspace opti
                             edgeCount <- edgeCount + 1
                             refEdgeCount <- refEdgeCount + 1
 
-                    | NodeKind.LetDecl ->
+                    | NodeKind.LetDecl | NodeKind.RequireDecl | NodeKind.ProveDecl ->
                         let isRec = (byte ((n.Header >>> 8) &&& 0xFF) &&& 1uy) <> 0uy
                         if isRec then
                             for j = 0 to n.Right - 1 do
@@ -470,6 +470,23 @@ let private buildCore (a: ParseArena) (resolveRefs: bool) (ws: PhgWorkspace opti
                             if bId >= 0 && bId < nCount then
                                 if not isRec then pushDfs bId 2uy 0
                                 pushDfs bId 0uy 0
+
+                    | NodeKind.ValDecl ->
+                        let fl = byte ((n.Header >>> 8) &&& 0xFF)
+                        if (fl &&& 64uy) <> 0uy && n.Right >= 5 then
+                            pushDfs u 1uy entryCount
+                            let headPat = extra.[n.Left]
+                            if headPat >= 0 && headPat < nCount then
+                                let hn = nodes.[headPat]
+                                let hfl = byte ((hn.Header >>> 8) &&& 0xFF)
+                                if byte (hn.Header &&& 0xFF) = NodeKind.PatLongIdent && (hfl = 1uy || hfl = 2uy) then
+                                    for j = 1 to hn.Right - 1 do
+                                        bindPattern extra.[hn.Left + j] -1
+                            for j = n.Right - 1 downto 4 do
+                                let cid = extra.[n.Left + j]
+                                if cid >= 0 && cid < nCount then pushDfs cid 0uy 0
+                        else
+                            pushChildren u
 
                     | NodeKind.ExprLetOrUse | NodeKind.ExprLetBang ->
                         // Extra[start .. start+count-2] are Bindings, Extra[start+count-1] is `in` body
