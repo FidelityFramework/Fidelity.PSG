@@ -19,6 +19,12 @@ let [<Literal>] PHG_OB_STATIC = 8
 let [<Literal>] PHG_OB_PENDING = 9
 let [<Literal>] PHG_OB_SOLVER = 10
 let [<Literal>] PHG_OB_VIOLATED = 11
+let [<Literal>] PHG_T3_KERNEL_CNT = 12
+let [<Literal>] PHG_T4_FLAGS = 13
+
+// T4 lowering preservation flags (ErasableContracts.v `T4LoweringFlags`)
+let [<Literal>] PHG_T4_NO_FASTMATH = 1
+let [<Literal>] PHG_T4_BRANCHLESS = 2
 
 // PhgNodes stride 12 per node (0 .. n-1)
 let [<Literal>] PN_STRIDE = 12
@@ -72,8 +78,14 @@ let [<Literal>] CT_RES_FORALL_QUANT = 8
 let [<Literal>] CT_RES_RELATIONAL_EQ = 9
 let [<Literal>] CT_RES_TRACE_PROP = 10
 let [<Literal>] CT_RES_DIST_BOUND = 11
+let [<Literal>] CT_THEOREM_DECL = 6
+let [<Literal>] CT_THEOREM_APP = 7
+let [<Literal>] CT_FORALL_QUANT = 8
+let [<Literal>] CT_RELATIONAL_EQ = 9
+let [<Literal>] CT_TRACE_PROP = 10
+let [<Literal>] CT_DIST_BOUND = 11
 
-// Canonical PhgContractDischarge tags (RFC 0004 + reserved T3/T4 slots)
+// Canonical PhgContractDischarge tags (RFC 0004 + T3/T4 in-process kernel & product-PHG)
 let [<Literal>] CT_DS_PROVED = 0
 let [<Literal>] CT_DS_DYNAMIC = 1
 let [<Literal>] CT_DS_REFUTED = 2
@@ -81,6 +93,8 @@ let [<Literal>] CT_DS_UNSETTLED = 3
 let [<Literal>] CT_DS_ASSUMED = 4
 let [<Literal>] CT_DS_RES_KERNEL = 5
 let [<Literal>] CT_DS_RES_PRODUCT = 6
+let [<Literal>] CT_DS_KERNEL = 5
+let [<Literal>] CT_DS_PRODUCT = 6
 
 // FPHGIDX4 Schema v2 constants
 let [<Literal>] FPHG4_HEADER_BYTES = 96
