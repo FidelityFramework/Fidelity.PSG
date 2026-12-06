@@ -210,7 +210,7 @@ let private buildCore (a: ParseArena) (resolveRefs: bool) (ws: PhgWorkspace opti
                     else
                         linkChild n.Left 0
                 elif k = NodeKind.ValDecl then
-                    if (fl &&& 128uy) <> 0uy then
+                    if (fl &&& 192uy) <> 0uy then
                         let start = n.Left
                         let count = n.Right
                         for j = 0 to count - 1 do
