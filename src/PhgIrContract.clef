@@ -171,6 +171,18 @@ let [<Literal>] SYM_EXTERN_CT_BASE = 390000
 let [<Literal>] SYM_SIG_NODE_BASE = 395000
 // SYM_TC_FLAGS: transient TypeChecker flags inside `sym` ([0]=inEnsure, [1]=inTraceTarget)
 let [<Literal>] SYM_TC_FLAGS = 398000
+// PHG MatchDispatch settled plan & LUT pools inside `sym` (disjoint from SYM_TC_FLAGS..398015; O(1) indexed from PN_SELW bits 28..43)
+let [<Literal>] SYM_MATCH_PLAN_CNT = 398100
+let [<Literal>] SYM_MATCH_PLAN_BASE = 398104
+let [<Literal>] SYM_MATCH_PLAN_CAP = 2048
+let [<Literal>] MP_STRIDE = 4
+let [<Literal>] MP_KIND = 0
+let [<Literal>] MP_MIN_TAG = 1
+let [<Literal>] MP_MASK = 2
+let [<Literal>] MP_AUX = 3
+let [<Literal>] SYM_MATCH_LUT_CNT = 406300
+let [<Literal>] SYM_MATCH_LUT_BASE = 406304
+let [<Literal>] SYM_MATCH_LUT_CAP = 32768
 
 // Diagnostic code/message IDs
 let [<Literal>] DIAG_SYNTAX_CHAR = 1
@@ -219,7 +231,7 @@ let [<Literal>] DIAG_CONTRACT_UNDEF = 45
 prove phg_diag_ids_contiguous =
     ensure (DIAG_FOREIGN_OP = 30 && DIAG_ACCESS_IMMUT = 32 && DIAG_GRADE_ZERO = 35 && DIAG_PROOF_REFUTED = 40 && DIAG_PROOF_UNSETTLED = 41 && DIAG_LEMMA_TOTAL = 42 && DIAG_DECREASES_WF = 43 && DIAG_CONTRACT_IMPURE = 44 && DIAG_CONTRACT_UNDEF = 45)
 prove phg_phase1_sym_tables_in_bounds =
-    ensure (SYM_MONO_FN_META_BASE + SYM_MONO_FN_CAP * 8 <= SYM_EXTERN_CT_BASE && SYM_EXTERN_CT_BASE + 4096 <= SYM_SIG_NODE_BASE && SYM_SIG_NODE_BASE + 2048 <= SYM_TC_FLAGS && SYM_TC_FLAGS + 16 <= 524288)
+    ensure (SYM_MONO_FN_META_BASE + SYM_MONO_FN_CAP * 8 <= SYM_EXTERN_CT_BASE && SYM_EXTERN_CT_BASE + 4096 <= SYM_SIG_NODE_BASE && SYM_SIG_NODE_BASE + 2048 <= SYM_TC_FLAGS && SYM_TC_FLAGS + 16 <= SYM_MATCH_PLAN_CNT && SYM_MATCH_PLAN_BASE + SYM_MATCH_PLAN_CAP * MP_STRIDE <= SYM_MATCH_LUT_CNT && SYM_MATCH_LUT_BASE + SYM_MATCH_LUT_CAP <= 524288)
 
 // Token / operator tags
 let [<Literal>] TK_EOF = 0
