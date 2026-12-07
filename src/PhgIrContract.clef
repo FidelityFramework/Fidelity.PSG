@@ -151,6 +151,19 @@ let [<Literal>] DIAG_WIDTH_NAMED_TYPE = 28
 let [<Literal>] DIAG_UNIT_MISMATCH = 29
 let [<Literal>] DIAG_FOREIGN_OP = 30
 let [<Literal>] DIAG_FOREIGN_SUBSUMPTION = 31
+let [<Literal>] DIAG_ACCESS_IMMUT = 32
+let [<Literal>] DIAG_ACCESS_WIDEN = 33
+let [<Literal>] DIAG_ACCESS_WRITEONLY = 34
+let [<Literal>] DIAG_GRADE_ZERO = 35
+let [<Literal>] DIAG_LINEAR_LEAK = 36
+let [<Literal>] DIAG_FRAC_LEAK = 37
+let [<Literal>] DIAG_TYPE_MISMATCH = 38
+let [<Literal>] DIAG_SMT_COUNTEREX = 39
+let [<Literal>] DIAG_PROOF_REFUTED = 40
+let [<Literal>] DIAG_PROOF_UNSETTLED = 41
+
+prove phg_diag_ids_contiguous =
+    ensure (DIAG_FOREIGN_OP = 30 && DIAG_ACCESS_IMMUT = 32 && DIAG_GRADE_ZERO = 35 && DIAG_PROOF_REFUTED = 40 && DIAG_PROOF_UNSETTLED = 41)
 
 // Token / operator tags
 let [<Literal>] TK_EOF = 0
