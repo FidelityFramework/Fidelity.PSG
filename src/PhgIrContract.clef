@@ -574,6 +574,9 @@ let [<Literal>] CK_LIST_MAP = 77
 let [<Literal>] CK_LIST_FILTER = 78
 let [<Literal>] CK_DIST_GAUSSIAN = 79
 let [<Literal>] CK_DIST_RENYI = 80
+let [<Literal>] CK_PROOF_EQUALS_POINTWISE = 81
+let [<Literal>] CK_ARR_EXISTS = 82
+let [<Literal>] CK_LIST_EXISTS = 83
 
 // =========================================================================
 // Pure Read-Only PHG SoA Accessors & Byte-Buffer Emitters (Zone A)
