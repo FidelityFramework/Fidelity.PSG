@@ -114,6 +114,13 @@ let [<Literal>] SYM_MEAS_CAP = 64
 let [<Literal>] SYM_DIM_BASE = 343000
 let [<Literal>] SYM_DIM_CAP = 256
 let [<Literal>] SYM_DIM_STRIDE = 16
+// Foreign JsRef<'T> and generic typed array interning tables inside `sym`
+let [<Literal>] SYM_JSREF_CNT = 348000
+let [<Literal>] SYM_JSREF_BASE = 348004
+let [<Literal>] SYM_JSREF_CAP = 512
+let [<Literal>] SYM_ARR_CNT = 349000
+let [<Literal>] SYM_ARR_BASE = 349004
+let [<Literal>] SYM_ARR_CAP = 512
 
 // Diagnostic code/message IDs
 let [<Literal>] DIAG_SYNTAX_CHAR = 1
@@ -142,6 +149,8 @@ let [<Literal>] DIAG_CONTRACT_RUNTIME = 26
 let [<Literal>] DIAG_BAD_LENGTH = 27
 let [<Literal>] DIAG_WIDTH_NAMED_TYPE = 28
 let [<Literal>] DIAG_UNIT_MISMATCH = 29
+let [<Literal>] DIAG_FOREIGN_OP = 30
+let [<Literal>] DIAG_FOREIGN_SUBSUMPTION = 31
 
 // Token / operator tags
 let [<Literal>] TK_EOF = 0
@@ -236,6 +245,7 @@ let [<Literal>] TY_STR = 5
 let [<Literal>] TY_INT_ARR = 6
 let [<Literal>] TY_STR_ARR = 7
 let [<Literal>] TY_OCTET_ARR = 8
+let [<Literal>] TY_JSVALUE = 9
 let [<Literal>] TY_REC_BASE = 1000
 let [<Literal>] TY_DU_BASE = 2000
 let [<Literal>] TY_TUP_BASE = 3000
@@ -246,13 +256,29 @@ let [<Literal>] TY_TVAR_BASE = 7000
 let [<Literal>] TY_FLOAT_DIM_BASE = 8000
 let [<Literal>] TY_FLOAT = 8000
 let [<Literal>] TY_FLOAT_DIM_MAX = 8999
+let [<Literal>] TY_JSREF_BASE = 9000
+let [<Literal>] TY_JSREF_MAX = 9999
+let [<Literal>] TY_ARR_BASE = 10000
+let [<Literal>] TY_ARR_MAX = 10999
 
 // Live Clef proof guards for PHG SoA contract disjointness (zero runtime MLIR ops).
 prove phg_contract_type_ranges_disjoint =
-    ensure (TY_OCTET_ARR = 8 && TY_OCTET_ARR < TY_REC_BASE && TY_REC_BASE < TY_DU_BASE && TY_DU_BASE < TY_TUP_BASE && TY_TUP_BASE < TY_OPT_BASE && TY_OPT_BASE < TY_RES_BASE && TY_RES_BASE < TY_FN_BASE && TY_FN_BASE < TY_TVAR_BASE && TY_TVAR_BASE < TY_FLOAT_DIM_BASE && TY_FLOAT = TY_FLOAT_DIM_BASE)
+    ensure (
+        TY_OCTET_ARR = 8 && TY_JSVALUE = 9 && TY_JSVALUE < TY_REC_BASE
+        && TY_REC_BASE < TY_DU_BASE && TY_DU_BASE < TY_TUP_BASE && TY_TUP_BASE < TY_OPT_BASE
+        && TY_OPT_BASE < TY_RES_BASE && TY_RES_BASE < TY_FN_BASE && TY_FN_BASE < TY_TVAR_BASE
+        && TY_TVAR_BASE < TY_FLOAT_DIM_BASE && TY_FLOAT = TY_FLOAT_DIM_BASE
+        && TY_FLOAT_DIM_MAX < TY_JSREF_BASE && TY_JSREF_MAX < TY_ARR_BASE
+    )
 
 prove phg_contract_sym_tables_in_bounds =
-    ensure (SYM_DIAG_BASE + SYM_DIAG_CAP * 4 < SYM_MEAS_BASE && SYM_MEAS_BASE + SYM_MEAS_CAP * 4 < SYM_DIM_BASE && SYM_DIM_BASE + SYM_DIM_CAP * SYM_DIM_STRIDE < 524288)
+    ensure (
+        SYM_DIAG_BASE + SYM_DIAG_CAP * 4 < SYM_MEAS_BASE
+        && SYM_MEAS_BASE + SYM_MEAS_CAP * 4 < SYM_DIM_BASE
+        && SYM_DIM_BASE + SYM_DIM_CAP * SYM_DIM_STRIDE < SYM_JSREF_CNT
+        && SYM_JSREF_BASE + SYM_JSREF_CAP < SYM_ARR_CNT
+        && SYM_ARR_BASE + SYM_ARR_CAP < 524288
+    )
 
 // Extern return ABI tags
 let [<Literal>] ABI_I32 = 1
@@ -627,12 +653,17 @@ let [<Literal>] FN_FLAG_UNREACHABLE = 64
 let [<Literal>] FN_FLAG_READONLY = 128
 let [<Literal>] FN_FLAG_GRADE_ZERO = 4096
 let [<Literal>] FN_FLAG_JS_EXTERN = 8192
+let [<Literal>] FN_FLAG_JS_TIER0 = 16384
+let [<Literal>] FN_FLAG_JS_GLOBAL = 32768
 
 // Live Clef proof guard: function flag bits (including ABI bits 8..11 and ownerTag bits 16+) are mutually disjoint
 prove fn_flag_bits_disjoint =
     ensure (
         (FN_FLAG_UNREACHABLE &&& FN_FLAG_ERASED) = 0
         && (FN_FLAG_GRADE_ZERO &&& FN_FLAG_JS_EXTERN) = 0
-        && ((FN_FLAG_GRADE_ZERO ||| FN_FLAG_JS_EXTERN) &&& 4095) = 0
-        && ((FN_FLAG_GRADE_ZERO ||| FN_FLAG_JS_EXTERN) &&& 65535) = (FN_FLAG_GRADE_ZERO ||| FN_FLAG_JS_EXTERN)
+        && (FN_FLAG_JS_EXTERN &&& FN_FLAG_JS_TIER0) = 0
+        && (FN_FLAG_JS_TIER0 &&& FN_FLAG_JS_GLOBAL) = 0
+        && ((FN_FLAG_GRADE_ZERO ||| FN_FLAG_JS_EXTERN ||| FN_FLAG_JS_TIER0 ||| FN_FLAG_JS_GLOBAL) &&& 4095) = 0
+        && ((FN_FLAG_GRADE_ZERO ||| FN_FLAG_JS_EXTERN ||| FN_FLAG_JS_TIER0 ||| FN_FLAG_JS_GLOBAL) &&& 65535)
+            = (FN_FLAG_GRADE_ZERO ||| FN_FLAG_JS_EXTERN ||| FN_FLAG_JS_TIER0 ||| FN_FLAG_JS_GLOBAL)
     )
