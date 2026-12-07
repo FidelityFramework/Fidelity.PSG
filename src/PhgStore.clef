@@ -61,10 +61,10 @@ prove phg_sat_mask_bits_disjoint =
 let [<Literal>] PHG_T4_NO_FASTMATH = 1
 let [<Literal>] PHG_T4_BRANCHLESS = 2
 
-// Pooled Columnar SoA PhgTheoremStore layout (THM_CAP = 2048 entries, 8 contiguous columns = 16384 ints).
-// Column 0 (`thmIdCol` at 0..2047) is contiguous i64 for 4-wide `Simd.matchEq4` probing!
+// Pooled Columnar SoA PhgTheoremStore layout (THM_CAP = 4096 entries, 8 contiguous columns = 32768 ints).
+// Column 0 (`thmIdCol` at 0..4095) is contiguous i64 for 4-wide `Simd.matchEq4` probing!
 let [<Literal>] THM_STRIDE = 8
-let [<Literal>] THM_CAP = 2048
+let [<Literal>] THM_CAP = 4096
 let [<Literal>] THM_ID = 0
 let [<Literal>] THM_PREMISE_FP = 1
 let [<Literal>] THM_BODY_FP = 2
@@ -1262,7 +1262,7 @@ let phgSetT4Flag (phgHdr: int array) (flag: int) : unit =
     phgHdr.[PHG_T4_FLAGS] <- phgHdr.[PHG_T4_FLAGS] ||| flag
 
 // Compile-time sanity check (inlined from Rocq `PhgInvariants.v` & `PhgStorageAndDelta.v`; zero runtime MLIR ops).
-prove (FPHG4_HEADER_BYTES = 96 && CT_STRIDE = 6 && PN_STRIDE = 12 && THM_STRIDE = 8 && THM_CAP = 2048)
+prove (FPHG4_HEADER_BYTES = 96 && CT_STRIDE = 6 && PN_STRIDE = 12 && THM_STRIDE = 8 && THM_CAP = 4096)
 
 // --- Localized Rocq Proofs: Phg.PhgStorageAndDelta (CSR Prefix-Sum Adjacency & Scope Deltas) ---
 
