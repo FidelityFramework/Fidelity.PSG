@@ -114,7 +114,7 @@ let [<Literal>] MP_FLAG_ARM_LUT = 1
 prove phg_selw_dispatch_bitfields_disjoint (wWord: int) (dp: int) (rsn: int) (meta: int) (planIdx1: int) =
     require (0 <= wWord && wWord <= 511 && 0 <= dp && dp <= 15 && 0 <= rsn && rsn <= 15 && 0 <= meta && meta <= 255 && 0 <= planIdx1 && planIdx1 <= 65535)
     let packed = wWord ||| (dp <<< 12) ||| (rsn <<< 16) ||| (meta <<< 20) ||| (planIdx1 <<< 28)
-    ensure ((packed &&& 511) = wWord && ((packed >>> 12) &&& 15) = dp && ((packed >>> 16) &&& 15) = rsn && ((packed >>> 20) &&& 255) = meta && ((packed >>> 28) &&& 65535) = planIdx1)
+    ensure ((packed &&& 511) = wWord && (packed &&& 255) = (wWord &&& 255) && ((packed >>> 12) &&& 15) = dp && ((packed >>> 16) &&& 15) = rsn && ((packed >>> 20) &&& 255) = meta && ((packed >>> 28) &&& 65535) = planIdx1)
 
 prove phg_selw_width_unsigned_disjoint (bits: int) (isU: int) (dp: int) (rsn: int) (meta: int) (planIdx1: int) =
     require (0 <= bits && bits <= 255 && 0 <= isU && isU <= 1 && 0 <= dp && dp <= 15 && 0 <= rsn && rsn <= 15 && 0 <= meta && meta <= 255 && 0 <= planIdx1 && planIdx1 <= 65535)
@@ -139,7 +139,7 @@ prove phg_simd4_pad_idempotent (x: int) (v0: int) (v1: int) (v2: int) =
 /// Pure contracted packer for PN_SELW combining existing NTU width word (bits 0..8) with settled dispatch plan (bits 12..43).
 let phgPackSelwDispatch (wWord: int) (dp: int) (rsn: int) (meta: int) (planIdx1: int) : int =
     require (0 <= wWord && wWord <= 511 && 0 <= dp && dp <= 15 && 0 <= rsn && rsn <= 15 && 0 <= meta && meta <= 255 && 0 <= planIdx1 && planIdx1 <= 65535)
-    ensure fun r -> (r &&& 511) = wWord && ((r >>> 12) &&& 15) = dp && ((r >>> 16) &&& 15) = rsn && ((r >>> 20) &&& 255) = meta && ((r >>> 28) &&& 65535) = planIdx1
+    ensure fun r -> (r &&& 511) = wWord && (r &&& 255) = (wWord &&& 255) && ((r >>> 12) &&& 15) = dp && ((r >>> 16) &&& 15) = rsn && ((r >>> 20) &&& 255) = meta && ((r >>> 28) &&& 65535) = planIdx1
     wWord ||| (dp <<< 12) ||| (rsn <<< 16) ||| (meta <<< 20) ||| (planIdx1 <<< 28)
 
 /// Pure contracted reader for NTU width bits (bits 0..7) on a PHG node.
