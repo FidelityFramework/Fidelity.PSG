@@ -121,6 +121,18 @@ let [<Literal>] SYM_JSREF_CAP = 512
 let [<Literal>] SYM_ARR_CNT = 349000
 let [<Literal>] SYM_ARR_BASE = 349004
 let [<Literal>] SYM_ARR_CAP = 512
+// Flat SoA closure capture & nested-function metadata (`spec/closure-representation.md`)
+// SYM_CAP_BASE: stride 4 per capture [off, len, ty, flags] (bit 0 = isMut)
+// SYM_LAM_META_BASE: indexed by lamId, stride 4 [capStart, capCnt, lamFlags, ownerLetN]
+let [<Literal>] SYM_CAP_CNT = 350000
+let [<Literal>] SYM_CAP_BASE = 350004
+let [<Literal>] SYM_CAP_CAP = 2048
+let [<Literal>] SYM_LAM_META_BASE = 358200
+let [<Literal>] SYM_LAM_META_CAP = 2048
+let [<Literal>] LAM_FLAG_DIRECT = 1
+let [<Literal>] LAM_FLAG_REC = 2
+let [<Literal>] LAM_FLAG_ESCAPES = 4
+let [<Literal>] LAM_FLAG_NAMED = 8
 
 // Diagnostic code/message IDs
 let [<Literal>] DIAG_SYNTAX_CHAR = 1
@@ -292,8 +304,17 @@ prove phg_contract_sym_tables_in_bounds =
         && SYM_MEAS_BASE + SYM_MEAS_CAP * 4 < SYM_DIM_BASE
         && SYM_DIM_BASE + SYM_DIM_CAP * SYM_DIM_STRIDE < SYM_JSREF_CNT
         && SYM_JSREF_BASE + SYM_JSREF_CAP < SYM_ARR_CNT
-        && SYM_ARR_BASE + SYM_ARR_CAP < 524288
+        && SYM_ARR_BASE + SYM_ARR_CAP < SYM_CAP_CNT
+        && SYM_CAP_BASE + SYM_CAP_CAP * 4 < SYM_LAM_META_BASE
+        && SYM_LAM_META_BASE + SYM_LAM_META_CAP * 4 < 524288
     )
+
+// Live Clef proof guard for flat closure layout (slot 0 = selector, slots 1..capCnt = captures; Rocq closure_capture_layout_sound).
+prove phg_closure_env_slots_disjoint (capCnt: int) (ci: int) =
+    require (capCnt >= 0 && ci >= 0 && ci < capCnt)
+    let totalSlots = 1 + capCnt
+    let slotIdx = 1 + ci
+    ensure (totalSlots >= 2 && slotIdx >= 1 && slotIdx < totalSlots && slotIdx <> 0)
 
 // Extern return ABI tags
 let [<Literal>] ABI_I32 = 1
