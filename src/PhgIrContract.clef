@@ -258,6 +258,69 @@ let [<Literal>] DIAG_STRUCT_ESCAPE = 47
 
 prove phg_diag_ids_contiguous =
     ensure (DIAG_FOREIGN_OP = 30 && DIAG_ACCESS_IMMUT = 32 && DIAG_GRADE_ZERO = 35 && DIAG_PROOF_REFUTED = 40 && DIAG_PROOF_UNSETTLED = 41 && DIAG_LEMMA_TOTAL = 42 && DIAG_DECREASES_WF = 43 && DIAG_CONTRACT_IMPURE = 44 && DIAG_CONTRACT_UNDEF = 45 && DIAG_RANGE_OVERFLOW = 46 && DIAG_STRUCT_ESCAPE = 47)
+
+// Typed unboxed enums mirroring the canonical PHG/CCS wire tags (zero heap allocation, exact carrier bounds)
+type DiagKind =
+    | Unknown = 0
+    | SyntaxChar = 1
+    | SyntaxExpect = 2
+    | SyntaxAssign = 3
+    | SyntaxExpr = 4
+    | SyntaxPat = 5
+    | SyntaxExtern = 6
+    | UndefType = 10
+    | UndefIdent = 11
+    | UndefFn = 12
+    | UndefField = 13
+    | NotRecord = 14
+    | NotIndexable = 15
+    | BadPattern = 16
+    | BadTuple = 17
+    | NotCallable = 18
+    | UndefBuiltin = 19
+    | OblDiv0 = 20
+    | OblBounds = 21
+    | OblShift = 22
+    | SigConform = 23
+    | OpaqueType = 24
+    | ContractPure = 25
+    | ContractRuntime = 26
+    | BadLength = 27
+    | WidthNamedType = 28
+    | UnitMismatch = 29
+    | ForeignOp = 30
+    | ForeignSubsumption = 31
+    | AccessImmut = 32
+    | AccessWiden = 33
+    | AccessWriteOnly = 34
+    | GradeZero = 35
+    | LinearLeak = 36
+    | FracLeak = 37
+    | TypeMismatch = 38
+    | SmtCounterex = 39
+    | ProofRefuted = 40
+    | ProofUnsettled = 41
+    | LemmaTotal = 42
+    | DecreasesWf = 43
+    | ContractImpure = 44
+    | ContractUndef = 45
+    | RangeOverflow = 46
+    | StructEscape = 47
+
+type AbiRetKind =
+    | None = 0
+    | I32 = 1
+    | I64 = 2
+    | Void = 3
+
+type ProofOutcome =
+    | Unsettled = 0
+    | Proved = 1
+    | Refuted = 2
+
+let toDiagKind (raw: int) : DiagKind =
+    if raw >= 0 && raw <= 47 then enum<DiagKind>(raw)
+    else DiagKind.Unknown
 prove phg_phase1_sym_tables_in_bounds =
     ensure (SYM_MONO_FN_META_BASE + SYM_MONO_FN_CAP * 8 <= SYM_EXTERN_CT_BASE && SYM_EXTERN_CT_BASE + 4096 <= SYM_SIG_NODE_BASE && SYM_SIG_NODE_BASE + 2048 <= SYM_TC_FLAGS && SYM_TC_FLAGS + 16 <= SYM_MATCH_PLAN_CNT && SYM_MATCH_PLAN_BASE + SYM_MATCH_PLAN_CAP * MP_STRIDE <= SYM_MATCH_LUT_CNT && SYM_MATCH_LUT_BASE + SYM_MATCH_LUT_CAP <= SYM_ENUM_CNT && SYM_ENUM_BASE + SYM_ENUM_CAP * SYM_ENUM_STRIDE <= SYM_ENUM_CASE_CNT && SYM_ENUM_CASE_BASE + SYM_ENUM_CASE_CAP * SYM_ENUM_CASE_STRIDE <= SYM_DU_FLAGS_BASE && SYM_DU_FLAGS_BASE + SYM_DU_FLAGS_CAP <= SYM_RFN_CNT && SYM_RFN_BASE + SYM_RFN_CAP * SYM_RFN_STRIDE <= SYM_MUTUAL_GRP_CNT && SYM_MUTUAL_GRP_BASE + SYM_MUTUAL_GRP_CAP <= 524288)
 

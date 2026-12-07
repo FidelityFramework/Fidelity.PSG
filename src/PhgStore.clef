@@ -97,6 +97,68 @@ let [<Literal>] ESC_LOCAL = 0
 let [<Literal>] ESC_RETURN = 1
 let [<Literal>] ESC_GLOBAL = 2
 
+type PlacementKind =
+    | Stack = 0
+    | Arena = 1
+    | Heap = 2
+
+type EscapeKind =
+    | Local = 0
+    | Return = 1
+    | Global = 2
+
+type DispatchPlanKind =
+    | None = 0
+    | BitmaskO1 = 1
+    | Simd4Eq = 2
+    | IndexSwitch = 3
+    | LutO1 = 4
+    | BranchlessSelect = 5
+    | DirectChain = 6
+    | AllocaFallback = 7
+    | LoopSimd4 = 8
+    | LoopScalar = 9
+
+type ObligationKind =
+    | None = 0
+    | DivNonZero = 1
+    | ArrBounds = 2
+    | RangeBounds = 3
+    | MatchExhaustive = 4
+    | RegionLifetime = 5
+    | BitwiseBounds = 6
+    | RealRange = 7
+    | ContractCheck = 8
+
+type ObligationStatus =
+    | Static = 0
+    | Pending = 1
+    | Solver = 2
+    | Violated = 3
+
+type ContractKind =
+    | Require = 0
+    | Ensure = 1
+    | Prove = 2
+    | Check = 3
+    | Invariant = 4
+    | Decreases = 5
+    | TheoremDecl = 6
+    | TheoremApp = 7
+    | ForallQuant = 8
+    | RelationalEq = 9
+    | TraceProp = 10
+    | DistBound = 11
+
+type ContractDischarge =
+    | Proved = 0
+    | Dynamic = 1
+    | Refuted = 2
+    | Unsettled = 3
+    | Assumed = 4
+    | Kernel = 5
+    | Product = 6
+
 // =========================================================================
 // Settled PHG `MatchDispatch` & Loop-Vectorization Plan Tags
 // Packed into upper bits 12..43 of `PN_SELW` (preserving bits 0..7 widthBits
