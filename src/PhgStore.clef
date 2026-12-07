@@ -32,9 +32,12 @@ let [<Literal>] PHG_DP_LUT = 21
 let [<Literal>] PHG_DP_ALLOCA = 22
 let [<Literal>] PHG_DP_LOOP_SIMD4 = 23
 let [<Literal>] PHG_DP_LOOP_SCALAR = 24
+let [<Literal>] PHG_ENUM_CNT = 25
+let [<Literal>] PHG_TAG_DU_CNT = 26
+let [<Literal>] PHG_STACK_DU_CNT = 27
 
 prove phg_hdr_dispatch_slots_in_bounds =
-    ensure (PHG_HAS_CONTRACTS < PHG_DP_BITMASK && PHG_DP_LOOP_SCALAR < 32)
+    ensure (PHG_HAS_CONTRACTS < PHG_DP_BITMASK && PHG_DP_LOOP_SCALAR < PHG_ENUM_CNT && PHG_STACK_DU_CNT < 32)
 
 // T4 lowering preservation flags (ErasableContracts.v `T4LoweringFlags`)
 let [<Literal>] PHG_T4_NO_FASTMATH = 1
@@ -193,6 +196,93 @@ let phgMarkInLoop (phgNodes: int array) (nid: int) : unit =
 let phgIsInLoop (phgNodes: int array) (nid: int) : bool =
     if nid >= 0 && nid * PN_STRIDE + PN_SELW < phgNodes.Length then
         ((phgNodes.[nid * PN_STRIDE + PN_SELW] >>> 10) &&& 1) <> 0
+    else false
+
+// =========================================================================
+// Pure-NTU Static Width Derivation & Exact-Bits PN_SELW Accessors (M2)
+// PN_SELW bit 8 = isUnsigned (256), bits 44..50 = exactBits (0..64, 7 bits)
+// =========================================================================
+
+prove phg_selw_exact_bits_disjoint (wWord: int) (inLoop: int) (dp: int) (rsn: int) (meta: int) (planIdx1: int) (exactBits: int) =
+    require (0 <= wWord && wWord <= 511 && 0 <= inLoop && inLoop <= 1 && 0 <= dp && dp <= 15 && 0 <= rsn && rsn <= 15 && 0 <= meta && meta <= 255 && 0 <= planIdx1 && planIdx1 <= 65535 && 0 <= exactBits && exactBits <= 64)
+    let packed = wWord ||| (inLoop <<< 10) ||| (dp <<< 12) ||| (rsn <<< 16) ||| (meta <<< 20) ||| (planIdx1 <<< 28) ||| (exactBits <<< 44)
+    ensure ((packed &&& 511) = wWord && ((packed >>> 10) &&& 1) = inLoop && ((packed >>> 12) &&& 15) = dp && ((packed >>> 16) &&& 15) = rsn && ((packed >>> 20) &&& 255) = meta && ((packed >>> 28) &&& 65535) = planIdx1 && ((packed >>> 44) &&& 127) = exactBits)
+
+/// Exact minimal unsigned bit-width `max(1, ceil(log2(maxVal + 1)))` (`width-inference.md` §3).
+let phgExactBitsUnsigned (maxVal: int) : int =
+    require (maxVal >= 0)
+    ensure fun r -> 1 <= r && r <= 64
+    if maxVal <= 1 then 1
+    else
+        let mutable bits = 1
+        let mutable v = maxVal
+        while v > 1 && bits < 64 do
+            invariant (1 <= bits && bits <= 64)
+            decreases (64 - bits)
+            v <- Bits.shrUnsigned v 1
+            bits <- bits + 1
+        bits
+
+/// Exact minimal bit-width covering integer interval `[lo, hi]` (`width-inference.md` §3).
+let phgExactBitsRange (lo: int) (hi: int) : int =
+    require (lo <= hi)
+    ensure fun r -> 1 <= r && r <= 64
+    if lo >= 0 then
+        phgExactBitsUnsigned hi
+    else
+        let negMag = if lo = -9223372036854775808 then 9223372036854775807 else (0 - lo) - 1
+        let posMag = if hi >= 0 then hi else 0
+        let m = if negMag > posMag then negMag else posMag
+        if m = 0 then 1
+        else
+            let b = phgExactBitsUnsigned m
+            if b < 64 then b + 1 else 64
+
+/// Smallest native CPU/MCU power-of-two carrier covering `exactBits` (`8, 16, 32, 64`).
+let phgNativeCarrierBits (exactBits: int) : int =
+    require (1 <= exactBits && exactBits <= 64)
+    ensure fun r -> 8 <= r && r <= 64 && r >= exactBits && (r = 8 || r = 16 || r = 32 || r = 64)
+    if exactBits <= 8 then 8
+    elif exactBits <= 16 then 16
+    elif exactBits <= 32 then 32
+    else 64
+
+/// Minimum DU discriminant tag width in bytes (`discriminated-union-representation.md` §3.3).
+let phgDuTagBytes (caseCnt: int) : int =
+    require (caseCnt >= 1)
+    ensure fun r -> r = 1 || r = 2 || r = 4
+    if caseCnt <= 256 then 1
+    elif caseCnt <= 65536 then 2
+    else 4
+
+prove phg_native_carrier_monotone =
+    ensure (phgNativeCarrierBits 1 = 8 && phgNativeCarrierBits 8 = 8 &&
+            phgNativeCarrierBits 9 = 16 && phgNativeCarrierBits 16 = 16 &&
+            phgNativeCarrierBits 17 = 32 && phgNativeCarrierBits 32 = 32 &&
+            phgNativeCarrierBits 33 = 64 && phgNativeCarrierBits 64 = 64)
+
+prove phg_du_tag_bytes_policy =
+    ensure (phgDuTagBytes 1 = 1 && phgDuTagBytes 256 = 1 && phgDuTagBytes 257 = 2 && phgDuTagBytes 65536 = 2 && phgDuTagBytes 65537 = 4)
+
+/// Pack `exactBits` (`0..64`) into `PN_SELW` bits `44..50` while preserving bits `0..43`.
+let phgSetExactBits (phgNodes: int array) (nid: int) (exactBits: int) : unit =
+    require (0 <= exactBits && exactBits <= 64)
+    if nid >= 0 && nid * PN_STRIDE + PN_SELW < phgNodes.Length then
+        let idx = nid * PN_STRIDE + PN_SELW
+        let clearMask = ~~~(127 <<< 44)
+        phgNodes.[idx] <- (phgNodes.[idx] &&& clearMask) ||| (exactBits <<< 44)
+
+/// Pure contracted reader for `exactBits` (`0..64`, bits `44..50`) on a PHG node.
+let phgGetExactBits (phgNodes: int array) (nid: int) : int =
+    ensure fun r -> 0 <= r && r <= 127
+    if nid >= 0 && nid * PN_STRIDE + PN_SELW < phgNodes.Length then
+        (phgNodes.[nid * PN_STRIDE + PN_SELW] >>> 44) &&& 127
+    else 0
+
+/// Pure reader for `isUnsigned` (bit 8) on a PHG node.
+let phgIsUnsigned (phgNodes: int array) (nid: int) : bool =
+    if nid >= 0 && nid * PN_STRIDE + PN_SELW < phgNodes.Length then
+        ((phgNodes.[nid * PN_STRIDE + PN_SELW] >>> 8) &&& 1) <> 0
     else false
 
 let phgDispatchPlanName (dp: int) : string =

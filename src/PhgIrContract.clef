@@ -183,6 +183,22 @@ let [<Literal>] MP_AUX = 3
 let [<Literal>] SYM_MATCH_LUT_CNT = 406300
 let [<Literal>] SYM_MATCH_LUT_BASE = 406304
 let [<Literal>] SYM_MATCH_LUT_CAP = 32768
+// M2 Statically-Sized Enums & Value/[<Struct>] DU flags inside `sym` (disjoint from SYM_MATCH_LUT_BASE..439071; <= 524288)
+// SYM_ENUM_BASE (stride 8): [0]=nameOff, [1]=nameLen, [2]=caseStart, [3]=caseCnt, [4]=minVal, [5]=maxVal, [6]=metaWord(bits0..7=carrierBits|bit8=isUnsigned|bits9..15=exactBits|bit16=isChar|bits17..28=ownerModId), [7]=declNode
+let [<Literal>] SYM_ENUM_CNT = 439100
+let [<Literal>] SYM_ENUM_BASE = 439104
+let [<Literal>] SYM_ENUM_CAP = 256
+let [<Literal>] SYM_ENUM_STRIDE = 8
+// SYM_ENUM_CASE_BASE (stride 4): [0]=nameOff, [1]=nameLen, [2]=enumId, [3]=constVal
+let [<Literal>] SYM_ENUM_CASE_CNT = 441200
+let [<Literal>] SYM_ENUM_CASE_BASE = 441204
+let [<Literal>] SYM_ENUM_CASE_CAP = 2048
+let [<Literal>] SYM_ENUM_CASE_STRIDE = 4
+// SYM_DU_FLAGS_BASE (cap 512): parallel DU flags column (preserves SYM_DU_BASE + 5 ownerModId!)
+let [<Literal>] SYM_DU_FLAGS_BASE = 449400
+let [<Literal>] SYM_DU_FLAGS_CAP = 512
+let [<Literal>] DU_FLAG_TAG_ONLY = 1
+let [<Literal>] DU_FLAG_STRUCT = 2
 
 // Diagnostic code/message IDs
 let [<Literal>] DIAG_SYNTAX_CHAR = 1
@@ -227,11 +243,13 @@ let [<Literal>] DIAG_LEMMA_TOTAL = 42
 let [<Literal>] DIAG_DECREASES_WF = 43
 let [<Literal>] DIAG_CONTRACT_IMPURE = 44
 let [<Literal>] DIAG_CONTRACT_UNDEF = 45
+let [<Literal>] DIAG_RANGE_OVERFLOW = 46
+let [<Literal>] DIAG_STRUCT_ESCAPE = 47
 
 prove phg_diag_ids_contiguous =
-    ensure (DIAG_FOREIGN_OP = 30 && DIAG_ACCESS_IMMUT = 32 && DIAG_GRADE_ZERO = 35 && DIAG_PROOF_REFUTED = 40 && DIAG_PROOF_UNSETTLED = 41 && DIAG_LEMMA_TOTAL = 42 && DIAG_DECREASES_WF = 43 && DIAG_CONTRACT_IMPURE = 44 && DIAG_CONTRACT_UNDEF = 45)
+    ensure (DIAG_FOREIGN_OP = 30 && DIAG_ACCESS_IMMUT = 32 && DIAG_GRADE_ZERO = 35 && DIAG_PROOF_REFUTED = 40 && DIAG_PROOF_UNSETTLED = 41 && DIAG_LEMMA_TOTAL = 42 && DIAG_DECREASES_WF = 43 && DIAG_CONTRACT_IMPURE = 44 && DIAG_CONTRACT_UNDEF = 45 && DIAG_RANGE_OVERFLOW = 46 && DIAG_STRUCT_ESCAPE = 47)
 prove phg_phase1_sym_tables_in_bounds =
-    ensure (SYM_MONO_FN_META_BASE + SYM_MONO_FN_CAP * 8 <= SYM_EXTERN_CT_BASE && SYM_EXTERN_CT_BASE + 4096 <= SYM_SIG_NODE_BASE && SYM_SIG_NODE_BASE + 2048 <= SYM_TC_FLAGS && SYM_TC_FLAGS + 16 <= SYM_MATCH_PLAN_CNT && SYM_MATCH_PLAN_BASE + SYM_MATCH_PLAN_CAP * MP_STRIDE <= SYM_MATCH_LUT_CNT && SYM_MATCH_LUT_BASE + SYM_MATCH_LUT_CAP <= 524288)
+    ensure (SYM_MONO_FN_META_BASE + SYM_MONO_FN_CAP * 8 <= SYM_EXTERN_CT_BASE && SYM_EXTERN_CT_BASE + 4096 <= SYM_SIG_NODE_BASE && SYM_SIG_NODE_BASE + 2048 <= SYM_TC_FLAGS && SYM_TC_FLAGS + 16 <= SYM_MATCH_PLAN_CNT && SYM_MATCH_PLAN_BASE + SYM_MATCH_PLAN_CAP * MP_STRIDE <= SYM_MATCH_LUT_CNT && SYM_MATCH_LUT_BASE + SYM_MATCH_LUT_CAP <= SYM_ENUM_CNT && SYM_ENUM_BASE + SYM_ENUM_CAP * SYM_ENUM_STRIDE <= SYM_ENUM_CASE_CNT && SYM_ENUM_CASE_BASE + SYM_ENUM_CASE_CAP * SYM_ENUM_CASE_STRIDE <= SYM_DU_FLAGS_BASE && SYM_DU_FLAGS_BASE + SYM_DU_FLAGS_CAP <= 524288)
 
 // Token / operator tags
 let [<Literal>] TK_EOF = 0
@@ -341,6 +359,8 @@ let [<Literal>] TY_JSREF_BASE = 9000
 let [<Literal>] TY_JSREF_MAX = 9999
 let [<Literal>] TY_ARR_BASE = 10000
 let [<Literal>] TY_ARR_MAX = 10999
+let [<Literal>] TY_ENUM_BASE = 11000
+let [<Literal>] TY_ENUM_MAX = 11999
 
 // Live Clef proof guards for PHG SoA contract disjointness (zero runtime MLIR ops).
 prove phg_contract_type_ranges_disjoint =
@@ -350,6 +370,7 @@ prove phg_contract_type_ranges_disjoint =
         && TY_OPT_BASE < TY_RES_BASE && TY_RES_BASE < TY_FN_BASE && TY_FN_BASE < TY_TVAR_BASE
         && TY_TVAR_BASE < TY_FLOAT_DIM_BASE && TY_FLOAT = TY_FLOAT_DIM_BASE
         && TY_FLOAT_DIM_MAX < TY_JSREF_BASE && TY_JSREF_MAX < TY_ARR_BASE
+        && TY_ARR_MAX < TY_ENUM_BASE && TY_ENUM_MAX < 32768
     )
 
 prove phg_contract_sym_tables_in_bounds =
@@ -446,6 +467,9 @@ let [<Literal>] NK_DECL_REQUIRE = 76
 let [<Literal>] NK_DECL_PROVE = 77
 let [<Literal>] NK_FORALL = 78
 let [<Literal>] NK_PROVE_LET = 79
+// M2 Statically-Sized Enums
+let [<Literal>] NK_DECL_ENUM = 80
+let [<Literal>] NK_ENUM_CAST = 81
 
 let [<Literal>] NK_SIG_ELEM = 40
 let [<Literal>] NK_TY_NAMED = 41
@@ -462,6 +486,7 @@ let [<Literal>] NK_PAT_STR = 54
 let [<Literal>] NK_PAT_TUP = 55
 let [<Literal>] NK_PAT_CTOR = 56
 let [<Literal>] NK_PAT_OR = 57
+let [<Literal>] NK_PAT_QUAL = 58
 
 // Call target kinds (stored in node.[n*8 + 4] for NK_CALL)
 let [<Literal>] CK_USER = 0
@@ -538,6 +563,31 @@ let [<Literal>] CK_CONTRACT_OLD = 73
 
 let isFloatTy (t: int) : bool =
     t >= TY_FLOAT_DIM_BASE && t <= TY_FLOAT_DIM_MAX
+
+let isEnumTy (t: int) : bool =
+    t >= TY_ENUM_BASE && t <= TY_ENUM_MAX
+
+let isTagOnlyDuTy (sym: int array) (t: int) : bool =
+    if t >= TY_DU_BASE && t < TY_TUP_BASE then
+        let di = t - TY_DU_BASE
+        di >= 0 && di < SYM_DU_FLAGS_CAP && (sym.[SYM_DU_FLAGS_BASE + di] &&& DU_FLAG_TAG_ONLY) <> 0
+    else false
+
+let isStructDuTy (sym: int array) (t: int) : bool =
+    if t >= TY_DU_BASE && t < TY_TUP_BASE then
+        let di = t - TY_DU_BASE
+        di >= 0 && di < SYM_DU_FLAGS_CAP && (sym.[SYM_DU_FLAGS_BASE + di] &&& DU_FLAG_STRUCT) <> 0
+    else false
+
+let enumMetaCarrierBits (meta: int) : int = meta &&& 255
+let enumMetaIsUnsigned (meta: int) : bool = ((meta >>> 8) &&& 1) <> 0
+let enumMetaExactBits (meta: int) : int = (meta >>> 9) &&& 127
+let enumMetaIsChar (meta: int) : bool = ((meta >>> 16) &&& 1) <> 0
+
+let packEnumMeta (carrierBits: int) (isU: int) (exactBits: int) (isChar: int) (ownerMod: int) : int =
+    require (0 <= carrierBits && carrierBits <= 255 && 0 <= isU && isU <= 1 && 0 <= exactBits && exactBits <= 64 && 0 <= isChar && isChar <= 1 && 0 <= ownerMod && ownerMod <= 4095)
+    ensure fun r -> (r &&& 255) = carrierBits && ((r >>> 8) &&& 1) = isU && ((r >>> 9) &&& 127) = exactBits && ((r >>> 16) &&& 1) = isChar && ((r >>> 17) &&& 4095) = ownerMod
+    carrierBits ||| (isU <<< 8) ||| (exactBits <<< 9) ||| (isChar <<< 16) ||| (ownerMod <<< 17)
 
 let bytesEq (a: int array) (aOff: int) (aLen: int) (b: int array) (bOff: int) (bLen: int) : bool =
     if aLen <> bLen then false
