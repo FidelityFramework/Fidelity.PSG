@@ -35,18 +35,36 @@ let [<Literal>] PHG_DP_LOOP_SCALAR = 24
 let [<Literal>] PHG_ENUM_CNT = 25
 let [<Literal>] PHG_TAG_DU_CNT = 26
 let [<Literal>] PHG_STACK_DU_CNT = 27
+let [<Literal>] PHG_SAT_CNT = 28
+let [<Literal>] PHG_SAT_MASK = 29
+
+// Proof-table saturation bitmask flags (M6 Phase 3B explicit saturation telemetry)
+let [<Literal>] SAT_FENV = 1
+let [<Literal>] SAT_REL = 2
+let [<Literal>] SAT_LIN = 4
+let [<Literal>] SAT_QF = 8
+let [<Literal>] SAT_NEQ = 16
+let [<Literal>] SAT_EG = 32
+let [<Literal>] SAT_POOL = 64
+let [<Literal>] SAT_THM = 128
+let [<Literal>] SAT_AUX = 256
+let [<Literal>] SAT_QF_BUDGET = 512
 
 prove phg_hdr_dispatch_slots_in_bounds =
-    ensure (PHG_HAS_CONTRACTS < PHG_DP_BITMASK && PHG_DP_LOOP_SCALAR < PHG_ENUM_CNT && PHG_STACK_DU_CNT < 32)
+    ensure (PHG_HAS_CONTRACTS < PHG_DP_BITMASK && PHG_DP_LOOP_SCALAR < PHG_ENUM_CNT && PHG_STACK_DU_CNT < PHG_SAT_CNT && PHG_SAT_CNT < PHG_SAT_MASK && PHG_SAT_MASK < 32)
+
+prove phg_sat_mask_bits_disjoint =
+    ensure (SAT_FENV = 1 && SAT_REL = 2 && SAT_LIN = 4 && SAT_QF = 8 && SAT_NEQ = 16 && SAT_EG = 32 && SAT_POOL = 64 && SAT_THM = 128 && SAT_AUX = 256 && SAT_QF_BUDGET = 512 &&
+            (SAT_FENV ||| SAT_REL ||| SAT_LIN ||| SAT_QF ||| SAT_NEQ ||| SAT_EG ||| SAT_POOL ||| SAT_THM ||| SAT_AUX ||| SAT_QF_BUDGET) = 1023)
 
 // T4 lowering preservation flags (ErasableContracts.v `T4LoweringFlags`)
 let [<Literal>] PHG_T4_NO_FASTMATH = 1
 let [<Literal>] PHG_T4_BRANCHLESS = 2
 
-// Pooled Columnar SoA PhgTheoremStore layout (THM_CAP = 512 entries, 8 contiguous columns = 4096 ints).
-// Column 0 (`thmIdCol` at 0..511) is contiguous i64 for 4-wide `Simd.matchEq4` probing!
+// Pooled Columnar SoA PhgTheoremStore layout (THM_CAP = 2048 entries, 8 contiguous columns = 16384 ints).
+// Column 0 (`thmIdCol` at 0..2047) is contiguous i64 for 4-wide `Simd.matchEq4` probing!
 let [<Literal>] THM_STRIDE = 8
-let [<Literal>] THM_CAP = 512
+let [<Literal>] THM_CAP = 2048
 let [<Literal>] THM_ID = 0
 let [<Literal>] THM_PREMISE_FP = 1
 let [<Literal>] THM_BODY_FP = 2
@@ -1223,6 +1241,7 @@ let phgThmLookup (phgHdr: int array) (thmStore: int array) (thmId: int) (premise
 
 /// Insert a T3/T4 theorem verdict entry into the pooled columnar SoA `PhgTheoremStore`.
 let phgThmInsert (phgHdr: int array) (thmStore: int array) (thmId: int) (premiseFp: int) (bodyFp: int) (verdict: int) (kind: int) (owner: int) (flags: int) : unit =
+    require (phgHdr.Length >= 32)
     let cnt = phgHdr.[PHG_THM_CNT]
     if cnt >= 0 && cnt < THM_CAP && THM_STRIDE * THM_CAP <= thmStore.Length then
         thmStore.[cnt] <- thmId
@@ -1234,13 +1253,16 @@ let phgThmInsert (phgHdr: int array) (thmStore: int array) (thmId: int) (premise
         thmStore.[THM_FLAGS * THM_CAP + cnt] <- flags
         thmStore.[THM_HITS * THM_CAP + cnt] <- 0
         phgHdr.[PHG_THM_CNT] <- cnt + 1
+    else
+        phgHdr.[PHG_SAT_CNT] <- phgHdr.[PHG_SAT_CNT] + 1
+        phgHdr.[PHG_SAT_MASK] <- phgHdr.[PHG_SAT_MASK] ||| SAT_THM
 
 /// Stamp a T4 lowering-preservation flag (`PHG_T4_NO_FASTMATH` or `PHG_T4_BRANCHLESS`) onto the settled PHG header.
 let phgSetT4Flag (phgHdr: int array) (flag: int) : unit =
     phgHdr.[PHG_T4_FLAGS] <- phgHdr.[PHG_T4_FLAGS] ||| flag
 
 // Compile-time sanity check (inlined from Rocq `PhgInvariants.v` & `PhgStorageAndDelta.v`; zero runtime MLIR ops).
-prove (FPHG4_HEADER_BYTES = 96 && CT_STRIDE = 6 && PN_STRIDE = 12 && THM_STRIDE = 8 && THM_CAP = 512)
+prove (FPHG4_HEADER_BYTES = 96 && CT_STRIDE = 6 && PN_STRIDE = 12 && THM_STRIDE = 8 && THM_CAP = 2048)
 
 // --- Localized Rocq Proofs: Phg.PhgStorageAndDelta (CSR Prefix-Sum Adjacency & Scope Deltas) ---
 
