@@ -366,27 +366,29 @@ let phgIsUnsigned (phgNodes: int array) (nid: int) : bool =
     else false
 
 let phgDispatchPlanName (dp: int) : string =
-    if dp = DP_BITMASK_O1 then "bitmask_o1"
-    elif dp = DP_SIMD4_EQ then "simd4_eq"
-    elif dp = DP_INDEX_SWITCH then "index_switch"
-    elif dp = DP_LUT_O1 then "lut_o1"
-    elif dp = DP_BRANCHLESS_SELECT then "branchless_select"
-    elif dp = DP_DIRECT_CHAIN then "direct_chain"
-    elif dp = DP_ALLOCA_FALLBACK then "alloca_fallback"
-    elif dp = DP_LOOP_SIMD4 then "loop_simd4"
-    elif dp = DP_LOOP_SCALAR then "loop_scalar"
-    else "none"
+    match dp with
+    | DP_BITMASK_O1 -> "bitmask_o1"
+    | DP_SIMD4_EQ -> "simd4_eq"
+    | DP_INDEX_SWITCH -> "index_switch"
+    | DP_LUT_O1 -> "lut_o1"
+    | DP_BRANCHLESS_SELECT -> "branchless_select"
+    | DP_DIRECT_CHAIN -> "direct_chain"
+    | DP_ALLOCA_FALLBACK -> "alloca_fallback"
+    | DP_LOOP_SIMD4 -> "loop_simd4"
+    | DP_LOOP_SCALAR -> "loop_scalar"
+    | _ -> "none"
 
 let phgFallbackReasonName (rsn: int) : string =
-    if rsn = DPR_WHEN_GUARD then "when guard"
-    elif rsn = DPR_NON_CONST_PAT then "non-const pattern"
-    elif rsn = DPR_SPAN_GT_64 then "tag span > 64"
-    elif rsn = DPR_NON_EXHAUSTIVE_TAIL then "non-exhaustive tail"
-    elif rsn = DPR_EFFECTFUL_ARM then "effectful arm"
-    elif rsn = DPR_DIVERGENT_ARMS then "divergent match arms"
-    elif rsn = DPR_LOOP_CARRIED_DEP then "loop-carried dependency"
-    elif rsn = DPR_ARM_CNT_LIMIT then "arm/pool limit"
-    else "none"
+    match rsn with
+    | DPR_WHEN_GUARD -> "when guard"
+    | DPR_NON_CONST_PAT -> "non-const pattern"
+    | DPR_SPAN_GT_64 -> "tag span > 64"
+    | DPR_NON_EXHAUSTIVE_TAIL -> "non-exhaustive tail"
+    | DPR_EFFECTFUL_ARM -> "effectful arm"
+    | DPR_DIVERGENT_ARMS -> "divergent match arms"
+    | DPR_LOOP_CARRIED_DEP -> "loop-carried dependency"
+    | DPR_ARM_CNT_LIMIT -> "arm/pool limit"
+    | _ -> "none"
 
 // --- Localized Rocq Proofs: Phg.SaturationInvariants (S4 Interval & S5 Escape-to-Placement) ---
 
@@ -1016,11 +1018,12 @@ let phgRecountObligations (phgHdr: int array) (phgObs: int array) : unit =
     let mutable s3 = 0
     let mutable i = 0
     while i < cnt do
-        let st = phgObs.[i * 6 + 2]
-        if st = OB_ST_STATIC then s0 <- s0 + 1
-        elif st = OB_ST_PENDING then s1 <- s1 + 1
-        elif st = OB_ST_SOLVER then s2 <- s2 + 1
-        elif st = OB_ST_VIOLATED then s3 <- s3 + 1
+        match phgObs.[i * 6 + 2] with
+        | OB_ST_STATIC -> s0 <- s0 + 1
+        | OB_ST_PENDING -> s1 <- s1 + 1
+        | OB_ST_SOLVER -> s2 <- s2 + 1
+        | OB_ST_VIOLATED -> s3 <- s3 + 1
+        | _ -> ()
         i <- i + 1
     phgHdr.[PHG_OB_STATIC] <- s0
     phgHdr.[PHG_OB_PENDING] <- s1

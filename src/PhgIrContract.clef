@@ -772,14 +772,15 @@ let pushStk (stk: int array) (st: int array) (v: int) : unit =
     st.[ST_STK_TOP] <- top + 1
 
 let decodeEscape (c: int) : int =
-    if c = 110 then 10
-    elif c = 114 then 13
-    elif c = 116 then 9
-    elif c = 48 then 0
-    elif c = 92 then 92
-    elif c = 34 then 34
-    elif c = 39 then 39
-    else c
+    match c with
+    | 110 -> 10
+    | 114 -> 13
+    | 116 -> 9
+    | 48 -> 0
+    | 92 -> 92
+    | 34 -> 34
+    | 39 -> 39
+    | _ -> c
 
 let parseIntVal (src: int array) (tok: int array) (ti: int) : int =
     let s = tokStart tok ti
