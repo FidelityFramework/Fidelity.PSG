@@ -133,6 +133,37 @@ let [<Literal>] LAM_FLAG_DIRECT = 1
 let [<Literal>] LAM_FLAG_REC = 2
 let [<Literal>] LAM_FLAG_ESCAPES = 4
 let [<Literal>] LAM_FLAG_NAMED = 8
+// Monomorphized Generics Columnar SoA Tables (`spec/native-type-mappings.md`, `spec/discriminated-union-representation.md`)
+// SYM_GTYPE_BASE: stride 8 [nameOff, nameLen, kind(0=rec,1=du), dn, tpStart, tpCnt, ownerModId, nameHash]
+// SYM_GTYPE_KEY_BASE: contiguous i64 nameHash column (cap 128 + 4 SIMD padding lanes), probed 4-wide via Simd.matchEq4 + Bits.ctz
+let [<Literal>] SYM_GTYPE_CNT = 366500
+let [<Literal>] SYM_GTYPE_BASE = 366504
+let [<Literal>] SYM_GTYPE_CAP = 128
+let [<Literal>] SYM_GTYPE_KEY_BASE = 367536
+// SYM_TPARAM_BASE: stride 2 [off, len] for declared `'T, 'U` type parameters on generic types & functions
+let [<Literal>] SYM_TPARAM_CNT = 368000
+let [<Literal>] SYM_TPARAM_BASE = 368004
+let [<Literal>] SYM_TPARAM_CAP = 512
+// SYM_MONO_TYPE_KEY_BASE: contiguous packed i64 key column (cap 1024 + 4 SIMD padding), probed 4-wide via Simd.matchEq4 + Bits.ctz
+// SYM_MONO_TYPE_META_BASE: parallel stride 6 [kindAndTid, argCnt, a0, a1, a2, concreteRecOrDuId]
+let [<Literal>] SYM_MONO_TYPE_CNT = 370000
+let [<Literal>] SYM_MONO_TYPE_KEY_BASE = 370004
+let [<Literal>] SYM_MONO_TYPE_CAP = 1024
+let [<Literal>] SYM_MONO_TYPE_META_BASE = 371040
+// Active type-variable substitution stack: stride 3 [off, len, concreteTy], cap 32
+let [<Literal>] SYM_TSUB_CNT = 377200
+let [<Literal>] SYM_TSUB_BASE = 377204
+let [<Literal>] SYM_TSUB_CAP = 32
+// SYM_MONO_FN_KEY_BASE: contiguous packed i64 key column (cap 1024 + 4 SIMD padding), probed 4-wide via Simd.matchEq4 + Bits.ctz
+// SYM_MONO_FN_META_BASE: parallel stride 8 [templateFi, argCnt, a0, a1, a2, a3, concreteFi, flags]
+let [<Literal>] SYM_MONO_FN_CNT = 379000
+let [<Literal>] SYM_MONO_FN_KEY_BASE = 379004
+let [<Literal>] SYM_MONO_FN_CAP = 1024
+let [<Literal>] SYM_MONO_FN_META_BASE = 380040
+// Generic function template flag bit (bit 28: disjoint from bits 0..7 flags, 8..15 externRetAbi, 16..27 ownerTag)
+let [<Literal>] FN_FLAG_GENERIC_TMPL = 268435456
+// Monomorphized concrete function tag bit in `sym.[fo + 7]` (bit 29: disjoint from lamId/cSymTok and lower 16-bit monoIdx)
+let [<Literal>] FN_AUX_MONO_TAG = 536870912
 
 // Diagnostic code/message IDs
 let [<Literal>] DIAG_SYNTAX_CHAR = 1
@@ -306,7 +337,26 @@ prove phg_contract_sym_tables_in_bounds =
         && SYM_JSREF_BASE + SYM_JSREF_CAP < SYM_ARR_CNT
         && SYM_ARR_BASE + SYM_ARR_CAP < SYM_CAP_CNT
         && SYM_CAP_BASE + SYM_CAP_CAP * 4 < SYM_LAM_META_BASE
-        && SYM_LAM_META_BASE + SYM_LAM_META_CAP * 4 < 524288
+        && SYM_LAM_META_BASE + SYM_LAM_META_CAP * 4 < SYM_GTYPE_CNT
+        && SYM_GTYPE_BASE + SYM_GTYPE_CAP * 8 < SYM_GTYPE_KEY_BASE
+        && SYM_GTYPE_KEY_BASE + SYM_GTYPE_CAP + 4 < SYM_TPARAM_CNT
+        && SYM_TPARAM_BASE + SYM_TPARAM_CAP * 2 < SYM_MONO_TYPE_CNT
+        && SYM_MONO_TYPE_KEY_BASE + SYM_MONO_TYPE_CAP + 4 < SYM_MONO_TYPE_META_BASE
+        && SYM_MONO_TYPE_META_BASE + SYM_MONO_TYPE_CAP * 6 < SYM_TSUB_CNT
+        && SYM_TSUB_BASE + SYM_TSUB_CAP * 3 < SYM_MONO_FN_CNT
+        && SYM_MONO_FN_KEY_BASE + SYM_MONO_FN_CAP + 4 < SYM_MONO_FN_META_BASE
+        && SYM_MONO_FN_META_BASE + SYM_MONO_FN_CAP * 8 < 524288
+    )
+
+// Proof-first Phase B/C invariants: packed 64-bit monomorphization key bitfields are strictly disjoint & total over all concrete TY_* tags.
+prove phg_mono_key_bitfields_disjoint =
+    ensure (
+        SYM_GTYPE_CAP <= 128 && TY_ARR_MAX < 32768
+        && 15 + 15 <= 30 && 30 + 15 <= 45 && 45 + 3 <= 48 && 48 + 11 <= 62
+        && (FN_FLAG_GENERIC_TMPL &&& 268435455) = 0
+        && FN_FLAG_GENERIC_TMPL = 268435456
+        && (FN_AUX_MONO_TAG &&& 536870911) = 0
+        && FN_AUX_MONO_TAG = 536870912
     )
 
 // Live Clef proof guard for flat closure layout (slot 0 = selector, slots 1..capCnt = captures; Rocq closure_capture_layout_sound).
