@@ -199,6 +199,16 @@ let [<Literal>] SYM_DU_FLAGS_BASE = 449400
 let [<Literal>] SYM_DU_FLAGS_CAP = 512
 let [<Literal>] DU_FLAG_TAG_ONLY = 1
 let [<Literal>] DU_FLAG_STRUCT = 2
+// M4 Higher-Order Refined Function Types & Mutual `prove rec ... and ...` Groups (disjoint, <= 524288)
+// SYM_RFN_BASE (stride 8): [0]=fnTyId, [1]=pNameTok0, [2]=pNameTok1, [3]=reqPredN, [4]=ensPredN, [5]=ensRetTok, [6]=rfnNode, [7]=flags
+let [<Literal>] SYM_RFN_CNT = 450000
+let [<Literal>] SYM_RFN_BASE = 450004
+let [<Literal>] SYM_RFN_CAP = 256
+let [<Literal>] SYM_RFN_STRIDE = 8
+// SYM_MUTUAL_GRP_BASE (cap 4096): parallel to SYM_FN_BASE (0 = standalone, >=1 = mutual `prove rec` group ID)
+let [<Literal>] SYM_MUTUAL_GRP_CNT = 452096
+let [<Literal>] SYM_MUTUAL_GRP_BASE = 452100
+let [<Literal>] SYM_MUTUAL_GRP_CAP = 4096
 
 // Diagnostic code/message IDs
 let [<Literal>] DIAG_SYNTAX_CHAR = 1
@@ -249,7 +259,7 @@ let [<Literal>] DIAG_STRUCT_ESCAPE = 47
 prove phg_diag_ids_contiguous =
     ensure (DIAG_FOREIGN_OP = 30 && DIAG_ACCESS_IMMUT = 32 && DIAG_GRADE_ZERO = 35 && DIAG_PROOF_REFUTED = 40 && DIAG_PROOF_UNSETTLED = 41 && DIAG_LEMMA_TOTAL = 42 && DIAG_DECREASES_WF = 43 && DIAG_CONTRACT_IMPURE = 44 && DIAG_CONTRACT_UNDEF = 45 && DIAG_RANGE_OVERFLOW = 46 && DIAG_STRUCT_ESCAPE = 47)
 prove phg_phase1_sym_tables_in_bounds =
-    ensure (SYM_MONO_FN_META_BASE + SYM_MONO_FN_CAP * 8 <= SYM_EXTERN_CT_BASE && SYM_EXTERN_CT_BASE + 4096 <= SYM_SIG_NODE_BASE && SYM_SIG_NODE_BASE + 2048 <= SYM_TC_FLAGS && SYM_TC_FLAGS + 16 <= SYM_MATCH_PLAN_CNT && SYM_MATCH_PLAN_BASE + SYM_MATCH_PLAN_CAP * MP_STRIDE <= SYM_MATCH_LUT_CNT && SYM_MATCH_LUT_BASE + SYM_MATCH_LUT_CAP <= SYM_ENUM_CNT && SYM_ENUM_BASE + SYM_ENUM_CAP * SYM_ENUM_STRIDE <= SYM_ENUM_CASE_CNT && SYM_ENUM_CASE_BASE + SYM_ENUM_CASE_CAP * SYM_ENUM_CASE_STRIDE <= SYM_DU_FLAGS_BASE && SYM_DU_FLAGS_BASE + SYM_DU_FLAGS_CAP <= 524288)
+    ensure (SYM_MONO_FN_META_BASE + SYM_MONO_FN_CAP * 8 <= SYM_EXTERN_CT_BASE && SYM_EXTERN_CT_BASE + 4096 <= SYM_SIG_NODE_BASE && SYM_SIG_NODE_BASE + 2048 <= SYM_TC_FLAGS && SYM_TC_FLAGS + 16 <= SYM_MATCH_PLAN_CNT && SYM_MATCH_PLAN_BASE + SYM_MATCH_PLAN_CAP * MP_STRIDE <= SYM_MATCH_LUT_CNT && SYM_MATCH_LUT_BASE + SYM_MATCH_LUT_CAP <= SYM_ENUM_CNT && SYM_ENUM_BASE + SYM_ENUM_CAP * SYM_ENUM_STRIDE <= SYM_ENUM_CASE_CNT && SYM_ENUM_CASE_BASE + SYM_ENUM_CASE_CAP * SYM_ENUM_CASE_STRIDE <= SYM_DU_FLAGS_BASE && SYM_DU_FLAGS_BASE + SYM_DU_FLAGS_CAP <= SYM_RFN_CNT && SYM_RFN_BASE + SYM_RFN_CAP * SYM_RFN_STRIDE <= SYM_MUTUAL_GRP_CNT && SYM_MUTUAL_GRP_BASE + SYM_MUTUAL_GRP_CAP <= 524288)
 
 // Token / operator tags
 let [<Literal>] TK_EOF = 0
@@ -477,6 +487,7 @@ let [<Literal>] NK_TY_ARR = 42
 let [<Literal>] NK_TY_OPT = 43
 let [<Literal>] NK_TY_TUP = 44
 let [<Literal>] NK_TY_FN = 45
+let [<Literal>] NK_TY_RFN = 46
 
 let [<Literal>] NK_PAT_WILD = 50
 let [<Literal>] NK_PAT_VAR = 51
@@ -556,6 +567,13 @@ let [<Literal>] CK_MAX = 70
 let [<Literal>] CK_SIGN = 71
 let [<Literal>] CK_CLAMP = 72
 let [<Literal>] CK_CONTRACT_OLD = 73
+let [<Literal>] CK_ARR_INIT = 74
+let [<Literal>] CK_ARR_MAP = 75
+let [<Literal>] CK_ARR_FILTER = 76
+let [<Literal>] CK_LIST_MAP = 77
+let [<Literal>] CK_LIST_FILTER = 78
+let [<Literal>] CK_DIST_GAUSSIAN = 79
+let [<Literal>] CK_DIST_RENYI = 80
 
 // =========================================================================
 // Pure Read-Only PHG SoA Accessors & Byte-Buffer Emitters (Zone A)
@@ -578,6 +596,62 @@ let isStructDuTy (sym: int array) (t: int) : bool =
         let di = t - TY_DU_BASE
         di >= 0 && di < SYM_DU_FLAGS_CAP && (sym.[SYM_DU_FLAGS_BASE + di] &&& DU_FLAG_STRUCT) <> 0
     else false
+
+/// Lookup refined function-type contract entry index in `SYM_RFN_BASE` for `fnTy` (`-1` if unrefined).
+let findRefinedFnType (sym: int array) (fnTy: int) : int =
+    ensure fun r -> r >= -1 && r < SYM_RFN_CAP
+    if fnTy < TY_FN_BASE || fnTy >= TY_TVAR_BASE then -1
+    else
+        let cnt = sym.[SYM_RFN_CNT]
+        if cnt <= 0 then -1
+        else
+            let lim = if cnt < SYM_RFN_CAP then cnt else SYM_RFN_CAP
+            let mutable i = 0
+            let mutable found = -1
+            while i < lim && found < 0 do
+                invariant (0 <= i && i <= lim && found >= -1 && found < SYM_RFN_CAP)
+                if sym.[SYM_RFN_BASE + i * SYM_RFN_STRIDE] = fnTy then
+                    found <- i
+                i <- i + 1
+            found
+
+/// Inspect a list-shaped DU type (`| Nil | Cons of 'T * List<'T>`).
+/// Populates `outLayout.[0]=nilTag, [1]=consTag, [2]=elemTy, [3]=maxPay` and returns `true` iff both cases exist.
+let findListDuLayout (sym: int array) (duTy: int) (outLayout: int array) : bool =
+    require (outLayout.Length >= 4)
+    if duTy < TY_DU_BASE || duTy >= TY_TUP_BASE then false
+    else
+        let di = duTy - TY_DU_BASE
+        if di < 0 || di >= 512 then false
+        else
+            let doo = SYM_DU_BASE + di * 6
+            let caseStart = sym.[doo + 2]
+            let cCnt = sym.[doo + 3]
+            let maxPay = sym.[doo + 4]
+            if caseStart < 0 || cCnt < 2 || cCnt > 16 then false
+            else
+                let mutable nilTag = -1
+                let mutable consTag = -1
+                let mutable elemTy = TY_INT
+                let mutable ci = 0
+                while ci < cCnt do
+                    invariant (0 <= ci && ci <= cCnt)
+                    let co = SYM_DU_CASE_BASE + (caseStart + ci) * 8
+                    let tag = sym.[co + 3]
+                    let payCnt = sym.[co + 4]
+                    if payCnt = 0 && nilTag < 0 then
+                        nilTag <- tag
+                    elif payCnt = 2 && sym.[co + 6] = duTy && consTag < 0 then
+                        consTag <- tag
+                        elemTy <- sym.[co + 5]
+                    ci <- ci + 1
+                if nilTag >= 0 && consTag >= 0 then
+                    outLayout.[0] <- nilTag
+                    outLayout.[1] <- consTag
+                    outLayout.[2] <- elemTy
+                    outLayout.[3] <- if maxPay >= 2 then maxPay else 2
+                    true
+                else false
 
 let enumMetaCarrierBits (meta: int) : int = meta &&& 255
 let enumMetaIsUnsigned (meta: int) : bool = ((meta >>> 8) &&& 1) <> 0
