@@ -577,6 +577,11 @@ let [<Literal>] CK_DIST_RENYI = 80
 let [<Literal>] CK_PROOF_EQUALS_POINTWISE = 81
 let [<Literal>] CK_ARR_EXISTS = 82
 let [<Literal>] CK_LIST_EXISTS = 83
+let [<Literal>] CK_SIN = 84
+let [<Literal>] CK_COS = 85
+let [<Literal>] CK_EXP = 86
+let [<Literal>] CK_LOG = 87
+let [<Literal>] CK_SQRT = 88
 
 // =========================================================================
 // Pure Read-Only PHG SoA Accessors & Byte-Buffer Emitters (Zone A)
