@@ -161,9 +161,11 @@ let [<Literal>] DIAG_TYPE_MISMATCH = 38
 let [<Literal>] DIAG_SMT_COUNTEREX = 39
 let [<Literal>] DIAG_PROOF_REFUTED = 40
 let [<Literal>] DIAG_PROOF_UNSETTLED = 41
+let [<Literal>] DIAG_LEMMA_TOTAL = 42
+let [<Literal>] DIAG_DECREASES_WF = 43
 
 prove phg_diag_ids_contiguous =
-    ensure (DIAG_FOREIGN_OP = 30 && DIAG_ACCESS_IMMUT = 32 && DIAG_GRADE_ZERO = 35 && DIAG_PROOF_REFUTED = 40 && DIAG_PROOF_UNSETTLED = 41)
+    ensure (DIAG_FOREIGN_OP = 30 && DIAG_ACCESS_IMMUT = 32 && DIAG_GRADE_ZERO = 35 && DIAG_PROOF_REFUTED = 40 && DIAG_PROOF_UNSETTLED = 41 && DIAG_LEMMA_TOTAL = 42 && DIAG_DECREASES_WF = 43)
 
 // Token / operator tags
 let [<Literal>] TK_EOF = 0
