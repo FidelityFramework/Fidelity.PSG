@@ -164,6 +164,13 @@ let [<Literal>] SYM_MONO_FN_META_BASE = 380040
 let [<Literal>] FN_FLAG_GENERIC_TMPL = 268435456
 // Monomorphized concrete function tag bit in `sym.[fo + 7]` (bit 29: disjoint from lamId/cSymTok and lower 16-bit monoIdx)
 let [<Literal>] FN_AUX_MONO_TAG = 536870912
+// Phase 1 ProofKernel contract tables inside `sym` (disjoint from SYM_MONO_FN_META_BASE..388231)
+// SYM_EXTERN_CT_BASE: indexed by fi (cap 4096), stores `clauseBlk + 1` (0 = none) for `[<FidelityExtern>] val` contracts
+let [<Literal>] SYM_EXTERN_CT_BASE = 390000
+// SYM_SIG_NODE_BASE: indexed by sigElemIdx (cap 2048), stores `astNodeId + 1` (0 = none) for signature behavioral subtyping
+let [<Literal>] SYM_SIG_NODE_BASE = 395000
+// SYM_TC_FLAGS: transient TypeChecker flags inside `sym` ([0]=inEnsure, [1]=inTraceTarget)
+let [<Literal>] SYM_TC_FLAGS = 398000
 
 // Diagnostic code/message IDs
 let [<Literal>] DIAG_SYNTAX_CHAR = 1
@@ -206,9 +213,13 @@ let [<Literal>] DIAG_PROOF_REFUTED = 40
 let [<Literal>] DIAG_PROOF_UNSETTLED = 41
 let [<Literal>] DIAG_LEMMA_TOTAL = 42
 let [<Literal>] DIAG_DECREASES_WF = 43
+let [<Literal>] DIAG_CONTRACT_IMPURE = 44
+let [<Literal>] DIAG_CONTRACT_UNDEF = 45
 
 prove phg_diag_ids_contiguous =
-    ensure (DIAG_FOREIGN_OP = 30 && DIAG_ACCESS_IMMUT = 32 && DIAG_GRADE_ZERO = 35 && DIAG_PROOF_REFUTED = 40 && DIAG_PROOF_UNSETTLED = 41 && DIAG_LEMMA_TOTAL = 42 && DIAG_DECREASES_WF = 43)
+    ensure (DIAG_FOREIGN_OP = 30 && DIAG_ACCESS_IMMUT = 32 && DIAG_GRADE_ZERO = 35 && DIAG_PROOF_REFUTED = 40 && DIAG_PROOF_UNSETTLED = 41 && DIAG_LEMMA_TOTAL = 42 && DIAG_DECREASES_WF = 43 && DIAG_CONTRACT_IMPURE = 44 && DIAG_CONTRACT_UNDEF = 45)
+prove phg_phase1_sym_tables_in_bounds =
+    ensure (SYM_MONO_FN_META_BASE + SYM_MONO_FN_CAP * 8 <= SYM_EXTERN_CT_BASE && SYM_EXTERN_CT_BASE + 4096 <= SYM_SIG_NODE_BASE && SYM_SIG_NODE_BASE + 2048 <= SYM_TC_FLAGS && SYM_TC_FLAGS + 16 <= 524288)
 
 // Token / operator tags
 let [<Literal>] TK_EOF = 0
@@ -507,6 +518,7 @@ let [<Literal>] CK_MIN = 69
 let [<Literal>] CK_MAX = 70
 let [<Literal>] CK_SIGN = 71
 let [<Literal>] CK_CLAMP = 72
+let [<Literal>] CK_CONTRACT_OLD = 73
 
 // =========================================================================
 // Pure Read-Only PHG SoA Accessors & Byte-Buffer Emitters (Zone A)
