@@ -281,9 +281,10 @@ let [<Literal>] DOC_FLAG_ADVANCED = 2
 let [<Literal>] DOC_FLAG_EXPERIMENTAL = 4
 let [<Literal>] DOC_FLAG_OBSOLETE = 8
 let [<Literal>] DOC_FLAG_MUST_USE = 16
-// Function symbol flag bits 33..34 for CE operations (disjoint from bits 0..32)
+// Function symbol flag bits 33..35 for CE operations & explicit eager startup frontiers (disjoint from bits 0..32)
 let [<Literal>] FN_FLAG_CE_OP = 8589934592
 let [<Literal>] FN_FLAG_CE_CUSTOM_OP = 17179869184
+let [<Literal>] FN_FLAG_EAGER = 34359738368
 
 prove phg_ce_sym_tables_in_bounds =
     ensure (
@@ -296,7 +297,9 @@ prove phg_ce_sym_tables_in_bounds =
         && SYM_DOC_ATTR_BASE + SYM_DOC_ATTR_CAP * SYM_DOC_ATTR_STRIDE <= 524288
         && (FN_FLAG_CE_OP &&& 8589934591) = 0
         && (FN_FLAG_CE_CUSTOM_OP &&& 17179869183) = 0
+        && (FN_FLAG_EAGER &&& 34359738367) = 0
         && (FN_FLAG_CE_OP &&& FN_FLAG_CE_CUSTOM_OP) = 0
+        && (FN_FLAG_CE_CUSTOM_OP &&& FN_FLAG_EAGER) = 0
         && MOD_FLAG_CE_IMPLICIT_YIELD = 64
         && MOD_FLAG_INTERP_HANDLER = 128
         && (MOD_FLAG_CE_IMPLICIT_YIELD &&& 63) = 0
@@ -530,6 +533,7 @@ let [<Literal>] TK_INTERP_FULL = 95
 let [<Literal>] TK_INTERP_START = 96
 let [<Literal>] TK_INTERP_MID = 97
 let [<Literal>] TK_INTERP_END = 98
+let [<Literal>] TK_EAGER = 99
 
 // Type tags (pure NTU)
 let [<Literal>] TY_UNKNOWN = 0
@@ -682,6 +686,7 @@ let [<Literal>] NK_DECL_MOD_HDR = 92
 let [<Literal>] NK_TY_ANNOT = 93
 let [<Literal>] NK_DECL_DOC_ATTR = 94
 let [<Literal>] NK_INTERP_STR = 95
+let [<Literal>] NK_EAGER = 96
 
 let [<Literal>] NK_SIG_ELEM = 40
 let [<Literal>] NK_TY_NAMED = 41
@@ -1158,3 +1163,68 @@ prove cond_premise_layout_sound =
         && MS_NONE = 0 && MS_OPEN_PENDING = 1 && MS_CLOSED_DISCHARGED = 2 && MS_CLOSED_BLOCKED = 3
         && COND_FN_CAP = 4096 && COND_OB_CAP = 65536
     )
+
+/// Pure initialization constant predicate for module-level 0-param bindings (`spec/program-structure-and-execution.md`).
+/// Returns `true` iff `nid` is guaranteed effect-free, allocation-free, and constant-time so no call-by-need memo cell is needed.
+let rec isTrivialGlobalConst (nid: int) (ast: int array) (depth: int) : bool =
+    if nid < 0 || depth > 16 then false
+    else
+        let o = nid * 8
+        let k = ast.[o]
+        match k with
+        | NK_INT | NK_FLOAT | NK_BOOL | NK_UNIT | NK_STR -> true
+        | NK_FIELD -> ast.[o + 4] = 5
+        | NK_UNARY ->
+            let op = ast.[o + 1]
+            (op = TK_MINUS || op = TK_NOT || op = TK_BNOT) && isTrivialGlobalConst ast.[o + 2] ast (depth + 1)
+        | NK_BINOP ->
+            let op = ast.[o + 1]
+            let rty = ast.[o + 6]
+            let isScalar = rty = TY_INT || rty = TY_BOOL || rty = TY_CHAR || isFloatTy rty
+            let isPureOp = op <> TK_SLASH && op <> TK_MOD
+            isScalar && isPureOp && isTrivialGlobalConst ast.[o + 2] ast (depth + 1) && isTrivialGlobalConst ast.[o + 3] ast (depth + 1)
+        | _ -> false
+
+/// Returns `true` iff function symbol `fi` is a non-trivial 0-parameter module-level binding requiring call-by-need memoization.
+let fnNeedsGlobalMemo (fi: int) (ast: int array) (sym: int array) (st: int array) : bool =
+    let fo = SYM_FN_BASE + fi * 8
+    let pCnt = sym.[fo + 4]
+    let flags = sym.[fo + 6]
+    let dn = sym.[fo + 2]
+    let nonMemoBits = FN_FLAG_EXTERN ||| FN_FLAG_ENTRY ||| FN_FLAG_LAMBDA ||| FN_FLAG_ERASED ||| FN_FLAG_UNREACHABLE ||| FN_FLAG_GENERIC_TMPL ||| FN_FLAG_JS_EXTERN
+    pCnt = 0 && fi <> st.[ST_ENTRY_FN] && (flags &&& nonMemoBits) = 0 && dn >= 0 && not (isTrivialGlobalConst ast.[dn * 8 + 5] ast 0)
+
+/// Insert an eager global function index into `outFns.[0 .. cnt]` ordered by source byte offset `off`.
+let insertEagerSorted (sym: int array) (outFns: int array) (cnt: int) (fi: int) (off: int) : unit =
+    require (0 <= cnt && cnt < outFns.Length)
+    let mutable j = cnt
+    let mutable shifting = true
+    while j > 0 && shifting do
+        invariant (0 <= j && j <= cnt)
+        let prevFi = outFns.[j - 1]
+        if sym.[SYM_FN_BASE + prevFi * 8] > off then
+            outFns.[j] <- prevFi
+            j <- j - 1
+        else
+            shifting <- false
+    outFns.[j] <- fi
+
+/// Collect active explicit `let x = eager expr` module-level bindings sorted by source/compilation byte offset.
+let collectEagerGlobalsSorted (sym: int array) (st: int array) (outFns: int array) : int =
+    ensure fun r -> 0 <= r && r <= outFns.Length
+    let fnCnt = st.[ST_FN_CNT]
+    let outCap = outFns.Length
+    if outCap <= 0 then 0
+    else
+        let skipBits = FN_FLAG_EXTERN ||| FN_FLAG_LAMBDA ||| FN_FLAG_ERASED ||| FN_FLAG_UNREACHABLE ||| FN_FLAG_GENERIC_TMPL ||| FN_FLAG_JS_EXTERN
+        let mutable cnt = 0
+        let mutable fi = 0
+        while fi < fnCnt && cnt < outCap do
+            invariant (0 <= fi && 0 <= cnt && cnt <= outCap)
+            let fo = SYM_FN_BASE + fi * 8
+            let fl = sym.[fo + 6]
+            if (fl &&& FN_FLAG_EAGER) <> 0 && sym.[fo + 4] = 0 && (fl &&& skipBits) = 0 then
+                insertEagerSorted sym outFns cnt fi sym.[fo]
+                cnt <- cnt + 1
+            fi <- fi + 1
+        cnt
