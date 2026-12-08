@@ -209,6 +209,99 @@ let [<Literal>] SYM_RFN_STRIDE = 8
 let [<Literal>] SYM_MUTUAL_GRP_CNT = 452096
 let [<Literal>] SYM_MUTUAL_GRP_BASE = 452100
 let [<Literal>] SYM_MUTUAL_GRP_CAP = 4096
+// User-Defined Computation Expression SoA Tables inside `sym` (disjoint, <= 524288)
+// SYM_CE_MOD_FLAGS_BASE (cap 512): bit0=Builder, bit1=FlatYield, bit2=Async, bit3=Seq, bit4=Extends, bit5=Extension, bit6=ImplicitYield, bit7=InterpHandler
+let [<Literal>] SYM_CE_MOD_FLAGS_BASE = 457000
+let [<Literal>] SYM_CE_MOD_FLAGS_CAP = 512
+let [<Literal>] MOD_FLAG_CE_BUILDER = 1
+let [<Literal>] MOD_FLAG_CE_FLAT_YIELD = 2
+let [<Literal>] MOD_FLAG_CE_ASYNC = 4
+let [<Literal>] MOD_FLAG_CE_SEQ = 8
+let [<Literal>] MOD_FLAG_CE_EXTENDS = 16
+let [<Literal>] MOD_FLAG_CE_EXTENSION = 32
+let [<Literal>] MOD_FLAG_CE_IMPLICIT_YIELD = 64
+let [<Literal>] MOD_FLAG_INTERP_HANDLER = 128
+let [<Literal>] CE_OP_INHERITED_BIT = 256
+// SYM_CE_OP_BASE (stride 4, cap 1024): [0]=ownerModId, [1]=opKind, [2]=fnId, [3]=customOpNameTok
+let [<Literal>] SYM_CE_OP_CNT = 457600
+let [<Literal>] SYM_CE_OP_BASE = 457604
+let [<Literal>] SYM_CE_OP_CAP = 1024
+let [<Literal>] SYM_CE_OP_STRIDE = 4
+// Canonical CE builder operation kinds
+let [<Literal>] CE_OP_NONE = 0
+let [<Literal>] CE_OP_BIND = 1
+let [<Literal>] CE_OP_RETURN = 2
+let [<Literal>] CE_OP_RETURN_FROM = 3
+let [<Literal>] CE_OP_YIELD = 4
+let [<Literal>] CE_OP_YIELD_FROM = 5
+let [<Literal>] CE_OP_ZERO = 6
+let [<Literal>] CE_OP_COMBINE = 7
+let [<Literal>] CE_OP_DELAY = 8
+let [<Literal>] CE_OP_RUN = 9
+let [<Literal>] CE_OP_FOR = 10
+let [<Literal>] CE_OP_WHILE = 11
+let [<Literal>] CE_OP_USING = 12
+let [<Literal>] CE_OP_SOURCE = 13
+let [<Literal>] CE_OP_BIND_RETURN = 14
+let [<Literal>] CE_OP_MERGE_SOURCES = 15
+let [<Literal>] CE_OP_MERGE_SOURCES3 = 16
+let [<Literal>] CE_OP_BIND2 = 17
+let [<Literal>] CE_OP_BIND2_RETURN = 18
+let [<Literal>] CE_OP_BIND3 = 19
+let [<Literal>] CE_OP_BIND3_RETURN = 20
+let [<Literal>] CE_OP_INIT = 21
+let [<Literal>] CE_OP_YIELD_INTO = 22
+let [<Literal>] CE_OP_YIELD_FROM_INTO = 23
+let [<Literal>] CE_OP_CUSTOM = 24
+let [<Literal>] CE_OP_APPEND_LIT = 25
+let [<Literal>] CE_OP_APPEND_HOLE = 26
+// SYM_CE_SEQ_BASE (stride 8, cap 128): settled [<CeSeq>] pull state machine descriptors
+let [<Literal>] SYM_CE_SEQ_CNT = 461700
+let [<Literal>] SYM_CE_SEQ_BASE = 461704
+let [<Literal>] SYM_CE_SEQ_CAP = 128
+let [<Literal>] SYM_CE_SEQ_STRIDE = 8
+// SYM_CE_EXT_BASE (stride 2, cap 128): [<CeExtension(Target)>] rows [extModId, targetModId]
+let [<Literal>] SYM_CE_EXT_CNT = 462800
+let [<Literal>] SYM_CE_EXT_BASE = 462804
+let [<Literal>] SYM_CE_EXT_CAP = 128
+let [<Literal>] SYM_CE_EXT_STRIDE = 2
+// SYM_CE_OPEN_BASE (stride 4, cap 512): lexical `open Mod` rows [modId, openByteOff, scopeEndOff, 0]
+let [<Literal>] SYM_CE_OPEN_CNT = 463100
+let [<Literal>] SYM_CE_OPEN_BASE = 463104
+let [<Literal>] SYM_CE_OPEN_CAP = 512
+let [<Literal>] SYM_CE_OPEN_STRIDE = 4
+// SYM_DOC_ATTR_BASE (stride 6, cap 2048): discovery/lifecycle/safety attributes (`source-documentation.md §2.4`)
+// [itemKind (1=fn, 2=mod, 3=rec, 4=du, 5=enum, 6=lit, 7=modHdr), itemId, docFlags, docGroupTok, lifecycleMsgTok, mustUseMsgTok]
+let [<Literal>] SYM_DOC_ATTR_CNT = 465200
+let [<Literal>] SYM_DOC_ATTR_BASE = 465204
+let [<Literal>] SYM_DOC_ATTR_CAP = 2048
+let [<Literal>] SYM_DOC_ATTR_STRIDE = 6
+let [<Literal>] DOC_FLAG_UNLISTED = 1
+let [<Literal>] DOC_FLAG_ADVANCED = 2
+let [<Literal>] DOC_FLAG_EXPERIMENTAL = 4
+let [<Literal>] DOC_FLAG_OBSOLETE = 8
+let [<Literal>] DOC_FLAG_MUST_USE = 16
+// Function symbol flag bits 33..34 for CE operations (disjoint from bits 0..32)
+let [<Literal>] FN_FLAG_CE_OP = 8589934592
+let [<Literal>] FN_FLAG_CE_CUSTOM_OP = 17179869184
+
+prove phg_ce_sym_tables_in_bounds =
+    ensure (
+        SYM_MUTUAL_GRP_BASE + SYM_MUTUAL_GRP_CAP <= SYM_CE_MOD_FLAGS_BASE
+        && SYM_CE_MOD_FLAGS_BASE + SYM_CE_MOD_FLAGS_CAP <= SYM_CE_OP_CNT
+        && SYM_CE_OP_BASE + SYM_CE_OP_CAP * SYM_CE_OP_STRIDE <= SYM_CE_SEQ_CNT
+        && SYM_CE_SEQ_BASE + SYM_CE_SEQ_CAP * SYM_CE_SEQ_STRIDE <= SYM_CE_EXT_CNT
+        && SYM_CE_EXT_BASE + SYM_CE_EXT_CAP * SYM_CE_EXT_STRIDE <= SYM_CE_OPEN_CNT
+        && SYM_CE_OPEN_BASE + SYM_CE_OPEN_CAP * SYM_CE_OPEN_STRIDE <= SYM_DOC_ATTR_CNT
+        && SYM_DOC_ATTR_BASE + SYM_DOC_ATTR_CAP * SYM_DOC_ATTR_STRIDE <= 524288
+        && (FN_FLAG_CE_OP &&& 8589934591) = 0
+        && (FN_FLAG_CE_CUSTOM_OP &&& 17179869183) = 0
+        && (FN_FLAG_CE_OP &&& FN_FLAG_CE_CUSTOM_OP) = 0
+        && MOD_FLAG_CE_IMPLICIT_YIELD = 64
+        && MOD_FLAG_INTERP_HANDLER = 128
+        && (MOD_FLAG_CE_IMPLICIT_YIELD &&& 63) = 0
+        && (MOD_FLAG_INTERP_HANDLER &&& 127) = 0
+    )
 
 // Diagnostic code/message IDs
 let [<Literal>] DIAG_SYNTAX_CHAR = 1
@@ -255,9 +348,17 @@ let [<Literal>] DIAG_CONTRACT_IMPURE = 44
 let [<Literal>] DIAG_CONTRACT_UNDEF = 45
 let [<Literal>] DIAG_RANGE_OVERFLOW = 46
 let [<Literal>] DIAG_STRUCT_ESCAPE = 47
+let [<Literal>] DIAG_CE_NO_OVERLOAD = 48
+let [<Literal>] DIAG_CE_CUSTOM_OP_CTX = 49
+let [<Literal>] DIAG_CE_BAD_BUILDER = 50
+let [<Literal>] DIAG_CE_AMBIG_OVERLOAD = 51
+let [<Literal>] DIAG_NO_EXCEPTIONS = 52
+let [<Literal>] DIAG_MUST_USE = 53
+let [<Literal>] DIAG_EXPERIMENTAL_API = 54
+let [<Literal>] DIAG_OBSOLETE_API = 55
 
 prove phg_diag_ids_contiguous =
-    ensure (DIAG_FOREIGN_OP = 30 && DIAG_ACCESS_IMMUT = 32 && DIAG_GRADE_ZERO = 35 && DIAG_PROOF_REFUTED = 40 && DIAG_PROOF_UNSETTLED = 41 && DIAG_LEMMA_TOTAL = 42 && DIAG_DECREASES_WF = 43 && DIAG_CONTRACT_IMPURE = 44 && DIAG_CONTRACT_UNDEF = 45 && DIAG_RANGE_OVERFLOW = 46 && DIAG_STRUCT_ESCAPE = 47)
+    ensure (DIAG_FOREIGN_OP = 30 && DIAG_ACCESS_IMMUT = 32 && DIAG_GRADE_ZERO = 35 && DIAG_PROOF_REFUTED = 40 && DIAG_PROOF_UNSETTLED = 41 && DIAG_LEMMA_TOTAL = 42 && DIAG_DECREASES_WF = 43 && DIAG_CONTRACT_IMPURE = 44 && DIAG_CONTRACT_UNDEF = 45 && DIAG_RANGE_OVERFLOW = 46 && DIAG_STRUCT_ESCAPE = 47 && DIAG_CE_NO_OVERLOAD = 48 && DIAG_CE_CUSTOM_OP_CTX = 49 && DIAG_CE_BAD_BUILDER = 50 && DIAG_CE_AMBIG_OVERLOAD = 51 && DIAG_NO_EXCEPTIONS = 52 && DIAG_MUST_USE = 53 && DIAG_EXPERIMENTAL_API = 54 && DIAG_OBSOLETE_API = 55)
 
 // Typed unboxed enums mirroring the canonical PHG/CCS wire tags (zero heap allocation, exact carrier bounds)
 type DiagKind =
@@ -306,6 +407,14 @@ type DiagKind =
     | ContractUndef = 45
     | RangeOverflow = 46
     | StructEscape = 47
+    | CeNoOverload = 48
+    | CeCustomOpCtx = 49
+    | CeBadBuilder = 50
+    | CeAmbigOverload = 51
+    | NoExceptions = 52
+    | MustUse = 53
+    | ExperimentalApi = 54
+    | ObsoleteApi = 55
 
 type AbiRetKind =
     | None = 0
@@ -319,7 +428,7 @@ type ProofOutcome =
     | Refuted = 2
 
 let toDiagKind (raw: int) : DiagKind =
-    if raw >= 0 && raw <= 47 then enum<DiagKind>(raw)
+    if raw >= 0 && raw <= 55 then enum<DiagKind>(raw)
     else DiagKind.Unknown
 prove phg_phase1_sym_tables_in_bounds =
     ensure (SYM_MONO_FN_META_BASE + SYM_MONO_FN_CAP * 8 <= SYM_EXTERN_CT_BASE && SYM_EXTERN_CT_BASE + 4096 <= SYM_SIG_NODE_BASE && SYM_SIG_NODE_BASE + 2048 <= SYM_TC_FLAGS && SYM_TC_FLAGS + 16 <= SYM_MATCH_PLAN_CNT && SYM_MATCH_PLAN_BASE + SYM_MATCH_PLAN_CAP * MP_STRIDE <= SYM_MATCH_LUT_CNT && SYM_MATCH_LUT_BASE + SYM_MATCH_LUT_CAP <= SYM_ENUM_CNT && SYM_ENUM_BASE + SYM_ENUM_CAP * SYM_ENUM_STRIDE <= SYM_ENUM_CASE_CNT && SYM_ENUM_CASE_BASE + SYM_ENUM_CASE_CAP * SYM_ENUM_CASE_STRIDE <= SYM_DU_FLAGS_BASE && SYM_DU_FLAGS_BASE + SYM_DU_FLAGS_CAP <= SYM_RFN_CNT && SYM_RFN_BASE + SYM_RFN_CAP * SYM_RFN_STRIDE <= SYM_MUTUAL_GRP_CNT && SYM_MUTUAL_GRP_BASE + SYM_MUTUAL_GRP_CAP <= 524288)
@@ -406,6 +515,21 @@ let [<Literal>] TK_DECREASES = 80
 let [<Literal>] TK_DOTDOT = 81
 let [<Literal>] TK_FLOAT = 82
 let [<Literal>] TK_CARET = 83
+let [<Literal>] TK_LET_BANG = 84
+let [<Literal>] TK_DO_BANG = 85
+let [<Literal>] TK_USE = 86
+let [<Literal>] TK_USE_BANG = 87
+let [<Literal>] TK_MATCH_BANG = 88
+let [<Literal>] TK_AND_BANG = 89
+let [<Literal>] TK_RETURN = 90
+let [<Literal>] TK_RETURN_BANG = 91
+let [<Literal>] TK_YIELD = 92
+let [<Literal>] TK_YIELD_BANG = 93
+let [<Literal>] TK_TRY = 94
+let [<Literal>] TK_INTERP_FULL = 95
+let [<Literal>] TK_INTERP_START = 96
+let [<Literal>] TK_INTERP_MID = 97
+let [<Literal>] TK_INTERP_END = 98
 
 // Type tags (pure NTU)
 let [<Literal>] TY_UNKNOWN = 0
@@ -543,6 +667,21 @@ let [<Literal>] NK_PROVE_LET = 79
 // M2 Statically-Sized Enums
 let [<Literal>] NK_DECL_ENUM = 80
 let [<Literal>] NK_ENUM_CAST = 81
+// User-Defined Computation Expressions (Pure-NTU)
+let [<Literal>] NK_CE_EXPR = 82
+let [<Literal>] NK_CE_LET_BANG = 83
+let [<Literal>] NK_CE_DO_BANG = 84
+let [<Literal>] NK_CE_USE = 85
+let [<Literal>] NK_CE_MATCH_BANG = 86
+let [<Literal>] NK_CE_RETURN = 87
+let [<Literal>] NK_CE_YIELD = 88
+let [<Literal>] NK_CE_SEQ_FOR = 89
+let [<Literal>] NK_CE_ASYNC_ALL = 90
+let [<Literal>] NK_DECL_OPEN = 91
+let [<Literal>] NK_DECL_MOD_HDR = 92
+let [<Literal>] NK_TY_ANNOT = 93
+let [<Literal>] NK_DECL_DOC_ATTR = 94
+let [<Literal>] NK_INTERP_STR = 95
 
 let [<Literal>] NK_SIG_ELEM = 40
 let [<Literal>] NK_TY_NAMED = 41
@@ -646,6 +785,9 @@ let [<Literal>] CK_EXP = 86
 let [<Literal>] CK_LOG = 87
 let [<Literal>] CK_SQRT = 88
 let [<Literal>] CK_SIMD_FIND_EQ4 = 89
+let [<Literal>] CK_PROMISE_RESOLVE = 96
+let [<Literal>] CK_CE_ASYNC_ALL = 97
+let [<Literal>] CK_FMT_CHAR = 98
 
 // =========================================================================
 // Pure Read-Only PHG SoA Accessors & Byte-Buffer Emitters (Zone A)
@@ -784,32 +926,34 @@ let decodeEscape (c: int) : int =
     | _ -> c
 
 let parseIntVal (src: int array) (tok: int array) (ti: int) : int =
-    let s = tokStart tok ti
-    let l = tokLen tok ti
-    if l <= 0 then 0
-    elif src.[s] = 39 then
-        if l >= 3 && src.[s + 1] = 92 then decodeEscape src.[s + 2]
-        elif l >= 2 then src.[s + 1]
-        else 0
+    if ti < 0 then -(ti + 1)
     else
-        let endIdx = s + l
-        let mutable i = s
-        let mutable rad = 10
-        if endIdx - i >= 2 && src.[i] = 48 && (src.[i + 1] = 120 || src.[i + 1] = 88) then
-            rad <- 16
-            i <- i + 2
-        let mutable acc = 0
-        while i < endIdx do
-            let c = src.[i]
-            if c <> 95 then
-                let d =
-                    if c >= 48 && c <= 57 then c - 48
-                    elif c >= 97 && c <= 102 then c - 97 + 10
-                    elif c >= 65 && c <= 70 then c - 65 + 10
-                    else 0
-                acc <- acc * rad + d
-            i <- i + 1
-        acc
+        let s = tokStart tok ti
+        let l = tokLen tok ti
+        if l <= 0 then 0
+        elif src.[s] = 39 then
+            if l >= 3 && src.[s + 1] = 92 then decodeEscape src.[s + 2]
+            elif l >= 2 then src.[s + 1]
+            else 0
+        else
+            let endIdx = s + l
+            let mutable i = s
+            let mutable rad = 10
+            if endIdx - i >= 2 && src.[i] = 48 && (src.[i + 1] = 120 || src.[i + 1] = 88) then
+                rad <- 16
+                i <- i + 2
+            let mutable acc = 0
+            while i < endIdx do
+                let c = src.[i]
+                if c <> 95 then
+                    let d =
+                        if c >= 48 && c <= 57 then c - 48
+                        elif c >= 97 && c <= 102 then c - 97 + 10
+                        elif c >= 65 && c <= 70 then c - 65 + 10
+                        else 0
+                    acc <- acc * rad + d
+                i <- i + 1
+            acc
 
 let hashSlice (buf: int array) (off: int) (len: int) (seed: int) : int =
     let mutable h = (2166136261 ^^^ seed) * 16777619
@@ -973,4 +1117,44 @@ prove fn_flag_bits_disjoint =
         && ((FN_FLAG_GRADE_ZERO ||| FN_FLAG_JS_EXTERN ||| FN_FLAG_JS_TIER0 ||| FN_FLAG_JS_GLOBAL) &&& 4095) = 0
         && ((FN_FLAG_GRADE_ZERO ||| FN_FLAG_JS_EXTERN ||| FN_FLAG_JS_TIER0 ||| FN_FLAG_JS_GLOBAL) &&& 65535)
             = (FN_FLAG_GRADE_ZERO ||| FN_FLAG_JS_EXTERN ||| FN_FLAG_JS_TIER0 ||| FN_FLAG_JS_GLOBAL)
+    )
+
+// =========================================================================
+// Conditional Bounds Premise & Mode-Shift Sidecar Layout (Zero FPHGIDX4 drift)
+// Decidable Octagon/Affine Slice fragment (`Width Inference §2.1, §2.3, §6`;
+// `Conformance §6.1` mode-shift composition L : forall p. P(p) -> Q(p)).
+// =========================================================================
+let [<Literal>] CP_NONE       = 0
+let [<Literal>] CP_GE_ZERO    = 1  // pA + c >= 0                (arrP=-1, pA, pB=-1, c)
+let [<Literal>] CP_LT_LEN     = 2  // pA + c < arrP.Length       (arrP,    pA, pB=-1, c)
+let [<Literal>] CP_SUM_LE_LEN = 3  // pA + pB + c <= arrP.Length (arrP,    pA, pB,    c)
+let [<Literal>] CP_LE_LEN     = 4  // pA + c <= arrP.Length      (arrP,    pA, pB=-1, c)
+
+let [<Literal>] COND_PREM_PER_FN    = 4
+let [<Literal>] COND_PREM_STRIDE    = 5  // [kind, arrParamIdx, pAIdx, pBIdx, constOff]
+let [<Literal>] COND_FN_META_STRIDE = 8
+// fnCondMeta[fi * 8 + ...]:
+//   +0 = premCount (0..4; -1 = poisoned/out-of-fragment, fail-closed)
+//   +1 = coveredLeafCount (count of OB_ARR_BOUNDS sites covered modulo P)
+//   +2 = modeShiftState (MS_NONE=0, MS_OPEN_PENDING=1, MS_CLOSED_DISCHARGED=2, MS_CLOSED_BLOCKED=3)
+//   +3 = closedCallSiteCount (observed direct calls to fi)
+//   +4 = dischargedCallSiteCount (direct calls to fi that discharged 100% of P)
+//   +5 = firstBlockerSiteNid (AST nid + 1 of first failing call site, else -1)
+//   +6 = firstBlockerPremIdx (premise index 0..3 that failed at blocker, else -1)
+//   +7 = flags (bit 0 = isClosedEligible)
+
+let [<Literal>] MS_NONE              = 0
+let [<Literal>] MS_OPEN_PENDING      = 1
+let [<Literal>] MS_CLOSED_DISCHARGED = 2
+let [<Literal>] MS_CLOSED_BLOCKED    = 3
+
+let [<Literal>] COND_FN_CAP = 4096
+let [<Literal>] COND_OB_CAP = 65536
+
+prove cond_premise_layout_sound =
+    ensure (
+        CP_NONE = 0 && CP_GE_ZERO = 1 && CP_LT_LEN = 2 && CP_SUM_LE_LEN = 3 && CP_LE_LEN = 4
+        && COND_PREM_PER_FN = 4 && COND_PREM_STRIDE = 5 && COND_FN_META_STRIDE = 8
+        && MS_NONE = 0 && MS_OPEN_PENDING = 1 && MS_CLOSED_DISCHARGED = 2 && MS_CLOSED_BLOCKED = 3
+        && COND_FN_CAP = 4096 && COND_OB_CAP = 65536
     )

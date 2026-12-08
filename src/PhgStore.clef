@@ -1253,7 +1253,7 @@ let encodeFphgIdx4 (phgHdr: int array) (phgNodes: int array) (phgEdges: int arra
 /// Zero-copy verification of an FPHGIDX4 binary image (magic, schema version, bounds, fingerprint, FNV-1a checksum).
 /// Returns 1 on valid match, 0 otherwise.
 let verifyFphgIdx4 (data: int array) (dataLen: int) (expectedFp: int) : int =
-    if dataLen < FPHG4_HEADER_BYTES then 0
+    if dataLen < FPHG4_HEADER_BYTES || dataLen > data.Length then 0
     elif data.[0] <> 70 || data.[1] <> 80 || data.[2] <> 72 || data.[3] <> 71 ||
          data.[4] <> 73 || data.[5] <> 68 || data.[6] <> 88 || data.[7] <> 52 then 0
     else
@@ -1267,6 +1267,83 @@ let verifyFphgIdx4 (data: int array) (dataLen: int) (expectedFp: int) : int =
         else
             let actual = phg4Fnv1a64 data FPHG4_HEADER_BYTES (total - FPHG4_HEADER_BYTES)
             if actual = checksum then 1 else 0
+
+/// Symmetric FPHGIDX4 Schema v2 decoder: verifies integrity and restores header counts, obligations, and contracts.
+/// Returns 1 on valid decode, 0 on any magic/version/checksum/bounds failure (fail-closed).
+let decodeFphgIdx4 (data: int array) (dataLen: int) (expectedFp: int) (phgHdr: int array) (phgObs: int array) (phgCts: int array) : int =
+    require (phgHdr.Length >= 32)
+    if verifyFphgIdx4 data dataLen expectedFp = 0 then 0
+    else
+        let revId = phg4ReadI64LE data 8
+        let fp = phg4ReadI64LE data 16
+        let n = phg4ReadI32LE data 24
+        let ec = phg4ReadI32LE data 32
+        let sb = phg4ReadI32LE data 44
+        let total = phg4ReadI32LE data 52
+        let obc = phg4ReadI32LE data 84
+        let ctc = phg4ReadI32LE data 88
+        if n < 0 || ec < 0 || sb < 0 || obc < 0 || ctc < 0 || obc * 6 > phgObs.Length || ctc * 6 > phgCts.Length then 0
+        else
+            let wc = (n + 63) / 64
+            let mutable off = FPHG4_HEADER_BYTES
+            off <- off + phg4Align8 n          // 1. NodeKind
+            off <- off + phg4Align8 (n * 4)    // 2. Parent
+            off <- off + phg4Align8 (n * 4)    // 3. ScopeOwner
+            off <- off + phg4Align8 (n * 4)    // 4. RefTarget
+            off <- off + phg4Align8 (n * 4)    // 5. NodeType
+            off <- off + phg4Align8 n          // 6. EscapeClass
+            off <- off + phg4Align8 n          // 7. DemandClass
+            off <- off + phg4Align8 n          // 8. Placement
+            off <- off + phg4Align8 (n * 4)    // 9. SsaVersion
+            off <- off + phg4Align8 (wc * 8)   // 10. Reachable
+            off <- off + phg4Align8 (wc * 8)   // 11. RangeValid
+            off <- off + phg4Align8 (n * 2)    // 12. IntrinsicTag
+            off <- off + phg4Align8 (n * 4)    // 13. StringPoolId
+            off <- off + phg4Align8 (n * 4)    // 14. NumericMeet
+            off <- off + ec * 16               // 15. Edges
+            off <- off + phg4Align8 sb         // 21. StringPoolBytes
+            let obsBytes = phg4Align8 (obc * 32)
+            let ctsBytes = phg4Align8 (ctc * 24)
+            if off < FPHG4_HEADER_BYTES || off + obsBytes + ctsBytes > total || off + obsBytes + ctsBytes > data.Length then 0
+            else
+                let mutable i = 0
+                while i < obc do
+                    let oo = i * 6
+                    let bo = off + i * 32
+                    let lo = phg4ReadI64LE data bo
+                    let hi = phg4ReadI64LE data (bo + 8)
+                    let site = phg4ReadI32LE data (bo + 20)
+                    let ks = phg4ReadI32LE data (bo + 24)
+                    let aux = phg4ReadI32LE data (bo + 28)
+                    phgObs.[oo] <- site
+                    phgObs.[oo + 1] <- ks &&& 255
+                    phgObs.[oo + 2] <- (ks >>> 8) &&& 255
+                    phgObs.[oo + 3] <- lo
+                    phgObs.[oo + 4] <- hi
+                    phgObs.[oo + 5] <- aux
+                    i <- i + 1
+                off <- off + obsBytes
+                i <- 0
+                while i < ctc do
+                    let co = i * 6
+                    let bo = off + i * 24
+                    phgCts.[co] <- phg4ReadI32LE data bo
+                    phgCts.[co + 1] <- phg4ReadI32LE data (bo + 4)
+                    phgCts.[co + 2] <- phg4ReadI32LE data (bo + 8)
+                    phgCts.[co + 3] <- phg4ReadI32LE data (bo + 12)
+                    phgCts.[co + 4] <- phg4ReadI32LE data (bo + 16)
+                    phgCts.[co + 5] <- phg4ReadI32LE data (bo + 20)
+                    i <- i + 1
+                phgHdr.[PHG_REV_ID] <- revId
+                phgHdr.[PHG_FP] <- fp
+                phgHdr.[PHG_NODE_CNT] <- n
+                phgHdr.[PHG_EDGE_CNT] <- ec
+                phgHdr.[PHG_STR_BYTES] <- sb
+                phgHdr.[PHG_OB_CNT] <- obc
+                phgHdr.[PHG_CT_CNT] <- ctc
+                phgHdr.[PHG_HAS_CONTRACTS] <- if ctc > 0 then 1 else 0
+                phgRecountObligations phgHdr phgObs
+                1
 
 /// Format a 64-bit integer as 16 lowercase hex chars (for `.clef/cache/<name>-<fp>.fphgidx`).
 let phgHex64 (v: int) : string =
