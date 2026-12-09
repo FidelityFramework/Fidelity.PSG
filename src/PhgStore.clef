@@ -7,95 +7,109 @@ module ClefCompiler.PhgStore
 // =========================================================================
 
 // PhgHdr slots (int array, length 32)
-let [<Literal>] PHG_NODE_CNT = 0
-let [<Literal>] PHG_EDGE_CNT = 1
-let [<Literal>] PHG_OB_CNT = 2
-let [<Literal>] PHG_CT_CNT = 3
-let [<Literal>] PHG_FP = 4
-let [<Literal>] PHG_REV_ID = 5
-let [<Literal>] PHG_STR_BYTES = 6
-let [<Literal>] PHG_REACH_CNT = 7
-let [<Literal>] PHG_OB_STATIC = 8
-let [<Literal>] PHG_OB_PENDING = 9
-let [<Literal>] PHG_OB_SOLVER = 10
-let [<Literal>] PHG_OB_VIOLATED = 11
-let [<Literal>] PHG_T3_KERNEL_CNT = 12
-let [<Literal>] PHG_T4_FLAGS = 13
-let [<Literal>] PHG_T3_CACHE_HITS = 14
-let [<Literal>] PHG_T4_PROVED_CNT = 15
-let [<Literal>] PHG_THM_CNT = 16
-let [<Literal>] PHG_HAS_CONTRACTS = 17
-let [<Literal>] PHG_DP_BITMASK = 18
-let [<Literal>] PHG_DP_SIMD4 = 19
-let [<Literal>] PHG_DP_SWITCH = 20
-let [<Literal>] PHG_DP_LUT = 21
-let [<Literal>] PHG_DP_ALLOCA = 22
-let [<Literal>] PHG_DP_LOOP_SIMD4 = 23
-let [<Literal>] PHG_DP_LOOP_SCALAR = 24
-let [<Literal>] PHG_ENUM_CNT = 25
-let [<Literal>] PHG_TAG_DU_CNT = 26
-let [<Literal>] PHG_STACK_DU_CNT = 27
-let [<Literal>] PHG_SAT_CNT = 28
-let [<Literal>] PHG_SAT_MASK = 29
+type PhgHdrSlot =
+    | NodeCnt = 0
+    | EdgeCnt = 1
+    | ObCnt = 2
+    | CtCnt = 3
+    | Fp = 4
+    | RevId = 5
+    | StrBytes = 6
+    | ReachCnt = 7
+    | ObStatic = 8
+    | ObPending = 9
+    | ObSolver = 10
+    | ObViolated = 11
+    | T3KernelCnt = 12
+    | T4Flags = 13
+    | T3CacheHits = 14
+    | T4ProvedCnt = 15
+    | ThmCnt = 16
+    | HasContracts = 17
+    | DpBitmask = 18
+    | DpSimd4 = 19
+    | DpSwitch = 20
+    | DpLut = 21
+    | DpAlloca = 22
+    | DpLoopSimd4 = 23
+    | DpLoopScalar = 24
+    | EnumCnt = 25
+    | TagDuCnt = 26
+    | StackDuCnt = 27
+    | SatCnt = 28
+    | SatMask = 29
+    | HasClosedSets = 30
+
+let phgHdrSlot (s: PhgHdrSlot) : int =
+    require (int s >= 0 && int s < 32)
+    ensure fun r -> r >= 0 && r < 32 && r = int s
+    int s
 
 // Proof-table saturation bitmask flags (M6 Phase 3B explicit saturation telemetry)
-let [<Literal>] SAT_FENV = 1
-let [<Literal>] SAT_REL = 2
-let [<Literal>] SAT_LIN = 4
-let [<Literal>] SAT_QF = 8
-let [<Literal>] SAT_NEQ = 16
-let [<Literal>] SAT_EG = 32
-let [<Literal>] SAT_POOL = 64
-let [<Literal>] SAT_THM = 128
-let [<Literal>] SAT_AUX = 256
-let [<Literal>] SAT_QF_BUDGET = 512
+type SatMaskBit =
+    | FEnv = 1
+    | Rel = 2
+    | Lin = 4
+    | Qf = 8
+    | Neq = 16
+    | Eg = 32
+    | Pool = 64
+    | Thm = 128
+    | Aux = 256
+    | QfBudget = 512
 
 prove phg_hdr_dispatch_slots_in_bounds =
-    ensure (PHG_HAS_CONTRACTS < PHG_DP_BITMASK && PHG_DP_LOOP_SCALAR < PHG_ENUM_CNT && PHG_STACK_DU_CNT < PHG_SAT_CNT && PHG_SAT_CNT < PHG_SAT_MASK && PHG_SAT_MASK < 32)
+    ensure (int PhgHdrSlot.HasContracts < int PhgHdrSlot.DpBitmask && int PhgHdrSlot.DpLoopScalar < int PhgHdrSlot.EnumCnt && int PhgHdrSlot.StackDuCnt < int PhgHdrSlot.SatCnt && int PhgHdrSlot.SatCnt < int PhgHdrSlot.SatMask && int PhgHdrSlot.SatMask < int PhgHdrSlot.HasClosedSets && int PhgHdrSlot.HasClosedSets < 32)
 
 prove phg_sat_mask_bits_disjoint =
-    ensure (SAT_FENV = 1 && SAT_REL = 2 && SAT_LIN = 4 && SAT_QF = 8 && SAT_NEQ = 16 && SAT_EG = 32 && SAT_POOL = 64 && SAT_THM = 128 && SAT_AUX = 256 && SAT_QF_BUDGET = 512 &&
-            (SAT_FENV ||| SAT_REL ||| SAT_LIN ||| SAT_QF ||| SAT_NEQ ||| SAT_EG ||| SAT_POOL ||| SAT_THM ||| SAT_AUX ||| SAT_QF_BUDGET) = 1023)
+    ensure (int SatMaskBit.FEnv = 1 && int SatMaskBit.Rel = 2 && int SatMaskBit.Lin = 4 && int SatMaskBit.Qf = 8 && int SatMaskBit.Neq = 16 && int SatMaskBit.Eg = 32 && int SatMaskBit.Pool = 64 && int SatMaskBit.Thm = 128 && int SatMaskBit.Aux = 256 && int SatMaskBit.QfBudget = 512 &&
+            (int SatMaskBit.FEnv ||| int SatMaskBit.Rel ||| int SatMaskBit.Lin ||| int SatMaskBit.Qf ||| int SatMaskBit.Neq ||| int SatMaskBit.Eg ||| int SatMaskBit.Pool ||| int SatMaskBit.Thm ||| int SatMaskBit.Aux ||| int SatMaskBit.QfBudget) = 1023)
 
 // T4 lowering preservation flags (ErasableContracts.v `T4LoweringFlags`)
-let [<Literal>] PHG_T4_NO_FASTMATH = 1
-let [<Literal>] PHG_T4_BRANCHLESS = 2
+type PhgT4Flag =
+    | NoFastMath = 1
+    | Branchless = 2
 
 // Pooled Columnar SoA PhgTheoremStore layout (THM_CAP = 4096 entries, 8 contiguous columns = 32768 ints).
-// Column 0 (`thmIdCol` at 0..4095) is contiguous i64 for 4-wide `Simd.matchEq4` probing!
 let [<Literal>] THM_STRIDE = 8
 let [<Literal>] THM_CAP = 4096
-let [<Literal>] THM_ID = 0
-let [<Literal>] THM_PREMISE_FP = 1
-let [<Literal>] THM_BODY_FP = 2
-let [<Literal>] THM_VERDICT = 3
-let [<Literal>] THM_KIND = 4
-let [<Literal>] THM_OWNER = 5
-let [<Literal>] THM_FLAGS = 6
-let [<Literal>] THM_HITS = 7
+
+type ThmCol =
+    | Id = 0
+    | PremiseFp = 1
+    | BodyFp = 2
+    | Verdict = 3
+    | Kind = 4
+    | Owner = 5
+    | Flags = 6
+    | Hits = 7
+
+let thmColOff (c: ThmCol) : int =
+    require (int c >= 0 && int c < THM_STRIDE)
+    ensure fun r -> r >= 0 && r < THM_STRIDE && r = int c
+    int c
 
 // PhgNodes stride 12 per node (0 .. n-1)
 let [<Literal>] PN_STRIDE = 12
-let [<Literal>] PN_KIND = 0
-let [<Literal>] PN_PARENT = 1
-let [<Literal>] PN_SCOPE = 2
-let [<Literal>] PN_REFTGT = 3
-let [<Literal>] PN_TYPE = 4
-let [<Literal>] PN_ESC = 5
-let [<Literal>] PN_PLC = 6
-let [<Literal>] PN_REACH = 7
-let [<Literal>] PN_RVALID = 8
-let [<Literal>] PN_RMIN = 9
-let [<Literal>] PN_RMAX = 10
-let [<Literal>] PN_SELW = 11
 
-// Placement & Escape tags
-let [<Literal>] PLC_STACK = 0
-let [<Literal>] PLC_ARENA = 1
-let [<Literal>] PLC_HEAP = 2
-let [<Literal>] ESC_LOCAL = 0
-let [<Literal>] ESC_RETURN = 1
-let [<Literal>] ESC_GLOBAL = 2
+type PhgNodeField =
+    | Kind = 0
+    | Parent = 1
+    | Scope = 2
+    | RefTgt = 3
+    | Type = 4
+    | Esc = 5
+    | Plc = 6
+    | Reach = 7
+    | RValid = 8
+    | RMin = 9
+    | RMax = 10
+    | Selw = 11
+
+let pnFieldOff (f: PhgNodeField) : int =
+    require (int f >= 0 && int f < PN_STRIDE)
+    ensure fun r -> r >= 0 && r < PN_STRIDE && r = int f
+    int f
 
 type PlacementKind =
     | Stack = 0
@@ -149,6 +163,7 @@ type ContractKind =
     | RelationalEq = 9
     | TraceProp = 10
     | DistBound = 11
+    | TypeInvariant = 12
 
 type ContractDischarge =
     | Proved = 0
@@ -169,29 +184,43 @@ type ContractDischarge =
 //   bits 20..27 : meta     (0..255: arm count / leaf count / metadata)
 //   bits 28..43 : planIdx1 (0 = none, 1..2048 = 1-based slot into SYM_MATCH_PLAN_BASE)
 // =========================================================================
-let [<Literal>] DP_NONE = 0
-let [<Literal>] DP_BITMASK_O1 = 1
-let [<Literal>] DP_SIMD4_EQ = 2
-let [<Literal>] DP_INDEX_SWITCH = 3
-let [<Literal>] DP_LUT_O1 = 4
-let [<Literal>] DP_BRANCHLESS_SELECT = 5
-let [<Literal>] DP_DIRECT_CHAIN = 6
-let [<Literal>] DP_ALLOCA_FALLBACK = 7
-let [<Literal>] DP_LOOP_SIMD4 = 8
-let [<Literal>] DP_LOOP_SCALAR = 9
+type DispatchFallbackReason =
+    | None = 0
+    | WhenGuard = 1
+    | NonConstPat = 2
+    | SpanGt64 = 3
+    | NonExhaustiveTail = 4
+    | EffectfulArm = 5
+    | DivergentArms = 6
+    | LoopCarriedDep = 7
+    | ArmCntLimit = 8
 
-let [<Literal>] DPR_NONE = 0
-let [<Literal>] DPR_WHEN_GUARD = 1
-let [<Literal>] DPR_NON_CONST_PAT = 2
-let [<Literal>] DPR_SPAN_GT_64 = 3
-let [<Literal>] DPR_NON_EXHAUSTIVE_TAIL = 4
-let [<Literal>] DPR_EFFECTFUL_ARM = 5
-let [<Literal>] DPR_DIVERGENT_ARMS = 6
-let [<Literal>] DPR_LOOP_CARRIED_DEP = 7
-let [<Literal>] DPR_ARM_CNT_LIMIT = 8
+let toPlacementKind (raw: int) : PlacementKind =
+    if raw >= 0 && raw <= 2 then enum<PlacementKind>(raw) else PlacementKind.Stack
 
-// Aux flag bit in MP_AUX when DP_INDEX_SWITCH uses a zero-duplication arm-index LUT
-let [<Literal>] MP_FLAG_ARM_LUT = 1
+let toEscapeKind (raw: int) : EscapeKind =
+    if raw >= 0 && raw <= 2 then enum<EscapeKind>(raw) else EscapeKind.Local
+
+let toDispatchPlanKind (raw: int) : DispatchPlanKind =
+    if raw >= 0 && raw <= 9 then enum<DispatchPlanKind>(raw) else DispatchPlanKind.None
+
+let toFallbackReason (raw: int) : DispatchFallbackReason =
+    if raw >= 0 && raw <= 8 then enum<DispatchFallbackReason>(raw) else DispatchFallbackReason.None
+
+let toObligationKind (raw: int) : ObligationKind =
+    if raw >= 1 && raw <= 8 then enum<ObligationKind>(raw) else ObligationKind.None
+
+let toObligationStatus (raw: int) : ObligationStatus =
+    if raw >= 0 && raw <= 3 then enum<ObligationStatus>(raw) else ObligationStatus.Pending
+
+let toContractKind (raw: int) : ContractKind =
+    if raw >= 0 && raw <= 12 then enum<ContractKind>(raw) else ContractKind.Prove
+
+let toContractDischarge (raw: int) : ContractDischarge =
+    if raw >= 0 && raw <= 6 then enum<ContractDischarge>(raw) else ContractDischarge.Unsettled
+
+type MatchPlanFlag =
+    | ArmLut = 1
 
 // Live compile-time proofs for PN_SELW dispatch bitfields, T4-safe bitmask shifts, and SIMD4 lane padding
 prove phg_selw_dispatch_bitfields_disjoint (wWord: int) (dp: int) (rsn: int) (meta: int) (planIdx1: int) =
@@ -219,63 +248,179 @@ prove phg_simd4_pad_idempotent (x: int) (v0: int) (v1: int) (v2: int) =
     else
         prove (not (x = v0 || x = v1 || x = v2 || x = v0) && not (x = v0 || x = v1 || x = v2))
 
+// RFC 0007 Dogfooding: Bit-packed `PhgSelwMeta` (44/64 bits, bit-for-bit identical to `PN_SELW` / `FPHGIDX4` layout!)
+// and Tier-2 Inferred `StructOfArrays` (`PhgTheoremSoA`) over the 8-column `PhgTheoremStore`.
+let [<Literal>] SELW_WIDTH_WORD_MAX = 511
+let [<Literal>] SELW_NIBBLE_MAX = 15
+let [<Literal>] SELW_META_MAX = 255
+let [<Literal>] SELW_PLAN_IDX_MAX = 65535
+let [<Literal>] SELW_RESERVED_MAX = 7
+
+require let phgSelwFieldsValid (wWord: int) (dp: int) (rsn: int) (meta: int) (planIdx1: int) : bool =
+    0 <= wWord && wWord <= SELW_WIDTH_WORD_MAX
+    && 0 <= dp && dp <= SELW_NIBBLE_MAX
+    && 0 <= rsn && rsn <= SELW_NIBBLE_MAX
+    && 0 <= meta && meta <= SELW_META_MAX
+    && 0 <= planIdx1 && planIdx1 <= SELW_PLAN_IDX_MAX
+
+prove let phgSelwBitWidthTotal : int =
+    16 + 8 + 4 + 4 + 3 + 9
+
+prove phg_selw_bitpacked_fits_i64 =
+    ensure (phgSelwBitWidthTotal = 44 && phgSelwBitWidthTotal <= 64)
+
+[<Struct; StructLayout(LayoutKind.BitPacked)>]
+type PhgSelwMeta = {
+    PlanIdx1  : int
+    Meta      : int
+    Reason    : int
+    Plan      : int
+    Reserved  : int
+    WidthWord : int
+} invariant (
+    phgSelwFieldsValid WidthWord Plan Reason Meta PlanIdx1
+    && 0 <= Reserved && Reserved <= SELW_RESERVED_MAX
+)
+
+let packPhgSelwMeta (m: PhgSelwMeta) : int =
+    ensure fun r -> (r &&& SELW_WIDTH_WORD_MAX) = m.WidthWord && ((r >>> 12) &&& SELW_NIBBLE_MAX) = m.Plan && ((r >>> 16) &&& SELW_NIBBLE_MAX) = m.Reason && ((r >>> 20) &&& SELW_META_MAX) = m.Meta && ((r >>> 28) &&& SELW_PLAN_IDX_MAX) = m.PlanIdx1
+    m.WidthWord ||| (m.Plan <<< 12) ||| (m.Reason <<< 16) ||| (m.Meta <<< 20) ||| (m.PlanIdx1 <<< 28)
+
+let unpackPhgSelwMeta (word: int) : PhgSelwMeta =
+    {
+        PlanIdx1  = (word >>> 28) &&& SELW_PLAN_IDX_MAX
+        Meta      = (word >>> 20) &&& SELW_META_MAX
+        Reason    = (word >>> 16) &&& SELW_NIBBLE_MAX
+        Plan      = (word >>> 12) &&& SELW_NIBBLE_MAX
+        Reserved  = (word >>> 9) &&& SELW_RESERVED_MAX
+        WidthWord = word &&& SELW_WIDTH_WORD_MAX
+    }
+
 /// Pure contracted packer for PN_SELW combining existing NTU width word (bits 0..8) with settled dispatch plan (bits 12..43).
 let phgPackSelwDispatch (wWord: int) (dp: int) (rsn: int) (meta: int) (planIdx1: int) : int =
-    require (0 <= wWord && wWord <= 511 && 0 <= dp && dp <= 15 && 0 <= rsn && rsn <= 15 && 0 <= meta && meta <= 255 && 0 <= planIdx1 && planIdx1 <= 65535)
-    ensure fun r -> (r &&& 511) = wWord && (r &&& 255) = (wWord &&& 255) && ((r >>> 12) &&& 15) = dp && ((r >>> 16) &&& 15) = rsn && ((r >>> 20) &&& 255) = meta && ((r >>> 28) &&& 65535) = planIdx1
+    require (phgSelwFieldsValid wWord dp rsn meta planIdx1)
+    ensure fun r -> (r &&& SELW_WIDTH_WORD_MAX) = wWord && (r &&& SELW_META_MAX) = (wWord &&& SELW_META_MAX) && ((r >>> 12) &&& SELW_NIBBLE_MAX) = dp && ((r >>> 16) &&& SELW_NIBBLE_MAX) = rsn && ((r >>> 20) &&& SELW_META_MAX) = meta && ((r >>> 28) &&& SELW_PLAN_IDX_MAX) = planIdx1
     wWord ||| (dp <<< 12) ||| (rsn <<< 16) ||| (meta <<< 20) ||| (planIdx1 <<< 28)
 
+/// RFC 0007 Dogfooding (T06): Tier-2 Inferred `StructOfArrays` (`DisjointColumns`, `CacheLine`-aligned) for PHG nodes.
+/// Split cleanly into 6 hot structural/graph columns (`PhgNodesCoreSoA`) + 6 analysis/range/reachability columns (`PhgNodesAnaSoA`),
+/// both allocated from one contiguous `Arena` in `phgNodesSoaCreate`.
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
+type PhgNodesCoreSoA = {
+    Kind   : View<int>
+    Parent : View<int>
+    Scope  : View<int>
+    RefTgt : View<int>
+    Type   : View<int>
+    Selw   : View<int>
+} invariant (
+    Parent.Length = Kind.Length && Scope.Length = Kind.Length && RefTgt.Length = Kind.Length &&
+    Type.Length = Kind.Length && Selw.Length = Kind.Length &&
+    View.disjoint Kind Parent && View.disjoint Kind Scope && View.disjoint Kind RefTgt &&
+    View.disjoint Kind Type && View.disjoint Kind Selw &&
+    View.disjoint Parent Scope && View.disjoint Parent RefTgt && View.disjoint Parent Type && View.disjoint Parent Selw &&
+    View.disjoint Scope RefTgt && View.disjoint Scope Type && View.disjoint Scope Selw &&
+    View.disjoint RefTgt Type && View.disjoint RefTgt Selw && View.disjoint Type Selw
+)
+
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
+type PhgNodesAnaSoA = {
+    Esc    : View<int>
+    Plc    : View<int>
+    Reach  : View<int>
+    RValid : View<int>
+    RMin   : View<int>
+    RMax   : View<int>
+} invariant (
+    Plc.Length = Esc.Length && Reach.Length = Esc.Length && RValid.Length = Esc.Length &&
+    RMin.Length = Esc.Length && RMax.Length = Esc.Length &&
+    View.disjoint Esc Plc && View.disjoint Esc Reach && View.disjoint Esc RValid &&
+    View.disjoint Esc RMin && View.disjoint Esc RMax &&
+    View.disjoint Plc Reach && View.disjoint Plc RValid && View.disjoint Plc RMin && View.disjoint Plc RMax &&
+    View.disjoint Reach RValid && View.disjoint Reach RMin && View.disjoint Reach RMax &&
+    View.disjoint RValid RMin && View.disjoint RValid RMax && View.disjoint RMin RMax
+)
+
+[<Struct>]
+type PhgNodesSoA = {
+    Core : PhgNodesCoreSoA
+    Ana  : PhgNodesAnaSoA
+}
+
+require let phgNodeSlotValid (ns: PhgNodesSoA) (nid: int) : bool =
+    0 <= nid && nid < ns.Core.Kind.Length && nid < ns.Ana.Esc.Length
+
+let phgNodesSoaCreate (cap: int) : PhgNodesSoA =
+    let n = if cap > 0 then cap else 1
+    let ar = Arena.create ((n + 8) * PN_STRIDE + 16)
+    let c0 : View<int> = Arena.alloc ar n
+    let c1 : View<int> = Arena.alloc ar n
+    let c2 : View<int> = Arena.alloc ar n
+    let c3 : View<int> = Arena.alloc ar n
+    let c4 : View<int> = Arena.alloc ar n
+    let c5 : View<int> = Arena.alloc ar n
+    let a0 : View<int> = Arena.alloc ar n
+    let a1 : View<int> = Arena.alloc ar n
+    let a2 : View<int> = Arena.alloc ar n
+    let a3 : View<int> = Arena.alloc ar n
+    let a4 : View<int> = Arena.alloc ar n
+    let a5 : View<int> = Arena.alloc ar n
+    {
+        Core = { Kind = c0; Parent = c1; Scope = c2; RefTgt = c3; Type = c4; Selw = c5 }
+        Ana  = { Esc = a0; Plc = a1; Reach = a2; RValid = a3; RMin = a4; RMax = a5 }
+    }
+
 /// Pure contracted reader for NTU width bits (bits 0..7) on a PHG node.
-let phgGetWidthBits (phgNodes: int array) (nid: int) : int =
-    ensure fun r -> 0 <= r && r <= 255
-    if nid >= 0 && nid * PN_STRIDE + PN_SELW < phgNodes.Length then
-        phgNodes.[nid * PN_STRIDE + PN_SELW] &&& 255
+let phgGetWidthBits (phgNodes: PhgNodesSoA) (nid: int) : int =
+    ensure fun r -> 0 <= r && r <= SELW_META_MAX
+    if nid >= 0 && nid < phgNodes.Core.Selw.Length then
+        (unpackPhgSelwMeta phgNodes.Core.Selw.[nid]).WidthWord &&& SELW_META_MAX
     else 0
 
 /// Pure contracted reader for full NTU width word (bits 0..8: widthBits | isUnsigned) on a PHG node.
-let phgGetWidthWord (phgNodes: int array) (nid: int) : int =
-    ensure fun r -> 0 <= r && r <= 511
-    if nid >= 0 && nid * PN_STRIDE + PN_SELW < phgNodes.Length then
-        phgNodes.[nid * PN_STRIDE + PN_SELW] &&& 511
+let phgGetWidthWord (phgNodes: PhgNodesSoA) (nid: int) : int =
+    ensure fun r -> 0 <= r && r <= SELW_WIDTH_WORD_MAX
+    if nid >= 0 && nid < phgNodes.Core.Selw.Length then
+        (unpackPhgSelwMeta phgNodes.Core.Selw.[nid]).WidthWord
     else 0
 
 /// Pure contracted reader for settled MatchDispatch / Loop plan (bits 12..15) on a PHG node.
-let phgGetDispatchPlan (phgNodes: int array) (nid: int) : int =
+let phgGetDispatchPlan (phgNodes: PhgNodesSoA) (nid: int) : int =
     ensure fun r -> 0 <= r && r <= 15
-    if nid >= 0 && nid * PN_STRIDE + PN_SELW < phgNodes.Length then
-        (phgNodes.[nid * PN_STRIDE + PN_SELW] >>> 12) &&& 15
-    else DP_NONE
+    if nid >= 0 && nid < phgNodes.Core.Selw.Length then
+        (phgNodes.Core.Selw.[nid] >>> 12) &&& 15
+    else (int DispatchPlanKind.None)
 
 /// Pure contracted reader for settled MatchDispatch / Loop fallback reason (bits 16..19) on a PHG node.
-let phgGetFallbackReason (phgNodes: int array) (nid: int) : int =
+let phgGetFallbackReason (phgNodes: PhgNodesSoA) (nid: int) : int =
     ensure fun r -> 0 <= r && r <= 15
-    if nid >= 0 && nid * PN_STRIDE + PN_SELW < phgNodes.Length then
-        (phgNodes.[nid * PN_STRIDE + PN_SELW] >>> 16) &&& 15
-    else DPR_NONE
+    if nid >= 0 && nid < phgNodes.Core.Selw.Length then
+        (phgNodes.Core.Selw.[nid] >>> 16) &&& 15
+    else (int DispatchFallbackReason.None)
 
 /// Pure contracted reader for settled MatchDispatch metadata byte (bits 20..27) on a PHG node.
-let phgGetDispatchMeta (phgNodes: int array) (nid: int) : int =
+let phgGetDispatchMeta (phgNodes: PhgNodesSoA) (nid: int) : int =
     ensure fun r -> 0 <= r && r <= 255
-    if nid >= 0 && nid * PN_STRIDE + PN_SELW < phgNodes.Length then
-        (phgNodes.[nid * PN_STRIDE + PN_SELW] >>> 20) &&& 255
+    if nid >= 0 && nid < phgNodes.Core.Selw.Length then
+        (phgNodes.Core.Selw.[nid] >>> 20) &&& 255
     else 0
 
 /// Pure contracted reader for 0-based side-table plan slot (`-1` if none or out of range).
-let phgGetPlanSlot (phgNodes: int array) (nid: int) : int =
+let phgGetPlanSlot (phgNodes: PhgNodesSoA) (nid: int) : int =
     ensure fun r -> -1 <= r && r < 65535
-    if nid >= 0 && nid * PN_STRIDE + PN_SELW < phgNodes.Length then
-        ((phgNodes.[nid * PN_STRIDE + PN_SELW] >>> 28) &&& 65535) - 1
+    if nid >= 0 && nid < phgNodes.Core.Selw.Length then
+        ((phgNodes.Core.Selw.[nid] >>> 28) &&& 65535) - 1
     else -1
 
 /// Stamp bit 10 (`1024`, disjoint from width `0..8` and dispatch `12..43`) when a node is nested inside a loop.
-let phgMarkInLoop (phgNodes: int array) (nid: int) : unit =
-    if nid >= 0 && nid * PN_STRIDE + PN_SELW < phgNodes.Length then
-        phgNodes.[nid * PN_STRIDE + PN_SELW] <- phgNodes.[nid * PN_STRIDE + PN_SELW] ||| 1024
+let phgMarkInLoop (phgNodes: PhgNodesSoA) (nid: int) : unit =
+    if nid >= 0 && nid < phgNodes.Core.Selw.Length then
+        phgNodes.Core.Selw.[nid] <- phgNodes.Core.Selw.[nid] ||| 1024
 
 /// Pure reader for bit 10 (`inLoop`) on a PHG node.
-let phgIsInLoop (phgNodes: int array) (nid: int) : bool =
-    if nid >= 0 && nid * PN_STRIDE + PN_SELW < phgNodes.Length then
-        ((phgNodes.[nid * PN_STRIDE + PN_SELW] >>> 10) &&& 1) <> 0
+let phgIsInLoop (phgNodes: PhgNodesSoA) (nid: int) : bool =
+    if nid >= 0 && nid < phgNodes.Core.Selw.Length then
+        ((phgNodes.Core.Selw.[nid] >>> 10) &&& 1) <> 0
     else false
 
 // =========================================================================
@@ -345,49 +490,48 @@ prove phg_du_tag_bytes_policy =
     ensure (phgDuTagBytes 1 = 1 && phgDuTagBytes 256 = 1 && phgDuTagBytes 257 = 2 && phgDuTagBytes 65536 = 2 && phgDuTagBytes 65537 = 4)
 
 /// Pack `exactBits` (`0..64`) into `PN_SELW` bits `44..50` while preserving bits `0..43`.
-let phgSetExactBits (phgNodes: int array) (nid: int) (exactBits: int) : unit =
+let phgSetExactBits (phgNodes: PhgNodesSoA) (nid: int) (exactBits: int) : unit =
     require (0 <= exactBits && exactBits <= 64)
-    if nid >= 0 && nid * PN_STRIDE + PN_SELW < phgNodes.Length then
-        let idx = nid * PN_STRIDE + PN_SELW
+    if nid >= 0 && nid < phgNodes.Core.Selw.Length then
         let clearMask = ~~~(127 <<< 44)
-        phgNodes.[idx] <- (phgNodes.[idx] &&& clearMask) ||| (exactBits <<< 44)
+        phgNodes.Core.Selw.[nid] <- (phgNodes.Core.Selw.[nid] &&& clearMask) ||| (exactBits <<< 44)
 
 /// Pure contracted reader for `exactBits` (`0..64`, bits `44..50`) on a PHG node.
-let phgGetExactBits (phgNodes: int array) (nid: int) : int =
+let phgGetExactBits (phgNodes: PhgNodesSoA) (nid: int) : int =
     ensure fun r -> 0 <= r && r <= 127
-    if nid >= 0 && nid * PN_STRIDE + PN_SELW < phgNodes.Length then
-        (phgNodes.[nid * PN_STRIDE + PN_SELW] >>> 44) &&& 127
+    if nid >= 0 && nid < phgNodes.Core.Selw.Length then
+        (phgNodes.Core.Selw.[nid] >>> 44) &&& 127
     else 0
 
 /// Pure reader for `isUnsigned` (bit 8) on a PHG node.
-let phgIsUnsigned (phgNodes: int array) (nid: int) : bool =
-    if nid >= 0 && nid * PN_STRIDE + PN_SELW < phgNodes.Length then
-        ((phgNodes.[nid * PN_STRIDE + PN_SELW] >>> 8) &&& 1) <> 0
+let phgIsUnsigned (phgNodes: PhgNodesSoA) (nid: int) : bool =
+    if nid >= 0 && nid < phgNodes.Core.Selw.Length then
+        ((phgNodes.Core.Selw.[nid] >>> 8) &&& 1) <> 0
     else false
 
 let phgDispatchPlanName (dp: int) : string =
-    match dp with
-    | DP_BITMASK_O1 -> "bitmask_o1"
-    | DP_SIMD4_EQ -> "simd4_eq"
-    | DP_INDEX_SWITCH -> "index_switch"
-    | DP_LUT_O1 -> "lut_o1"
-    | DP_BRANCHLESS_SELECT -> "branchless_select"
-    | DP_DIRECT_CHAIN -> "direct_chain"
-    | DP_ALLOCA_FALLBACK -> "alloca_fallback"
-    | DP_LOOP_SIMD4 -> "loop_simd4"
-    | DP_LOOP_SCALAR -> "loop_scalar"
+    match toDispatchPlanKind dp with
+    | DispatchPlanKind.BitmaskO1 -> "bitmask_o1"
+    | DispatchPlanKind.Simd4Eq -> "simd4_eq"
+    | DispatchPlanKind.IndexSwitch -> "index_switch"
+    | DispatchPlanKind.LutO1 -> "lut_o1"
+    | DispatchPlanKind.BranchlessSelect -> "branchless_select"
+    | DispatchPlanKind.DirectChain -> "direct_chain"
+    | DispatchPlanKind.AllocaFallback -> "alloca_fallback"
+    | DispatchPlanKind.LoopSimd4 -> "loop_simd4"
+    | DispatchPlanKind.LoopScalar -> "loop_scalar"
     | _ -> "none"
 
 let phgFallbackReasonName (rsn: int) : string =
-    match rsn with
-    | DPR_WHEN_GUARD -> "when guard"
-    | DPR_NON_CONST_PAT -> "non-const pattern"
-    | DPR_SPAN_GT_64 -> "tag span > 64"
-    | DPR_NON_EXHAUSTIVE_TAIL -> "non-exhaustive tail"
-    | DPR_EFFECTFUL_ARM -> "effectful arm"
-    | DPR_DIVERGENT_ARMS -> "divergent match arms"
-    | DPR_LOOP_CARRIED_DEP -> "loop-carried dependency"
-    | DPR_ARM_CNT_LIMIT -> "arm/pool limit"
+    match toFallbackReason rsn with
+    | DispatchFallbackReason.WhenGuard -> "when guard"
+    | DispatchFallbackReason.NonConstPat -> "non-const pattern"
+    | DispatchFallbackReason.SpanGt64 -> "tag span > 64"
+    | DispatchFallbackReason.NonExhaustiveTail -> "non-exhaustive tail"
+    | DispatchFallbackReason.EffectfulArm -> "effectful arm"
+    | DispatchFallbackReason.DivergentArms -> "divergent match arms"
+    | DispatchFallbackReason.LoopCarriedDep -> "loop-carried dependency"
+    | DispatchFallbackReason.ArmCntLimit -> "arm/pool limit"
     | _ -> "none"
 
 // --- Localized Rocq Proofs: Phg.SaturationInvariants (S4 Interval & S5 Escape-to-Placement) ---
@@ -432,7 +576,7 @@ prove rocq_phg_s4_interval_elides_carrier_range_guard (lo: int) (hi: int) (clo: 
 
 // Rocq: Phg.SaturationInvariants.escape_placement_sound [DIRECT]
 prove rocq_phg_escape_placement_sound (e1: int) (e2: int) =
-    require (0 <= e1 && e1 <= e2 && e2 <= 3 && ESC_LOCAL < ESC_RETURN && ESC_RETURN < ESC_GLOBAL && PLC_STACK < PLC_ARENA && PLC_ARENA < PLC_HEAP)
+    require (0 <= e1 && e1 <= e2 && e2 <= 3 && (int EscapeKind.Local) < (int EscapeKind.Return) && (int EscapeKind.Return) < (int EscapeKind.Global) && (int PlacementKind.Stack) < (int PlacementKind.Arena) && (int PlacementKind.Arena) < (int PlacementKind.Heap))
     let p1 = e1
     let p2 = e2
     if e1 >= 2 then
@@ -467,60 +611,15 @@ prove rocq_phg_scope_ancestor_trans (k1: int) (k2: int) (a: int) (b: int) (c: in
 
 // Rocq: Phg.PhgInvariants.region_interval_well_nested [DECIDABLE-MODEL]
 prove rocq_phg_region_interval_well_nested (esc: int) (ka: int) (kc: int) =
-    require (esc = ESC_LOCAL && ka >= 0 && kc >= 0)
-    ensure (esc <> ESC_RETURN && esc <> ESC_GLOBAL && kc + ka >= 0)
+    require (esc = (int EscapeKind.Local) && ka >= 0 && kc >= 0)
+    ensure (esc <> (int EscapeKind.Return) && esc <> (int EscapeKind.Global) && kc + ka >= 0)
 
 // Rocq: Phg.PhgInvariants.postorder_ssa_def_before_use [DIRECT]
 prove rocq_phg_postorder_ssa_def_before_use (sn: int) (p: int) (c: int) =
     require (0 <= c && c < p && p < sn)
     ensure (c < p && c < sn)
 
-// Canonical PhgObligationKind tags (matches Fidelity.PHG.PhgObligationKind)
-let [<Literal>] OB_DIV_NONZERO = 1
-let [<Literal>] OB_ARR_BOUNDS = 2
-let [<Literal>] OB_RANGE_BOUNDS = 3
-let [<Literal>] OB_MATCH_EXHAUSTIVE = 4
-let [<Literal>] OB_REGION_LIFETIME = 5
-let [<Literal>] OB_BITWISE_BOUNDS = 6
-let [<Literal>] OB_REAL_RANGE = 7
-let [<Literal>] OB_CONTRACT_CHECK = 8
-
-// Canonical PhgObligationStatus tags (matches Fidelity.PHG.PhgObligationStatus)
-let [<Literal>] OB_ST_STATIC = 0
-let [<Literal>] OB_ST_PENDING = 1
-let [<Literal>] OB_ST_SOLVER = 2
-let [<Literal>] OB_ST_VIOLATED = 3
-
-// Canonical PhgContractClauseKind tags (RFC 0004 + reserved T3/T4 slots)
-let [<Literal>] CT_REQUIRE = 0
-let [<Literal>] CT_ENSURE = 1
-let [<Literal>] CT_PROVE = 2
-let [<Literal>] CT_CHECK = 3
-let [<Literal>] CT_INVARIANT = 4
-let [<Literal>] CT_DECREASES = 5
-let [<Literal>] CT_RES_THEOREM_DECL = 6
-let [<Literal>] CT_RES_THEOREM_APP = 7
-let [<Literal>] CT_RES_FORALL_QUANT = 8
-let [<Literal>] CT_RES_RELATIONAL_EQ = 9
-let [<Literal>] CT_RES_TRACE_PROP = 10
-let [<Literal>] CT_RES_DIST_BOUND = 11
-let [<Literal>] CT_THEOREM_DECL = 6
-let [<Literal>] CT_THEOREM_APP = 7
-let [<Literal>] CT_FORALL_QUANT = 8
-let [<Literal>] CT_RELATIONAL_EQ = 9
-let [<Literal>] CT_TRACE_PROP = 10
-let [<Literal>] CT_DIST_BOUND = 11
-
-// Canonical PhgContractDischarge tags (RFC 0004 + T3/T4 in-process kernel & product-PHG)
-let [<Literal>] CT_DS_PROVED = 0
-let [<Literal>] CT_DS_DYNAMIC = 1
-let [<Literal>] CT_DS_REFUTED = 2
-let [<Literal>] CT_DS_UNSETTLED = 3
-let [<Literal>] CT_DS_ASSUMED = 4
-let [<Literal>] CT_DS_RES_KERNEL = 5
-let [<Literal>] CT_DS_RES_PRODUCT = 6
-let [<Literal>] CT_DS_KERNEL = 5
-let [<Literal>] CT_DS_PRODUCT = 6
+// Canonical ObligationKind, ObligationStatus, ContractKind, and ContractDischarge enums are defined above.
 
 // --- Localized Rocq Proofs: Phg.PhgInvariants (SMT Elision, Fail-Closed, Tags, Value Restriction, Staged Discharge, Niche, ABI, DTree, Lazy) ---
 
@@ -571,11 +670,11 @@ prove rocq_phg_value_restriction_sound (outerLvl: int) =
 
 // Rocq: Phg.PhgInvariants.staged_discharge_and_exact_reuse_sound [DECIDABLE-MODEL]
 prove rocq_phg_staged_discharge_and_exact_reuse_sound (t1: int) (t2: int) =
-    require (0 <= t1 && t1 <= 2 && 0 <= t2 && t2 <= 2 && CT_DS_PROVED = 0 && CT_DS_REFUTED = 2 && CT_DS_UNSETTLED = 3)
+    require (0 <= t1 && t1 <= 2 && 0 <= t2 && t2 <= 2 && (int ContractDischarge.Proved) = 0 && (int ContractDischarge.Refuted) = 2 && (int ContractDischarge.Unsettled) = 3)
     if t1 = 0 then
-        prove (t1 = CT_DS_PROVED)
+        prove (t1 = (int ContractDischarge.Proved))
     elif t1 = 1 then
-        prove (t1 <> CT_DS_PROVED && t1 <> 2)
+        prove (t1 <> (int ContractDischarge.Proved) && t1 <> 2)
     else
         prove (0 <= t2 && t2 <= 2)
 
@@ -639,7 +738,10 @@ prove rocq_phg_lazy_memo_idempotent (body: int) (k: int) =
 // FPHGIDX4 Schema v2 constants
 let [<Literal>] FPHG4_HEADER_BYTES = 96
 let [<Literal>] FPHG4_SCHEMA_VER = 2
-let [<Literal>] FPHG4_FLAG_CONTRACTS = 1
+
+type Fphg4Flag =
+    | Contracts = 1
+    | ClosedSets = 2
 
 let phg4Align8 (n: int) : int = (n + 7) &&& (~~~7)
 
@@ -762,15 +864,39 @@ let phg4Fnv1a64 (data: int array) (off: int) (len: int) : int =
         i <- i + 1
     h
 
-let phgAddEdge (phgHdr: int array) (phgEdges: int array) (cro: int) (target: int) (srcStart: int) (srcCount: int) : int =
-    let idx = phgHdr.[PHG_EDGE_CNT]
-    let o = idx * 4
-    if o + 4 <= phgEdges.Length then
-        phgEdges.[o] <- cro
-        phgEdges.[o + 1] <- target
-        phgEdges.[o + 2] <- srcStart
-        phgEdges.[o + 3] <- srcCount
-        phgHdr.[PHG_EDGE_CNT] <- idx + 1
+/// RFC 0007 Dogfooding (T05): Tier-2 Inferred `StructOfArrays` (`DisjointColumns`, `CacheLine`-aligned) for PHG hyperedges.
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
+type PhgEdgesSoA = {
+    Cro      : View<int>
+    Target   : View<int>
+    SrcStart : View<int>
+    SrcCount : View<int>
+} invariant (
+    Target.Length = Cro.Length && SrcStart.Length = Cro.Length && SrcCount.Length = Cro.Length &&
+    View.disjoint Cro Target && View.disjoint Cro SrcStart && View.disjoint Cro SrcCount &&
+    View.disjoint Target SrcStart && View.disjoint Target SrcCount && View.disjoint SrcStart SrcCount
+)
+
+require let phgEdgeSlotValid (e: PhgEdgesSoA) (idx: int) : bool =
+    0 <= idx && idx < e.Cro.Length
+
+let phgEdgesSoaCreate (cap: int) : PhgEdgesSoA =
+    let n = if cap > 0 then cap else 1
+    let ar = Arena.create ((n + 8) * 4 + 16)
+    let c0 : View<int> = Arena.alloc ar n
+    let c1 : View<int> = Arena.alloc ar n
+    let c2 : View<int> = Arena.alloc ar n
+    let c3 : View<int> = Arena.alloc ar n
+    { Cro = c0; Target = c1; SrcStart = c2; SrcCount = c3 }
+
+let phgAddEdge (phgHdr: int array) (phgEdges: PhgEdgesSoA) (cro: int) (target: int) (srcStart: int) (srcCount: int) : int =
+    let idx = phgHdr.[(phgHdrSlot PhgHdrSlot.EdgeCnt)]
+    check (phgEdgeSlotValid phgEdges idx) then
+        phgEdges.Cro.[idx] <- cro
+        phgEdges.Target.[idx] <- target
+        phgEdges.SrcStart.[idx] <- srcStart
+        phgEdges.SrcCount.[idx] <- srcCount
+        phgHdr.[(phgHdrSlot PhgHdrSlot.EdgeCnt)] <- idx + 1
         idx
     else -1
 
@@ -807,44 +933,108 @@ prove rocq_phg_monotone_baker_append_wf (sn: int) (k: int) (j: int) (origJ: int)
     let src = sn + j
     ensure (origJ < sn && sn <= src && src < sn + k)
 
-let phgAddObligation (phgHdr: int array) (phgObs: int array) (siteNodeId: int) (kind: int) (status: int) (lo: int) (hi: int) (auxBits: int) : int =
-    let idx = phgHdr.[PHG_OB_CNT]
-    let o = idx * 6
-    if o + 6 <= phgObs.Length then
-        phgObs.[o] <- siteNodeId
-        phgObs.[o + 1] <- kind
-        phgObs.[o + 2] <- status
-        phgObs.[o + 3] <- lo
-        phgObs.[o + 4] <- hi
-        phgObs.[o + 5] <- auxBits
-        phgHdr.[PHG_OB_CNT] <- idx + 1
+/// RFC 0007 Dogfooding (T03): Tier-2 Inferred `StructOfArrays` (`DisjointColumns`, `CacheLine`-aligned) for PHG obligations.
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
+type PhgObsSoA = {
+    Site   : View<int>
+    Kind   : View<int>
+    Status : View<int>
+    Lo     : View<int>
+    Hi     : View<int>
+    Aux    : View<int>
+} invariant (
+    Kind.Length = Site.Length && Status.Length = Site.Length && Lo.Length = Site.Length &&
+    Hi.Length = Site.Length && Aux.Length = Site.Length &&
+    View.disjoint Site Kind && View.disjoint Site Status && View.disjoint Site Lo &&
+    View.disjoint Site Hi && View.disjoint Site Aux &&
+    View.disjoint Kind Status && View.disjoint Kind Lo && View.disjoint Kind Hi && View.disjoint Kind Aux &&
+    View.disjoint Status Lo && View.disjoint Status Hi && View.disjoint Status Aux &&
+    View.disjoint Lo Hi && View.disjoint Lo Aux && View.disjoint Hi Aux
+)
+
+require let phgObsSlotValid (o: PhgObsSoA) (idx: int) : bool =
+    0 <= idx && idx < o.Site.Length
+
+let phgObsSoaCreate (cap: int) : PhgObsSoA =
+    let n = if cap > 0 then cap else 1
+    let ar = Arena.create ((n + 8) * 6 + 16)
+    let c0 : View<int> = Arena.alloc ar n
+    let c1 : View<int> = Arena.alloc ar n
+    let c2 : View<int> = Arena.alloc ar n
+    let c3 : View<int> = Arena.alloc ar n
+    let c4 : View<int> = Arena.alloc ar n
+    let c5 : View<int> = Arena.alloc ar n
+    { Site = c0; Kind = c1; Status = c2; Lo = c3; Hi = c4; Aux = c5 }
+
+/// RFC 0007 Dogfooding (T04): Tier-2 Inferred `StructOfArrays` (`DisjointColumns`, `CacheLine`-aligned) for PHG contracts.
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
+type PhgCtsSoA = {
+    Owner  : View<int>
+    Clause : View<int>
+    Pred   : View<int>
+    Else   : View<int>
+    Packed : View<int>
+    Aux    : View<int>
+} invariant (
+    Clause.Length = Owner.Length && Pred.Length = Owner.Length && Else.Length = Owner.Length &&
+    Packed.Length = Owner.Length && Aux.Length = Owner.Length &&
+    View.disjoint Owner Clause && View.disjoint Owner Pred && View.disjoint Owner Else &&
+    View.disjoint Owner Packed && View.disjoint Owner Aux &&
+    View.disjoint Clause Pred && View.disjoint Clause Else && View.disjoint Clause Packed && View.disjoint Clause Aux &&
+    View.disjoint Pred Else && View.disjoint Pred Packed && View.disjoint Pred Aux &&
+    View.disjoint Else Packed && View.disjoint Else Aux && View.disjoint Packed Aux
+)
+
+require let phgCtsSlotValid (c: PhgCtsSoA) (idx: int) : bool =
+    0 <= idx && idx < c.Owner.Length
+
+let phgCtsSoaCreate (cap: int) : PhgCtsSoA =
+    let n = if cap > 0 then cap else 1
+    let ar = Arena.create ((n + 8) * 6 + 16)
+    let c0 : View<int> = Arena.alloc ar n
+    let c1 : View<int> = Arena.alloc ar n
+    let c2 : View<int> = Arena.alloc ar n
+    let c3 : View<int> = Arena.alloc ar n
+    let c4 : View<int> = Arena.alloc ar n
+    let c5 : View<int> = Arena.alloc ar n
+    { Owner = c0; Clause = c1; Pred = c2; Else = c3; Packed = c4; Aux = c5 }
+
+let phgAddObligation (phgHdr: int array) (phgObs: PhgObsSoA) (siteNodeId: int) (kind: int) (status: int) (lo: int) (hi: int) (auxBits: int) : int =
+    let idx = phgHdr.[(phgHdrSlot PhgHdrSlot.ObCnt)]
+    check (phgObsSlotValid phgObs idx) then
+        phgObs.Site.[idx] <- siteNodeId
+        phgObs.Kind.[idx] <- kind
+        phgObs.Status.[idx] <- status
+        phgObs.Lo.[idx] <- lo
+        phgObs.Hi.[idx] <- hi
+        phgObs.Aux.[idx] <- auxBits
+        phgHdr.[(phgHdrSlot PhgHdrSlot.ObCnt)] <- idx + 1
         idx
     else -1
 
-let phgSetObligationStatus (phgHdr: int array) (phgObs: int array) (idx: int) (newStatus: int) : unit =
-    if idx >= 0 && idx < phgHdr.[PHG_OB_CNT] then
-        phgObs.[idx * 6 + 2] <- newStatus
+let phgSetObligationStatus (phgHdr: int array) (phgObs: PhgObsSoA) (idx: int) (newStatus: int) : unit =
+    if idx >= 0 && idx < phgHdr.[(phgHdrSlot PhgHdrSlot.ObCnt)] && idx < phgObs.Status.Length then
+        phgObs.Status.[idx] <- newStatus
 
 let [<Literal>] CT_STRIDE = 6
 
-let phgAddContract (phgHdr: int array) (phgCts: int array) (ownerId: int) (clauseId: int) (predId: int) (elseId: int) (clauseKind: int) (discharge: int) (flags: int) (auxId: int) : int =
-    let idx = phgHdr.[PHG_CT_CNT]
-    let o = idx * CT_STRIDE
-    if o + CT_STRIDE <= phgCts.Length then
-        phgCts.[o] <- ownerId
-        phgCts.[o + 1] <- clauseId
-        phgCts.[o + 2] <- predId
-        phgCts.[o + 3] <- elseId
-        phgCts.[o + 4] <- (clauseKind &&& 255) ||| ((discharge &&& 255) <<< 8) ||| ((flags &&& 255) <<< 16)
-        phgCts.[o + 5] <- auxId
-        phgHdr.[PHG_CT_CNT] <- idx + 1
+let phgAddContract (phgHdr: int array) (phgCts: PhgCtsSoA) (ownerId: int) (clauseId: int) (predId: int) (elseId: int) (clauseKind: int) (discharge: int) (flags: int) (auxId: int) : int =
+    let idx = phgHdr.[(phgHdrSlot PhgHdrSlot.CtCnt)]
+    check (phgCtsSlotValid phgCts idx) then
+        phgCts.Owner.[idx] <- ownerId
+        phgCts.Clause.[idx] <- clauseId
+        phgCts.Pred.[idx] <- predId
+        phgCts.Else.[idx] <- elseId
+        phgCts.Packed.[idx] <- (clauseKind &&& 255) ||| ((discharge &&& 255) <<< 8) ||| ((flags &&& 255) <<< 16)
+        phgCts.Aux.[idx] <- auxId
+        phgHdr.[(phgHdrSlot PhgHdrSlot.CtCnt)] <- idx + 1
         idx
     else -1
 
-let phgContractOwner (phgCts: int array) (idx: int) : int = phgCts.[idx * CT_STRIDE]
-let phgContractSite (phgCts: int array) (idx: int) : int = phgCts.[idx * CT_STRIDE + 1]
-let phgContractKind (phgCts: int array) (idx: int) : int = phgCts.[idx * CT_STRIDE + 4] &&& 255
-let phgContractDischarge (phgCts: int array) (idx: int) : int = (phgCts.[idx * CT_STRIDE + 4] >>> 8) &&& 255
+let phgContractOwner (phgCts: PhgCtsSoA) (idx: int) : int = phgCts.Owner.[idx]
+let phgContractSite (phgCts: PhgCtsSoA) (idx: int) : int = phgCts.Clause.[idx]
+let phgContractKind (phgCts: PhgCtsSoA) (idx: int) : int = phgCts.Packed.[idx] &&& 255
+let phgContractDischarge (phgCts: PhgCtsSoA) (idx: int) : int = (phgCts.Packed.[idx] >>> 8) &&& 255
 
 // Compile-time theorem directly beside contract bit-packing (inlined from Rocq `PhgRevisionBinary.v`; zero runtime MLIR ops).
 prove phgContractPackRoundtrip (clauseKind: int) (discharge: int) (flags: int) =
@@ -910,6 +1100,184 @@ let phgBitsetAnd4 (dst: int array) (src: int array) (wordCount: int) : unit =
     while w < wordCount && w < dst.Length && w < src.Length do
         dst.[w] <- dst.[w] &&& src.[w]
         w <- w + 1
+
+/// 4-wide vectorized bitset copy (`dst := src`).
+let phgBitsetCopy (dst: int array) (src: int array) (wordCount: int) : unit =
+    require (wordCount >= 0)
+    let mutable w = 0
+    while w + 4 <= wordCount && w + 4 <= dst.Length && w + 4 <= src.Length do
+        dst.[w] <- src.[w]
+        dst.[w + 1] <- src.[w + 1]
+        dst.[w + 2] <- src.[w + 2]
+        dst.[w + 3] <- src.[w + 3]
+        w <- w + 4
+    while w < wordCount && w < dst.Length && w < src.Length do
+        dst.[w] <- src.[w]
+        w <- w + 1
+
+/// 4-wide vectorized bitset difference (`dst &= ~src`, optionally accelerated by `Simd.andNot4`).
+let phgBitsetAndNot4 (dst: int array) (src: int array) (wordCount: int) : unit =
+    require (wordCount >= 0)
+    let mutable w = 0
+    while w + 4 <= wordCount && w + 4 <= dst.Length && w + 4 <= src.Length do
+        dst.[w] <- dst.[w] &&& (~~~src.[w])
+        dst.[w + 1] <- dst.[w + 1] &&& (~~~src.[w + 1])
+        dst.[w + 2] <- dst.[w + 2] &&& (~~~src.[w + 2])
+        dst.[w + 3] <- dst.[w + 3] &&& (~~~src.[w + 3])
+        w <- w + 4
+    while w < wordCount && w < dst.Length && w < src.Length do
+        dst.[w] <- dst.[w] &&& (~~~src.[w])
+        w <- w + 1
+
+/// Whole-bitset non-zero test scanning 4-word (256-bit) blocks via `Simd.anyNonZero4`.
+let phgBitsetAnyNonZero4 (bits: int array) (wordCount: int) : bool =
+    require (wordCount >= 0)
+    let mutable w = 0
+    let mutable found = false
+    while not found && w + 4 <= wordCount && w + 4 <= bits.Length do
+        if Simd.anyNonZero4 bits w <> 0 then found <- true
+        w <- w + 4
+    while not found && w < wordCount && w < bits.Length do
+        if bits.[w] <> 0 then found <- true
+        w <- w + 1
+    found
+
+/// Zero a 4-word-aligned ephemeral scratch bitset buffer (released at rest per EDITOR-PLAIN-SNAPSHOT).
+let phgCsZeroBitset (bits: int array) (wordCount: int) : unit =
+    require (wordCount >= 0)
+    let mutable w = 0
+    while w + 4 <= wordCount && w + 4 <= bits.Length do
+        bits.[w] <- 0
+        bits.[w + 1] <- 0
+        bits.[w + 2] <- 0
+        bits.[w + 3] <- 0
+        w <- w + 4
+    while w < wordCount && w < bits.Length do
+        bits.[w] <- 0
+        w <- w + 1
+
+/// Extract the lowest set bit index via 4-word `Simd.anyNonZero4` block skip + `Bits.ctz`, or -1 if empty.
+let phgCsFirstSetBit (bits: int array) (wordCount: int) : int =
+    require (wordCount >= 0)
+    let mutable w = 0
+    let mutable res = -1
+    while res < 0 && w + 4 <= wordCount && w + 4 <= bits.Length do
+        if Simd.anyNonZero4 bits w <> 0 then
+            if bits.[w] <> 0 then res <- (w <<< 6) + Bits.ctz bits.[w]
+            elif bits.[w + 1] <> 0 then res <- ((w + 1) <<< 6) + Bits.ctz bits.[w + 1]
+            elif bits.[w + 2] <> 0 then res <- ((w + 2) <<< 6) + Bits.ctz bits.[w + 2]
+            elif bits.[w + 3] <> 0 then res <- ((w + 3) <<< 6) + Bits.ctz bits.[w + 3]
+        w <- w + 4
+    while res < 0 && w < wordCount && w < bits.Length do
+        if bits.[w] <> 0 then res <- (w <<< 6) + Bits.ctz bits.[w]
+        w <- w + 1
+    res
+
+/// Vectorized closed-set entailment (`s1 ⊆ s2`) using ephemeral `scratch` (`wc % 4 = 0`).
+let phgCsEntails (s1: int array) (s2: int array) (scratch: int array) (wordCount: int) : bool =
+    require (wordCount >= 0 && wordCount <= s1.Length && wordCount <= s2.Length && wordCount <= scratch.Length)
+    phgBitsetCopy scratch s1 wordCount
+    phgBitsetAndNot4 scratch s2 wordCount
+    not (phgBitsetAnyNonZero4 scratch wordCount)
+
+/// Vectorized closed-set meet (`dst := s1 ∩ s2`). Returns 0 if empty, 1 if singleton, 2 if multi-member.
+let phgCsMeet (dst: int array) (s1: int array) (s2: int array) (wordCount: int) : int =
+    require (wordCount >= 0 && wordCount <= dst.Length && wordCount <= s1.Length && wordCount <= s2.Length)
+    phgBitsetCopy dst s1 wordCount
+    phgBitsetAnd4 dst s2 wordCount
+    if not (phgBitsetAnyNonZero4 dst wordCount) then 0
+    elif phgBitsetPopcount dst wordCount = 1 then 1
+    else 2
+
+// Immutable Columnar SoA PhgClosedSetStore universe layout (zero scalar enumeration).
+// `csUnivCol` holds 4 contiguous columns of CS_UNIV_CAP (256) ints:
+//   col 0 (0..255): canonical fully-qualified nominal type hash (4-wide `Simd.matchEq4` lookup!)
+//   col 1 (256..511): rigid-outer parameter bitmap
+//   col 2 (512..767): type constructor arity / resolved NTU type tag
+//   col 3 (768..1023): structural fingerprint
+let [<Literal>] CS_UNIV_CAP = 256
+let [<Literal>] CS_UNIV_WORDS = 4
+let [<Literal>] CS_UNIV_STORE_LEN = 1024
+
+type CsUnivCol =
+    | Hash = 0
+    | Outer = 256
+    | Ty = 512
+    | Fp = 768
+
+let csUnivColBase (col: CsUnivCol) : int =
+    require (int col >= 0 && int col + CS_UNIV_CAP <= CS_UNIV_STORE_LEN)
+    ensure fun r -> r >= 0 && r + CS_UNIV_CAP <= CS_UNIV_STORE_LEN && r = int col
+    int col
+
+prove phg_cs_univ_layout_in_bounds =
+    ensure (CS_UNIV_WORDS = 4 && CS_UNIV_WORDS * 64 = CS_UNIV_CAP && int CsUnivCol.Fp + CS_UNIV_CAP = CS_UNIV_STORE_LEN)
+
+/// RFC 0007 Dogfooding (T02): Tier-2 Inferred `StructOfArrays` (`DisjointColumns`, `CacheLine`-aligned) for the closed-set universe table.
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
+type PhgCsUnivSoA = {
+    Hash  : View<int>
+    Outer : View<int>
+    Ty    : View<int>
+    Fp    : View<int>
+} invariant (
+    Outer.Length = Hash.Length && Ty.Length = Hash.Length && Fp.Length = Hash.Length &&
+    View.disjoint Hash Outer && View.disjoint Hash Ty && View.disjoint Hash Fp &&
+    View.disjoint Outer Ty && View.disjoint Outer Fp && View.disjoint Ty Fp
+)
+
+require let csUnivSlotValid (u: PhgCsUnivSoA) (idx: int) : bool =
+    0 <= idx && idx < u.Hash.Length
+
+/// Allocate an `Arena`-backed Tier-2 `PhgCsUnivSoA` (4 disjoint `CacheLine`-aligned columns of length `CS_UNIV_CAP`).
+let phgCsUnivSoaCreate (arena: Arena) : PhgCsUnivSoA =
+    ensure fun r -> r.Hash.Length = CS_UNIV_CAP
+    let c0 : View<int> = Arena.alloc arena CS_UNIV_CAP
+    let c1 : View<int> = Arena.alloc arena CS_UNIV_CAP
+    let c2 : View<int> = Arena.alloc arena CS_UNIV_CAP
+    let c3 : View<int> = Arena.alloc arena CS_UNIV_CAP
+    { Hash = c0; Outer = c1; Ty = c2; Fp = c3 }
+
+/// 4-wide SIMD lookup of a member by `(canonHash, resolvedTy)` in `PhgCsUnivSoA`; returns index or -1.
+let phgCsUnivFind (u: PhgCsUnivSoA) (univCnt: int) (canonHash: int) (resolvedTy: int) : int =
+    require (univCnt >= 0 && univCnt <= u.Hash.Length)
+    let mutable found = -1
+    let mutable i = 0
+    while found < 0 && i + 4 <= univCnt do
+        invariant (0 <= i && i <= univCnt)
+        decreases (univCnt - i)
+        let mutable m = Simd.matchEq4 u.Hash i canonHash
+        while m <> 0 && found < 0 do
+            let lane = Bits.ctz m
+            if lane >= 0 && lane < 4 then
+                let idx = i + lane
+                if u.Ty.[idx] = resolvedTy then found <- idx
+            m <- m &&& (m - 1)
+        i <- i + 4
+    while found < 0 && i < univCnt do
+        invariant (0 <= i && i <= univCnt)
+        decreases (univCnt - i)
+        if u.Hash.[i] = canonHash && u.Ty.[i] = resolvedTy then found <- i
+        i <- i + 1
+    found
+
+/// Intern a canonical member into `PhgCsUnivSoA` (appending monotonically; returns -1 on capacity overflow -> CCS8514).
+let phgCsUnivIntern (u: PhgCsUnivSoA) (univCntBox: int array) (canonHash: int) (outerBits: int) (resolvedTy: int) (structFp: int) : int =
+    require (univCntBox.Length >= 1)
+    let cnt = univCntBox.[0]
+    if cnt < 0 || cnt > u.Hash.Length then -1
+    else
+        let existing = phgCsUnivFind u cnt canonHash resolvedTy
+        if existing >= 0 then existing
+        else
+            check (csUnivSlotValid u cnt) then
+                u.Hash.[cnt] <- canonHash
+                u.Outer.[cnt] <- outerBits
+                u.Ty.[cnt] <- resolvedTy
+                u.Fp.[cnt] <- structFp
+                univCntBox.[0] <- cnt + 1
+                cnt
+            else -1
 
 /// Vectorized bitset popcount: skips 256-bit zero blocks with `Simd.anyNonZero4` and counts via `Bits.popcount`.
 let phgBitsetPopcount (bits: int array) (wordCount: int) : int =
@@ -1010,34 +1378,37 @@ prove rocq_phg_reachable_closure_emission_closed (sn: int) (u: int) (v: int) (re
     require (0 <= u && u < sn && reachU = 1 && 0 <= v && v < sn && reachV = 1)
     ensure (0 <= v && v < sn && reachV = 1)
 
-let phgRecountObligations (phgHdr: int array) (phgObs: int array) : unit =
-    let cnt = phgHdr.[PHG_OB_CNT]
+let phgRecountObligations (phgHdr: int array) (phgObs: PhgObsSoA) : unit =
+    let rawCnt = phgHdr.[(phgHdrSlot PhgHdrSlot.ObCnt)]
+    let cnt = if rawCnt <= 0 then 0 elif rawCnt <= phgObs.Status.Length then rawCnt else phgObs.Status.Length
     let mutable s0 = 0
     let mutable s1 = 0
     let mutable s2 = 0
     let mutable s3 = 0
     let mutable i = 0
     while i < cnt do
-        match phgObs.[i * 6 + 2] with
-        | OB_ST_STATIC -> s0 <- s0 + 1
-        | OB_ST_PENDING -> s1 <- s1 + 1
-        | OB_ST_SOLVER -> s2 <- s2 + 1
-        | OB_ST_VIOLATED -> s3 <- s3 + 1
+        invariant (0 <= i && i <= cnt)
+        decreases (cnt - i)
+        match toObligationStatus phgObs.Status.[i] with
+        | ObligationStatus.Static -> s0 <- s0 + 1
+        | ObligationStatus.Pending -> s1 <- s1 + 1
+        | ObligationStatus.Solver -> s2 <- s2 + 1
+        | ObligationStatus.Violated -> s3 <- s3 + 1
         | _ -> ()
         i <- i + 1
-    phgHdr.[PHG_OB_STATIC] <- s0
-    phgHdr.[PHG_OB_PENDING] <- s1
-    phgHdr.[PHG_OB_SOLVER] <- s2
-    phgHdr.[PHG_OB_VIOLATED] <- s3
+    phgHdr.[(phgHdrSlot PhgHdrSlot.ObStatic)] <- s0
+    phgHdr.[(phgHdrSlot PhgHdrSlot.ObPending)] <- s1
+    phgHdr.[(phgHdrSlot PhgHdrSlot.ObSolver)] <- s2
+    phgHdr.[(phgHdrSlot PhgHdrSlot.ObViolated)] <- s3
 
 /// Compute exact byte length of the FPHGIDX4 Schema v2 binary image (bit-for-bit aligned with `PhgRevisionBinary`).
 let fphg4RequiredBytes (phgHdr: int array) : int =
-    let n = phgHdr.[PHG_NODE_CNT]
+    let n = phgHdr.[(phgHdrSlot PhgHdrSlot.NodeCnt)]
     let wc = (n + 63) / 64
-    let ec = phgHdr.[PHG_EDGE_CNT]
-    let sb = phgHdr.[PHG_STR_BYTES]
-    let obc = phgHdr.[PHG_OB_CNT]
-    let ctc = phgHdr.[PHG_CT_CNT]
+    let ec = phgHdr.[(phgHdrSlot PhgHdrSlot.EdgeCnt)]
+    let sb = phgHdr.[(phgHdrSlot PhgHdrSlot.StrBytes)]
+    let obc = phgHdr.[(phgHdrSlot PhgHdrSlot.ObCnt)]
+    let ctc = phgHdr.[(phgHdrSlot PhgHdrSlot.CtCnt)]
     FPHG4_HEADER_BYTES
     + phg4Align8 n          // NodeKind
     + phg4Align8 (n * 4)    // Parent
@@ -1059,55 +1430,57 @@ let fphg4RequiredBytes (phgHdr: int array) : int =
     + phg4Align8 (ctc * 24) // Contracts (Schema v2)
 
 /// Encode full SoA PHG Revision into an FPHGIDX4 Schema v2 byte buffer (returns total bytes written).
-let encodeFphgIdx4 (phgHdr: int array) (phgNodes: int array) (phgEdges: int array) (phgObs: int array) (phgCts: int array) (strBuf: int array) (dest: int array) : int =
-    let n = phgHdr.[PHG_NODE_CNT]
+let encodeFphgIdx4 (phgHdr: int array) (phgNodes: PhgNodesSoA) (phgEdges: PhgEdgesSoA) (phgObs: PhgObsSoA) (phgCts: PhgCtsSoA) (strBuf: int array) (dest: int array) : int =
+    let n = phgHdr.[(phgHdrSlot PhgHdrSlot.NodeCnt)]
+    let nCore = if n <= 0 then 0 elif n <= phgNodes.Core.Kind.Length then n else phgNodes.Core.Kind.Length
+    let nAna = if n <= 0 then 0 elif n <= phgNodes.Ana.Esc.Length then n else phgNodes.Ana.Esc.Length
     let wc = (n + 63) / 64
-    let ec = phgHdr.[PHG_EDGE_CNT]
-    let sb = phgHdr.[PHG_STR_BYTES]
-    let obc = phgHdr.[PHG_OB_CNT]
-    let ctc = phgHdr.[PHG_CT_CNT]
+    let ec = phgHdr.[(phgHdrSlot PhgHdrSlot.EdgeCnt)]
+    let sb = phgHdr.[(phgHdrSlot PhgHdrSlot.StrBytes)]
+    let obc = phgHdr.[(phgHdrSlot PhgHdrSlot.ObCnt)]
+    let ctc = phgHdr.[(phgHdrSlot PhgHdrSlot.CtCnt)]
     let total = fphg4RequiredBytes phgHdr
     let mutable off = FPHG4_HEADER_BYTES
 
     // 1. NodeKind (n bytes, aligned 8)
     let mutable i = 0
-    while i < n do
-        dest.[off + i] <- phgNodes.[i * PN_STRIDE + PN_KIND] &&& 255
+    while i < nCore do
+        dest.[off + i] <- phgNodes.Core.Kind.[i] &&& 255
         i <- i + 1
     off <- off + phg4Align8 n
 
     // 2. Parent (n * 4)
     i <- 0
-    while i < n do
-        phg4WriteI32LE dest (off + i * 4) phgNodes.[i * PN_STRIDE + PN_PARENT]
+    while i < nCore do
+        phg4WriteI32LE dest (off + i * 4) phgNodes.Core.Parent.[i]
         i <- i + 1
     off <- off + phg4Align8 (n * 4)
 
     // 3. ScopeOwner (n * 4)
     i <- 0
-    while i < n do
-        phg4WriteI32LE dest (off + i * 4) phgNodes.[i * PN_STRIDE + PN_SCOPE]
+    while i < nCore do
+        phg4WriteI32LE dest (off + i * 4) phgNodes.Core.Scope.[i]
         i <- i + 1
     off <- off + phg4Align8 (n * 4)
 
     // 4. RefTarget (n * 4)
     i <- 0
-    while i < n do
-        phg4WriteI32LE dest (off + i * 4) phgNodes.[i * PN_STRIDE + PN_REFTGT]
+    while i < nCore do
+        phg4WriteI32LE dest (off + i * 4) phgNodes.Core.RefTgt.[i]
         i <- i + 1
     off <- off + phg4Align8 (n * 4)
 
     // 5. NodeType (n * 4)
     i <- 0
-    while i < n do
-        phg4WriteI32LE dest (off + i * 4) phgNodes.[i * PN_STRIDE + PN_TYPE]
+    while i < nCore do
+        phg4WriteI32LE dest (off + i * 4) phgNodes.Core.Type.[i]
         i <- i + 1
     off <- off + phg4Align8 (n * 4)
 
     // 6. EscapeClass (n bytes)
     i <- 0
-    while i < n do
-        dest.[off + i] <- phgNodes.[i * PN_STRIDE + PN_ESC] &&& 255
+    while i < nAna do
+        dest.[off + i] <- phgNodes.Ana.Esc.[i] &&& 255
         i <- i + 1
     off <- off + phg4Align8 n
 
@@ -1116,8 +1489,8 @@ let encodeFphgIdx4 (phgHdr: int array) (phgNodes: int array) (phgEdges: int arra
 
     // 8. Placement (n bytes)
     i <- 0
-    while i < n do
-        dest.[off + i] <- phgNodes.[i * PN_STRIDE + PN_PLC] &&& 255
+    while i < nAna do
+        dest.[off + i] <- phgNodes.Ana.Plc.[i] &&& 255
         i <- i + 1
     off <- off + phg4Align8 n
 
@@ -1131,7 +1504,7 @@ let encodeFphgIdx4 (phgHdr: int array) (phgNodes: int array) (phgEdges: int arra
         let mutable bit = 0
         while bit < 64 do
             let ni = wIdx * 64 + bit
-            if ni < n && phgNodes.[ni * PN_STRIDE + PN_REACH] <> 0 then
+            if ni < nAna && phgNodes.Ana.Reach.[ni] <> 0 then
                 word <- word ||| (1 <<< bit)
             bit <- bit + 1
         phg4WriteI64LE dest (off + wIdx * 8) word
@@ -1145,7 +1518,7 @@ let encodeFphgIdx4 (phgHdr: int array) (phgNodes: int array) (phgEdges: int arra
         let mutable bit = 0
         while bit < 64 do
             let ni = wIdx * 64 + bit
-            if ni < n && phgNodes.[ni * PN_STRIDE + PN_RVALID] <> 0 then
+            if ni < nAna && phgNodes.Ana.RValid.[ni] <> 0 then
                 word <- word ||| (1 <<< bit)
             bit <- bit + 1
         phg4WriteI64LE dest (off + wIdx * 8) word
@@ -1166,14 +1539,16 @@ let encodeFphgIdx4 (phgHdr: int array) (phgNodes: int array) (phgEdges: int arra
     off <- off + phg4Align8 (n * 4)
 
     // 15. Edges (ec * 16 bytes)
+    let ecSafe = if ec <= 0 then 0 elif ec <= phgEdges.Cro.Length then ec else phgEdges.Cro.Length
     i <- 0
-    while i < ec do
-        let eo = i * 4
+    while i < ecSafe do
+        invariant (0 <= i && i <= ecSafe)
+        decreases (ecSafe - i)
         let bo = off + i * 16
-        phg4WriteI32LE dest bo phgEdges.[eo]
-        phg4WriteI32LE dest (bo + 4) phgEdges.[eo + 1]
-        phg4WriteI32LE dest (bo + 8) phgEdges.[eo + 2]
-        phg4WriteI32LE dest (bo + 12) phgEdges.[eo + 3]
+        phg4WriteI32LE dest bo phgEdges.Cro.[i]
+        phg4WriteI32LE dest (bo + 4) phgEdges.Target.[i]
+        phg4WriteI32LE dest (bo + 8) phgEdges.SrcStart.[i]
+        phg4WriteI32LE dest (bo + 12) phgEdges.SrcCount.[i]
         i <- i + 1
     off <- off + ec * 16
 
@@ -1187,37 +1562,42 @@ let encodeFphgIdx4 (phgHdr: int array) (phgNodes: int array) (phgEdges: int arra
 
     // 22..31. ClosureLayouts .. CollectionOps (all 0 counts)
     // 32. Obligations (obc * 32 bytes: Lo(8), Hi(8), Id(4), Site(4), KindStatus(4), Aux(4))
+    let obcSafe = if obc <= 0 then 0 elif obc <= phgObs.Site.Length then obc else phgObs.Site.Length
     i <- 0
-    while i < obc do
-        let oo = i * 6
+    while i < obcSafe do
+        invariant (0 <= i && i <= obcSafe)
+        decreases (obcSafe - i)
         let bo = off + i * 32
-        phg4WriteI64LE dest bo phgObs.[oo + 3]
-        phg4WriteI64LE dest (bo + 8) phgObs.[oo + 4]
+        phg4WriteI64LE dest bo phgObs.Lo.[i]
+        phg4WriteI64LE dest (bo + 8) phgObs.Hi.[i]
         phg4WriteI32LE dest (bo + 16) i
-        phg4WriteI32LE dest (bo + 20) phgObs.[oo]
-        let ks = (phgObs.[oo + 1] &&& 255) ||| ((phgObs.[oo + 2] &&& 255) <<< 8)
+        phg4WriteI32LE dest (bo + 20) phgObs.Site.[i]
+        let ks = (phgObs.Kind.[i] &&& 255) ||| ((phgObs.Status.[i] &&& 255) <<< 8)
         phg4WriteI32LE dest (bo + 24) ks
-        phg4WriteI32LE dest (bo + 28) phgObs.[oo + 5]
+        phg4WriteI32LE dest (bo + 28) phgObs.Aux.[i]
         i <- i + 1
     off <- off + phg4Align8 (obc * 32)
 
     // 33. Contracts (ctc * 24 bytes: Owner(4), Clause(4), Pred(4), Else(4), KindStatusFlags(4), Aux(4))
+    let ctcSafe = if ctc <= 0 then 0 elif ctc <= phgCts.Owner.Length then ctc else phgCts.Owner.Length
     i <- 0
-    while i < ctc do
-        let co = i * 6
+    while i < ctcSafe do
+        invariant (0 <= i && i <= ctcSafe)
+        decreases (ctcSafe - i)
         let bo = off + i * 24
-        phg4WriteI32LE dest bo phgCts.[co]
-        phg4WriteI32LE dest (bo + 4) phgCts.[co + 1]
-        phg4WriteI32LE dest (bo + 8) phgCts.[co + 2]
-        phg4WriteI32LE dest (bo + 12) phgCts.[co + 3]
-        phg4WriteI32LE dest (bo + 16) phgCts.[co + 4]
-        phg4WriteI32LE dest (bo + 20) phgCts.[co + 5]
+        phg4WriteI32LE dest bo phgCts.Owner.[i]
+        phg4WriteI32LE dest (bo + 4) phgCts.Clause.[i]
+        phg4WriteI32LE dest (bo + 8) phgCts.Pred.[i]
+        phg4WriteI32LE dest (bo + 12) phgCts.Else.[i]
+        phg4WriteI32LE dest (bo + 16) phgCts.Packed.[i]
+        phg4WriteI32LE dest (bo + 20) phgCts.Aux.[i]
         i <- i + 1
     off <- off + phg4Align8 (ctc * 24)
 
     // Compute FNV-1a 64-bit checksum over payload [96 .. total)
     let checksum = phg4Fnv1a64 dest FPHG4_HEADER_BYTES (total - FPHG4_HEADER_BYTES)
-    let featureFlags = if ctc > 0 then FPHG4_FLAG_CONTRACTS else 0
+    let hasCs = if phgHdr.[(phgHdrSlot PhgHdrSlot.HasClosedSets)] <> 0 then (int Fphg4Flag.ClosedSets) else 0
+    let featureFlags = (if ctc > 0 then (int Fphg4Flag.Contracts) else 0) ||| hasCs
 
     // Write 96-byte FPHGIDX4 header ("FPHGIDX4")
     dest.[0] <- 70  // 'F'
@@ -1228,8 +1608,8 @@ let encodeFphgIdx4 (phgHdr: int array) (phgNodes: int array) (phgEdges: int arra
     dest.[5] <- 68  // 'D'
     dest.[6] <- 88  // 'X'
     dest.[7] <- 52  // '4'
-    phg4WriteI64LE dest 8 phgHdr.[PHG_REV_ID]
-    phg4WriteI64LE dest 16 phgHdr.[PHG_FP]
+    phg4WriteI64LE dest 8 phgHdr.[(phgHdrSlot PhgHdrSlot.RevId)]
+    phg4WriteI64LE dest 16 phgHdr.[(phgHdrSlot PhgHdrSlot.Fp)]
     phg4WriteI32LE dest 24 n
     phg4WriteI32LE dest 28 n
     phg4WriteI32LE dest 32 ec
@@ -1270,7 +1650,7 @@ let verifyFphgIdx4 (data: int array) (dataLen: int) (expectedFp: int) : int =
 
 /// Symmetric FPHGIDX4 Schema v2 decoder: verifies integrity and restores header counts, obligations, and contracts.
 /// Returns 1 on valid decode, 0 on any magic/version/checksum/bounds failure (fail-closed).
-let decodeFphgIdx4 (data: int array) (dataLen: int) (expectedFp: int) (phgHdr: int array) (phgObs: int array) (phgCts: int array) : int =
+let decodeFphgIdx4 (data: int array) (dataLen: int) (expectedFp: int) (phgHdr: int array) (phgObs: PhgObsSoA) (phgCts: PhgCtsSoA) : int =
     require (phgHdr.Length >= 32)
     if verifyFphgIdx4 data dataLen expectedFp = 0 then 0
     else
@@ -1282,7 +1662,7 @@ let decodeFphgIdx4 (data: int array) (dataLen: int) (expectedFp: int) (phgHdr: i
         let total = phg4ReadI32LE data 52
         let obc = phg4ReadI32LE data 84
         let ctc = phg4ReadI32LE data 88
-        if n < 0 || ec < 0 || sb < 0 || obc < 0 || ctc < 0 || obc * 6 > phgObs.Length || ctc * 6 > phgCts.Length then 0
+        if n < 0 || ec < 0 || sb < 0 || obc < 0 || ctc < 0 || obc > phgObs.Site.Length || ctc > phgCts.Owner.Length then 0
         else
             let wc = (n + 63) / 64
             let mutable off = FPHG4_HEADER_BYTES
@@ -1308,40 +1688,44 @@ let decodeFphgIdx4 (data: int array) (dataLen: int) (expectedFp: int) (phgHdr: i
             else
                 let mutable i = 0
                 while i < obc do
-                    let oo = i * 6
+                    invariant (0 <= i && i <= obc)
+                    decreases (obc - i)
                     let bo = off + i * 32
                     let lo = phg4ReadI64LE data bo
                     let hi = phg4ReadI64LE data (bo + 8)
                     let site = phg4ReadI32LE data (bo + 20)
                     let ks = phg4ReadI32LE data (bo + 24)
                     let aux = phg4ReadI32LE data (bo + 28)
-                    phgObs.[oo] <- site
-                    phgObs.[oo + 1] <- ks &&& 255
-                    phgObs.[oo + 2] <- (ks >>> 8) &&& 255
-                    phgObs.[oo + 3] <- lo
-                    phgObs.[oo + 4] <- hi
-                    phgObs.[oo + 5] <- aux
+                    phgObs.Site.[i] <- site
+                    phgObs.Kind.[i] <- ks &&& 255
+                    phgObs.Status.[i] <- (ks >>> 8) &&& 255
+                    phgObs.Lo.[i] <- lo
+                    phgObs.Hi.[i] <- hi
+                    phgObs.Aux.[i] <- aux
                     i <- i + 1
                 off <- off + obsBytes
                 i <- 0
                 while i < ctc do
-                    let co = i * 6
+                    invariant (0 <= i && i <= ctc)
+                    decreases (ctc - i)
                     let bo = off + i * 24
-                    phgCts.[co] <- phg4ReadI32LE data bo
-                    phgCts.[co + 1] <- phg4ReadI32LE data (bo + 4)
-                    phgCts.[co + 2] <- phg4ReadI32LE data (bo + 8)
-                    phgCts.[co + 3] <- phg4ReadI32LE data (bo + 12)
-                    phgCts.[co + 4] <- phg4ReadI32LE data (bo + 16)
-                    phgCts.[co + 5] <- phg4ReadI32LE data (bo + 20)
+                    phgCts.Owner.[i] <- phg4ReadI32LE data bo
+                    phgCts.Clause.[i] <- phg4ReadI32LE data (bo + 4)
+                    phgCts.Pred.[i] <- phg4ReadI32LE data (bo + 8)
+                    phgCts.Else.[i] <- phg4ReadI32LE data (bo + 12)
+                    phgCts.Packed.[i] <- phg4ReadI32LE data (bo + 16)
+                    phgCts.Aux.[i] <- phg4ReadI32LE data (bo + 20)
                     i <- i + 1
-                phgHdr.[PHG_REV_ID] <- revId
-                phgHdr.[PHG_FP] <- fp
-                phgHdr.[PHG_NODE_CNT] <- n
-                phgHdr.[PHG_EDGE_CNT] <- ec
-                phgHdr.[PHG_STR_BYTES] <- sb
-                phgHdr.[PHG_OB_CNT] <- obc
-                phgHdr.[PHG_CT_CNT] <- ctc
-                phgHdr.[PHG_HAS_CONTRACTS] <- if ctc > 0 then 1 else 0
+                let featureFlags = phg4ReadU16LE data 94
+                phgHdr.[(phgHdrSlot PhgHdrSlot.RevId)] <- revId
+                phgHdr.[(phgHdrSlot PhgHdrSlot.Fp)] <- fp
+                phgHdr.[(phgHdrSlot PhgHdrSlot.NodeCnt)] <- n
+                phgHdr.[(phgHdrSlot PhgHdrSlot.EdgeCnt)] <- ec
+                phgHdr.[(phgHdrSlot PhgHdrSlot.StrBytes)] <- sb
+                phgHdr.[(phgHdrSlot PhgHdrSlot.ObCnt)] <- obc
+                phgHdr.[(phgHdrSlot PhgHdrSlot.CtCnt)] <- ctc
+                phgHdr.[(phgHdrSlot PhgHdrSlot.HasContracts)] <- if ctc > 0 then 1 else 0
+                phgHdr.[(phgHdrSlot PhgHdrSlot.HasClosedSets)] <- if (featureFlags &&& (int Fphg4Flag.ClosedSets)) <> 0 then 1 else 0
                 phgRecountObligations phgHdr phgObs
                 1
 
@@ -1356,52 +1740,117 @@ let phgHex64 (v: int) : string =
         i <- i + 1
     String.fromBytes buf
 
+/// RFC 0007 Dogfooding (T01): Tier-2 Inferred `StructOfArrays` (`DisjointColumns`, `CacheLine`-aligned) for the 8-column `PhgTheoremStore`.
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
+type PhgTheoremSoA = {
+    Id        : View<int>
+    PremiseFp : View<int>
+    BodyFp    : View<int>
+    Verdict   : View<int>
+    Kind      : View<int>
+    Owner     : View<int>
+    Flags     : View<int>
+    Hits      : View<int>
+} invariant (
+    PremiseFp.Length = Id.Length && BodyFp.Length = Id.Length && Verdict.Length = Id.Length &&
+    Kind.Length = Id.Length && Owner.Length = Id.Length && Flags.Length = Id.Length && Hits.Length = Id.Length &&
+    View.disjoint Id PremiseFp && View.disjoint Id BodyFp && View.disjoint Id Verdict &&
+    View.disjoint Id Kind && View.disjoint Id Owner && View.disjoint Id Flags && View.disjoint Id Hits &&
+    View.disjoint PremiseFp BodyFp && View.disjoint PremiseFp Verdict && View.disjoint PremiseFp Kind &&
+    View.disjoint PremiseFp Owner && View.disjoint PremiseFp Flags && View.disjoint PremiseFp Hits &&
+    View.disjoint BodyFp Verdict && View.disjoint BodyFp Kind && View.disjoint BodyFp Owner &&
+    View.disjoint BodyFp Flags && View.disjoint BodyFp Hits && View.disjoint Verdict Kind &&
+    View.disjoint Verdict Owner && View.disjoint Verdict Flags && View.disjoint Verdict Hits &&
+    View.disjoint Kind Owner && View.disjoint Kind Flags && View.disjoint Kind Hits &&
+    View.disjoint Owner Flags && View.disjoint Owner Hits && View.disjoint Flags Hits
+)
+
+require let thmSoaSlotValid (t: PhgTheoremSoA) (slot: int) : bool =
+    0 <= slot && slot < t.Id.Length
+
+/// Allocate a fresh `Arena`-backed Tier-2 `PhgTheoremSoA` (8 disjoint `CacheLine`-aligned columns of length `THM_CAP`).
+let phgThmSoaCreate (arena: Arena) : PhgTheoremSoA =
+    let c0 : View<int> = Arena.alloc arena THM_CAP
+    let c1 : View<int> = Arena.alloc arena THM_CAP
+    let c2 : View<int> = Arena.alloc arena THM_CAP
+    let c3 : View<int> = Arena.alloc arena THM_CAP
+    let c4 : View<int> = Arena.alloc arena THM_CAP
+    let c5 : View<int> = Arena.alloc arena THM_CAP
+    let c6 : View<int> = Arena.alloc arena THM_CAP
+    let c7 : View<int> = Arena.alloc arena THM_CAP
+    { Id = c0; PremiseFp = c1; BodyFp = c2; Verdict = c3; Kind = c4; Owner = c5; Flags = c6; Hits = c7 }
+
+/// Project a Tier-2 `PhgTheoremSoA` over a 0-based backing buffer of length `>= THM_STRIDE * THM_CAP`.
+let phgThmSoaOfStore (backing: int array) : PhgTheoremSoA =
+    require (THM_STRIDE * THM_CAP <= backing.Length)
+    ensure fun r -> r.Id.Length = THM_CAP
+    let c0 = View.slice 0 (THM_CAP - 1) backing
+    let c1 = View.slice THM_CAP (2 * THM_CAP - 1) backing
+    let c2 = View.slice (2 * THM_CAP) (3 * THM_CAP - 1) backing
+    let c3 = View.slice (3 * THM_CAP) (4 * THM_CAP - 1) backing
+    let c4 = View.slice (4 * THM_CAP) (5 * THM_CAP - 1) backing
+    let c5 = View.slice (5 * THM_CAP) (6 * THM_CAP - 1) backing
+    let c6 = View.slice (6 * THM_CAP) (7 * THM_CAP - 1) backing
+    let c7 = View.slice (7 * THM_CAP) (8 * THM_CAP - 1) backing
+    { Id = c0; PremiseFp = c1; BodyFp = c2; Verdict = c3; Kind = c4; Owner = c5; Flags = c6; Hits = c7 }
+
+let phgThmSoaWriteRow (t: PhgTheoremSoA) (slot: int) (thmId: int) (premiseFp: int) (bodyFp: int) (verdict: int) (kind: int) (owner: int) (flags: int) : unit =
+    require (thmSoaSlotValid t slot)
+    t.Id.[slot] <- thmId
+    t.PremiseFp.[slot] <- premiseFp
+    t.BodyFp.[slot] <- bodyFp
+    t.Verdict.[slot] <- verdict
+    t.Kind.[slot] <- kind
+    t.Owner.[slot] <- owner
+    t.Flags.[slot] <- flags
+    t.Hits.[slot] <- 0
+
 /// Lookup a cached T3/T4 theorem verdict keyed by `(thmId, premiseFp, bodyFp)` (`lookup_thm_cache`).
-/// Uses 4-wide `Simd.matchEq4` over contiguous columnar `thmIdCol` (`0 .. THM_CAP - 1`) + `Bits.ctz`.
-let phgThmLookup (phgHdr: int array) (thmStore: int array) (thmId: int) (premiseFp: int) (bodyFp: int) : int =
-    let cnt = phgHdr.[PHG_THM_CNT]
+/// Uses 4-wide `Simd.matchEq4` directly over `soa.Id` (`View<int>`) + `Bits.ctz`.
+let phgThmLookup (phgHdr: int array) (soa: PhgTheoremSoA) (thmId: int) (premiseFp: int) (bodyFp: int) : int =
+    require (phgHdr.Length >= 32)
+    let rawCnt = phgHdr.[(phgHdrSlot PhgHdrSlot.ThmCnt)]
+    let cnt = if rawCnt < 0 then 0 elif rawCnt <= soa.Id.Length then rawCnt else soa.Id.Length
     let mutable i = 0
     let mutable found = -1
     while i + 4 <= cnt && found < 0 do
-        let mutable m = Simd.matchEq4 thmStore i thmId
+        invariant (0 <= i && i <= cnt)
+        decreases (cnt - i)
+        let mutable m = Simd.matchEq4 soa.Id i thmId
         while m <> 0 && found < 0 do
             let lane = Bits.ctz m
-            let idx = i + lane
-            if thmStore.[THM_PREMISE_FP * THM_CAP + idx] = premiseFp && thmStore.[THM_BODY_FP * THM_CAP + idx] = bodyFp then
-                thmStore.[THM_HITS * THM_CAP + idx] <- thmStore.[THM_HITS * THM_CAP + idx] + 1
-                phgHdr.[PHG_T3_CACHE_HITS] <- phgHdr.[PHG_T3_CACHE_HITS] + 1
-                found <- thmStore.[THM_VERDICT * THM_CAP + idx]
+            if lane >= 0 && lane < 4 then
+                let idx = i + lane
+                if soa.PremiseFp.[idx] = premiseFp && soa.BodyFp.[idx] = bodyFp then
+                    soa.Hits.[idx] <- soa.Hits.[idx] + 1
+                    phgHdr.[(phgHdrSlot PhgHdrSlot.T3CacheHits)] <- phgHdr.[(phgHdrSlot PhgHdrSlot.T3CacheHits)] + 1
+                    found <- soa.Verdict.[idx]
             m <- m &&& (m - 1)
         i <- i + 4
     while i < cnt && found < 0 do
-        if thmStore.[i] = thmId && thmStore.[THM_PREMISE_FP * THM_CAP + i] = premiseFp && thmStore.[THM_BODY_FP * THM_CAP + i] = bodyFp then
-            thmStore.[THM_HITS * THM_CAP + i] <- thmStore.[THM_HITS * THM_CAP + i] + 1
-            phgHdr.[PHG_T3_CACHE_HITS] <- phgHdr.[PHG_T3_CACHE_HITS] + 1
-            found <- thmStore.[THM_VERDICT * THM_CAP + i]
+        invariant (0 <= i && i <= cnt)
+        decreases (cnt - i)
+        if soa.Id.[i] = thmId && soa.PremiseFp.[i] = premiseFp && soa.BodyFp.[i] = bodyFp then
+            soa.Hits.[i] <- soa.Hits.[i] + 1
+            phgHdr.[(phgHdrSlot PhgHdrSlot.T3CacheHits)] <- phgHdr.[(phgHdrSlot PhgHdrSlot.T3CacheHits)] + 1
+            found <- soa.Verdict.[i]
         i <- i + 1
     found
 
-/// Insert a T3/T4 theorem verdict entry into the pooled columnar SoA `PhgTheoremStore`.
-let phgThmInsert (phgHdr: int array) (thmStore: int array) (thmId: int) (premiseFp: int) (bodyFp: int) (verdict: int) (kind: int) (owner: int) (flags: int) : unit =
+/// Insert a T3/T4 theorem verdict entry directly into the Tier-2 `PhgTheoremSoA`.
+let phgThmInsert (phgHdr: int array) (soa: PhgTheoremSoA) (thmId: int) (premiseFp: int) (bodyFp: int) (verdict: int) (kind: int) (owner: int) (flags: int) : unit =
     require (phgHdr.Length >= 32)
-    let cnt = phgHdr.[PHG_THM_CNT]
-    if cnt >= 0 && cnt < THM_CAP && THM_STRIDE * THM_CAP <= thmStore.Length then
-        thmStore.[cnt] <- thmId
-        thmStore.[THM_PREMISE_FP * THM_CAP + cnt] <- premiseFp
-        thmStore.[THM_BODY_FP * THM_CAP + cnt] <- bodyFp
-        thmStore.[THM_VERDICT * THM_CAP + cnt] <- verdict
-        thmStore.[THM_KIND * THM_CAP + cnt] <- kind
-        thmStore.[THM_OWNER * THM_CAP + cnt] <- owner
-        thmStore.[THM_FLAGS * THM_CAP + cnt] <- flags
-        thmStore.[THM_HITS * THM_CAP + cnt] <- 0
-        phgHdr.[PHG_THM_CNT] <- cnt + 1
+    let cnt = phgHdr.[(phgHdrSlot PhgHdrSlot.ThmCnt)]
+    check (thmSoaSlotValid soa cnt) then
+        phgThmSoaWriteRow soa cnt thmId premiseFp bodyFp verdict kind owner flags
+        phgHdr.[(phgHdrSlot PhgHdrSlot.ThmCnt)] <- cnt + 1
     else
-        phgHdr.[PHG_SAT_CNT] <- phgHdr.[PHG_SAT_CNT] + 1
-        phgHdr.[PHG_SAT_MASK] <- phgHdr.[PHG_SAT_MASK] ||| SAT_THM
+        phgHdr.[(phgHdrSlot PhgHdrSlot.SatCnt)] <- phgHdr.[(phgHdrSlot PhgHdrSlot.SatCnt)] + 1
+        phgHdr.[(phgHdrSlot PhgHdrSlot.SatMask)] <- phgHdr.[(phgHdrSlot PhgHdrSlot.SatMask)] ||| (int SatMaskBit.Thm)
 
 /// Stamp a T4 lowering-preservation flag (`PHG_T4_NO_FASTMATH` or `PHG_T4_BRANCHLESS`) onto the settled PHG header.
 let phgSetT4Flag (phgHdr: int array) (flag: int) : unit =
-    phgHdr.[PHG_T4_FLAGS] <- phgHdr.[PHG_T4_FLAGS] ||| flag
+    phgHdr.[(phgHdrSlot PhgHdrSlot.T4Flags)] <- phgHdr.[(phgHdrSlot PhgHdrSlot.T4Flags)] ||| flag
 
 // Compile-time sanity check (inlined from Rocq `PhgInvariants.v` & `PhgStorageAndDelta.v`; zero runtime MLIR ops).
 prove (FPHG4_HEADER_BYTES = 96 && CT_STRIDE = 6 && PN_STRIDE = 12 && THM_STRIDE = 8 && THM_CAP = 4096)

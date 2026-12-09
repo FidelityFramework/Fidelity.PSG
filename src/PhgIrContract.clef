@@ -7,362 +7,329 @@ module ClefCompiler.PhgIrContract
 // ClefCompilerService) and consumers (Alex / Fidelity.PHG.Mlir).
 // =========================================================================
 
-let [<Literal>] ST_TOK_CNT = 0
-let [<Literal>] ST_POS = 1
-let [<Literal>] ST_AST_CNT = 2
-let [<Literal>] ST_EX_CNT = 3
-let [<Literal>] ST_STK_TOP = 4
-let [<Literal>] ST_OUT_LEN = 5
-let [<Literal>] ST_SSA = 6
-let [<Literal>] ST_ERR_CNT = 7
-let [<Literal>] ST_CONST_CNT = 8
-let [<Literal>] ST_FN_CNT = 9
-let [<Literal>] ST_LOC_CNT = 10
-let [<Literal>] ST_STR_CNT = 11
-let [<Literal>] ST_STR_BYTES = 12
-let [<Literal>] ST_ENTRY_FN = 13
-let [<Literal>] ST_CUR_FN = 14
-let [<Literal>] ST_USE_STDOUT = 15
-let [<Literal>] ST_USE_STDERR = 16
-let [<Literal>] ST_USE_FMT_INT = 17
-let [<Literal>] ST_USE_STR_EQ = 18
-let [<Literal>] ST_USE_STR_CAT = 19
-let [<Literal>] ST_USE_BOX_REF = 20
-let [<Literal>] ST_USE_ARGV = 21
-let [<Literal>] ST_USE_CSTR = 22
-let [<Literal>] ST_SRC_LEN = 23
-let [<Literal>] ST_DECL_START = 24
-let [<Literal>] ST_DECL_CNT = 25
-let [<Literal>] ST_REC_CNT = 26
-let [<Literal>] ST_REC_FLD_CNT = 27
-let [<Literal>] ST_DU_CNT = 28
-let [<Literal>] ST_DU_CASE_CNT = 29
-let [<Literal>] ST_TUP_CNT = 30
-let [<Literal>] ST_OPT_CNT = 31
-let [<Literal>] ST_RES_CNT = 32
-let [<Literal>] ST_FNSIG_CNT = 33
-let [<Literal>] ST_LAM_CNT = 34
-let [<Literal>] ST_SIG_CNT = 35
-let [<Literal>] ST_SIG_ELEM_CNT = 36
-let [<Literal>] ST_MOD_CNT = 37
-let [<Literal>] ST_USE_BOX_I64REF = 38
-let [<Literal>] ST_LOC_FLOOR = 39
-let [<Literal>] ST_CUR_MOD = 40
-let [<Literal>] ST_OBL_ERR_CNT = 41
-let [<Literal>] ST_CONST_EVAL_OK = 42
-let [<Literal>] ST_SILENT_DIAGS = 43
-let [<Literal>] ST_LAST_DIAG_KIND = 44
-let [<Literal>] ST_CONTRACT_ERR = 45
-let [<Literal>] ST_SMT_ENABLED = 46
-let [<Literal>] ST_IN_CONTRACT = 47
-let [<Literal>] ST_WORD_SIZE = 48
-let [<Literal>] ST_FILE_CNT = 49
-let [<Literal>] ST_T4_FLAGS = 50
-let [<Literal>] ST_PARSE_ERR_OFF = 51
-let [<Literal>] ST_PARSE_ERR_LEN = 52
-let [<Literal>] ST_PARSE_ERR_CODE = 53
-let [<Literal>] ST_DIAG_CNT = 54
-let [<Literal>] ST_MEAS_CNT = 55
-let [<Literal>] ST_DIM_CNT = 56
-let [<Literal>] ST_USE_FMT_FLOAT = 57
-// Per-function MLIR entry-block constant cache slots (`ssaId + 1`; 0 = uncached; within 64-int `st` array)
-let [<Literal>] ST_C0_I64 = 58
-let [<Literal>] ST_C1_I64 = 59
-let [<Literal>] ST_C2_I64 = 60
-let [<Literal>] ST_C0_IDX = 61
-let [<Literal>] ST_C1_IDX = 62
-let [<Literal>] ST_C0_I32 = 63
+// State vector slots (`st: int array`, length 64) are strongly typed via `enum StateSlot` + proved `stSlotIdx`.
 
-prove st_const_cache_slots_in_bounds =
-    ensure (ST_C0_I64 > ST_USE_FMT_FLOAT && ST_C0_I32 < 64 && ST_C0_I64 < ST_C1_I64 && ST_C1_I64 < ST_C2_I64 && ST_C2_I64 < ST_C0_IDX && ST_C0_IDX < ST_C1_IDX && ST_C1_IDX < ST_C0_I32)
+// Settled symbol table base offsets inside `sym: int array` (size SYM_CAP = 655360)
+let [<Literal>] SYM_CAP = 655360
 
-// Settled symbol table base offsets inside `sym: int array` (size 524288)
-let [<Literal>] SYM_CONST_BASE = 0
-let [<Literal>] SYM_FN_BASE = 8192
-let [<Literal>] SYM_LOC_BASE = 40960
-let [<Literal>] SYM_STR_BASE = 73728
-let [<Literal>] SYM_REC_BASE = 139264
-let [<Literal>] SYM_REC_FLD_BASE = 147456
-let [<Literal>] SYM_DU_BASE = 163840
-let [<Literal>] SYM_DU_CASE_BASE = 167936
-let [<Literal>] SYM_TUP_BASE = 188416
-let [<Literal>] SYM_OPT_BASE = 192512
-let [<Literal>] SYM_RES_BASE = 196608
-let [<Literal>] SYM_FNSIG_BASE = 200704
-let [<Literal>] SYM_MOD_BASE = 212992
-let [<Literal>] SYM_SIG_ELEM_BASE = 221184
+type SymRegion =
+    | ConstBase = 0
+    | FnBase = 8192
+    | LocBase = 40960
+    | StrBase = 73728
+    | RecBase = 139264
+    | RecFldBase = 147456
+    | DuBase = 163840
+    | DuCaseBase = 167936
+    | TupBase = 188416
+    | OptBase = 192512
+    | ResBase = 196608
+    | FnSigBase = 200704
+    | ModBase = 212992
+    | SigElemBase = 221184
+    | HashConstBase = 262144
+    | HashFnBase = 270336
+    | HashStrBase = 286720
+    | HashRecBase = 319488
+    | HashDuBase = 323584
+    | HashCaseBase = 327680
+    | HashDirty = 335872
+    | RecFlagsBase = 336000
+    | RecInvBase = 337000
+    | DuInvBase = 338000
+    | DiagBase = 340000
+    | MeasBase = 342000
+    | DimBase = 343000
+    | JsRefCnt = 348000
+    | JsRefBase = 348004
+    | ArrCnt = 349000
+    | ArrBase = 349004
+    | CapCnt = 350000
+    | CapBase = 350004
+    | LamMetaBase = 358200
+    | GTypeCnt = 366500
+    | GTypeBase = 366504
+    | GTypeKeyBase = 367536
+    | TParamCnt = 368000
+    | TParamBase = 368004
+    | MonoTypeCnt = 370000
+    | MonoTypeKeyBase = 370004
+    | MonoTypeMetaBase = 371040
+    | TSubCnt = 377200
+    | TSubBase = 377204
+    | MonoFnCnt = 379000
+    | MonoFnKeyBase = 379004
+    | MonoFnMetaBase = 380040
+    | ExternCtBase = 390000
+    | SigNodeBase = 395000
+    | TcFlags = 398000
+    | MatchPlanCnt = 398100
+    | MatchPlanBase = 398104
+    | MatchLutCnt = 406300
+    | MatchLutBase = 406304
+    | EnumCnt = 439100
+    | EnumBase = 439104
+    | EnumCaseCnt = 441200
+    | EnumCaseBase = 441204
+    | DuFlagsBase = 449400
+    | RfnCnt = 450000
+    | RfnBase = 450004
+    | MutualGrpCnt = 452096
+    | MutualGrpBase = 452100
+    | CeModFlagsBase = 457000
+    | CeOpCnt = 457600
+    | CeOpBase = 457604
+    | CeSeqCnt = 461700
+    | CeSeqBase = 461704
+    | CeExtCnt = 462800
+    | CeExtBase = 462804
+    | CeOpenCnt = 463100
+    | CeOpenBase = 463104
+    | DocAttrCnt = 465200
+    | DocAttrBase = 465204
+    | MlirFlags = 477500
+    | ViewCnt = 478000
+    | ViewBase = 478004
+    | RoViewCnt = 479000
+    | RoViewBase = 479004
+    | ListCnt = 480000
+    | ListBase = 480004
+    | AbbrevCnt = 482000
+    | AbbrevBase = 482004
+    | CsConstrCnt = 484100
+    | CsConstrBase = 484104
+    | CsMemCnt = 488300
+    | CsMemBase = 488304
+    | CsLawCnt = 496600
+    | CsLawBase = 496604
+    | FnCsMapBase = 498700
+    | CsMonoArgCnt = 502800
+    | CsMonoArgBase = 502804
+    | CsAblawCnt = 519200
+    | CsAblawBase = 519204
+    | AbbrevOwnerBase = 523808
+    | CsCurScope = 524068
+    | RecLayoutBase = 524300
+    | RecBitFldBase = 528300
+    | ZiSettledBase = 544700
+    | ZiValBase = 545212
+    | ArenaAlignMaskBase = 545724
+    | PhgLenClassBase = 546236
+    | PhgRootIdBase = 579004
+
+let symSlot (r: SymRegion) : int =
+    require (int r >= 0 && int r < SYM_CAP)
+    ensure fun idx -> idx >= 0 && idx < SYM_CAP && idx = int r
+    int r
+
 // Open-addressed FNV-1a O(1) hash tables inside `sym` (store `idx + 1`; 0 = empty!)
-let [<Literal>] SYM_HASH_CONST_BASE = 262144
 let [<Literal>] SYM_HASH_CONST_MASK = 8191
-let [<Literal>] SYM_HASH_FN_BASE = 270336
 let [<Literal>] SYM_HASH_FN_MASK = 16383
-let [<Literal>] SYM_HASH_STR_BASE = 286720
 let [<Literal>] SYM_HASH_STR_MASK = 32767
-let [<Literal>] SYM_HASH_REC_BASE = 319488
 let [<Literal>] SYM_HASH_REC_MASK = 4095
-let [<Literal>] SYM_HASH_DU_BASE = 323584
 let [<Literal>] SYM_HASH_DU_MASK = 4095
-let [<Literal>] SYM_HASH_CASE_BASE = 327680
 let [<Literal>] SYM_HASH_CASE_MASK = 8191
-let [<Literal>] SYM_HASH_DIRTY = 335872
 // Structured diagnostics table inside `sym` (stride 4: off, len, codeId, aux; cap 256 -> 340000..341023)
-let [<Literal>] SYM_DIAG_BASE = 340000
 let [<Literal>] SYM_DIAG_CAP = 256
 // Units-of-Measure & Dimension Vector tables inside `sym`
-let [<Literal>] SYM_MEAS_BASE = 342000
 let [<Literal>] SYM_MEAS_CAP = 64
-let [<Literal>] SYM_DIM_BASE = 343000
 let [<Literal>] SYM_DIM_CAP = 256
 let [<Literal>] SYM_DIM_STRIDE = 16
 // Foreign JsRef<'T> and generic typed array interning tables inside `sym`
-let [<Literal>] SYM_JSREF_CNT = 348000
-let [<Literal>] SYM_JSREF_BASE = 348004
 let [<Literal>] SYM_JSREF_CAP = 512
-let [<Literal>] SYM_ARR_CNT = 349000
-let [<Literal>] SYM_ARR_BASE = 349004
 let [<Literal>] SYM_ARR_CAP = 512
 // Flat SoA closure capture & nested-function metadata (`spec/closure-representation.md`)
 // SYM_CAP_BASE: stride 4 per capture [off, len, ty, flags] (bit 0 = isMut)
 // SYM_LAM_META_BASE: indexed by lamId, stride 4 [capStart, capCnt, lamFlags, ownerLetN]
-let [<Literal>] SYM_CAP_CNT = 350000
-let [<Literal>] SYM_CAP_BASE = 350004
 let [<Literal>] SYM_CAP_CAP = 2048
-let [<Literal>] SYM_LAM_META_BASE = 358200
 let [<Literal>] SYM_LAM_META_CAP = 2048
-let [<Literal>] LAM_FLAG_DIRECT = 1
-let [<Literal>] LAM_FLAG_REC = 2
-let [<Literal>] LAM_FLAG_ESCAPES = 4
-let [<Literal>] LAM_FLAG_NAMED = 8
+type LamFlag =
+    | Direct = 1
+    | Rec = 2
+    | Escapes = 4
+    | Named = 8
+
+type FnAuxFlag =
+    | MonoTag = 536870912
+
+type MatchPlanField =
+    | Kind = 0
+    | MinTag = 1
+    | Mask = 2
+    | Aux = 3
+
+let mpFieldOff (f: MatchPlanField) : int =
+    require (int f >= 0 && int f <= 3)
+    ensure fun r -> r >= 0 && r <= 3 && r = int f
+    int f
+
+let [<Literal>] SYM_REC_FLAGS_CAP = 1000
+let [<Literal>] SYM_REC_INV_CAP = 1000
+let [<Literal>] SYM_DU_INV_CAP = 1000
+
+type DuFlag =
+    | TagOnly = 1
+    | Struct = 2
+    | Abstract = 4
+
+type RecFlag =
+    | None = 0
+    | Struct = 1
+
+type RecFldFlag =
+    | Mutable = 1073741824
+
+type GTypeFlag =
+    | IsUnion = 1
+    | Struct = 2
+    | Abstract = 4
+
+type ContractTier =
+    | Runtime = 0
+    | Proof = 1
+    | Check = 2
+
+prove phg_rfc0006_sym_tables_in_bounds =
+    ensure (
+        (int SymRegion.HashDirty) < (int SymRegion.RecFlagsBase)
+        && (int SymRegion.RecFlagsBase) + SYM_REC_FLAGS_CAP <= (int SymRegion.RecInvBase)
+        && (int SymRegion.RecInvBase) + SYM_REC_INV_CAP <= (int SymRegion.DuInvBase)
+        && (int SymRegion.DuInvBase) + SYM_DU_INV_CAP <= (int SymRegion.DiagBase)
+        && ((int DuFlag.Abstract) &&& ((int DuFlag.TagOnly) ||| (int DuFlag.Struct))) = 0
+        && ((int GTypeFlag.Abstract) &&& ((int GTypeFlag.IsUnion) ||| (int GTypeFlag.Struct))) = 0
+    )
+
+type ModFlag =
+    | CeBuilder = 1
+    | CeFlatYield = 2
+    | CeAsync = 4
+    | CeSeq = 8
+    | CeExtends = 16
+    | CeExtension = 32
+    | CeImplicitYield = 64
+    | InterpHandler = 128
+    | CeOpInheritedBit = 256
+
+type CeOpKind =
+    | None = 0
+    | Bind = 1
+    | Return = 2
+    | ReturnFrom = 3
+    | Yield = 4
+    | YieldFrom = 5
+    | Zero = 6
+    | Combine = 7
+    | Delay = 8
+    | Run = 9
+    | For = 10
+    | While = 11
+    | Using = 12
+    | Source = 13
+    | BindReturn = 14
+    | MergeSources = 15
+    | MergeSources3 = 16
+    | Bind2 = 17
+    | Bind2Return = 18
+    | Bind3 = 19
+    | Bind3Return = 20
+    | Init = 21
+    | YieldInto = 22
+    | YieldFromInto = 23
+    | Custom = 24
+    | AppendLit = 25
+    | AppendHole = 26
+
+type DocFlag =
+    | Unlisted = 1
+    | Advanced = 2
+    | Experimental = 4
+    | Obsolete = 8
+    | MustUse = 16
 // Monomorphized Generics Columnar SoA Tables (`spec/native-type-mappings.md`, `spec/discriminated-union-representation.md`)
 // SYM_GTYPE_BASE: stride 8 [nameOff, nameLen, kind(0=rec,1=du), dn, tpStart, tpCnt, ownerModId, nameHash]
 // SYM_GTYPE_KEY_BASE: contiguous i64 nameHash column (cap 128 + 4 SIMD padding lanes), probed 4-wide via Simd.matchEq4 + Bits.ctz
-let [<Literal>] SYM_GTYPE_CNT = 366500
-let [<Literal>] SYM_GTYPE_BASE = 366504
 let [<Literal>] SYM_GTYPE_CAP = 128
-let [<Literal>] SYM_GTYPE_KEY_BASE = 367536
 // SYM_TPARAM_BASE: stride 2 [off, len] for declared `'T, 'U` type parameters on generic types & functions
-let [<Literal>] SYM_TPARAM_CNT = 368000
-let [<Literal>] SYM_TPARAM_BASE = 368004
 let [<Literal>] SYM_TPARAM_CAP = 512
 // SYM_MONO_TYPE_KEY_BASE: contiguous packed i64 key column (cap 1024 + 4 SIMD padding), probed 4-wide via Simd.matchEq4 + Bits.ctz
 // SYM_MONO_TYPE_META_BASE: parallel stride 6 [kindAndTid, argCnt, a0, a1, a2, concreteRecOrDuId]
-let [<Literal>] SYM_MONO_TYPE_CNT = 370000
-let [<Literal>] SYM_MONO_TYPE_KEY_BASE = 370004
 let [<Literal>] SYM_MONO_TYPE_CAP = 1024
-let [<Literal>] SYM_MONO_TYPE_META_BASE = 371040
 // Active type-variable substitution stack: stride 3 [off, len, concreteTy], cap 32
-let [<Literal>] SYM_TSUB_CNT = 377200
-let [<Literal>] SYM_TSUB_BASE = 377204
 let [<Literal>] SYM_TSUB_CAP = 32
 // SYM_MONO_FN_KEY_BASE: contiguous packed i64 key column (cap 1024 + 4 SIMD padding), probed 4-wide via Simd.matchEq4 + Bits.ctz
 // SYM_MONO_FN_META_BASE: parallel stride 8 [templateFi, argCnt, a0, a1, a2, a3, concreteFi, flags]
-let [<Literal>] SYM_MONO_FN_CNT = 379000
-let [<Literal>] SYM_MONO_FN_KEY_BASE = 379004
 let [<Literal>] SYM_MONO_FN_CAP = 1024
-let [<Literal>] SYM_MONO_FN_META_BASE = 380040
 // Generic function template flag bit (bit 28: disjoint from bits 0..7 flags, 8..15 externRetAbi, 16..27 ownerTag)
-let [<Literal>] FN_FLAG_GENERIC_TMPL = 268435456
 // Monomorphized concrete function tag bit in `sym.[fo + 7]` (bit 29: disjoint from lamId/cSymTok and lower 16-bit monoIdx)
-let [<Literal>] FN_AUX_MONO_TAG = 536870912
 // Phase 1 ProofKernel contract tables inside `sym` (disjoint from SYM_MONO_FN_META_BASE..388231)
 // SYM_EXTERN_CT_BASE: indexed by fi (cap 4096), stores `clauseBlk + 1` (0 = none) for `[<FidelityExtern>] val` contracts
-let [<Literal>] SYM_EXTERN_CT_BASE = 390000
 // SYM_SIG_NODE_BASE: indexed by sigElemIdx (cap 2048), stores `astNodeId + 1` (0 = none) for signature behavioral subtyping
-let [<Literal>] SYM_SIG_NODE_BASE = 395000
 // SYM_TC_FLAGS: transient TypeChecker flags inside `sym` ([0]=inEnsure, [1]=inTraceTarget)
-let [<Literal>] SYM_TC_FLAGS = 398000
 // PHG MatchDispatch settled plan & LUT pools inside `sym` (disjoint from SYM_TC_FLAGS..398015; O(1) indexed from PN_SELW bits 28..43)
-let [<Literal>] SYM_MATCH_PLAN_CNT = 398100
-let [<Literal>] SYM_MATCH_PLAN_BASE = 398104
 let [<Literal>] SYM_MATCH_PLAN_CAP = 2048
 let [<Literal>] MP_STRIDE = 4
-let [<Literal>] MP_KIND = 0
-let [<Literal>] MP_MIN_TAG = 1
-let [<Literal>] MP_MASK = 2
-let [<Literal>] MP_AUX = 3
-let [<Literal>] SYM_MATCH_LUT_CNT = 406300
-let [<Literal>] SYM_MATCH_LUT_BASE = 406304
 let [<Literal>] SYM_MATCH_LUT_CAP = 32768
 // M2 Statically-Sized Enums & Value/[<Struct>] DU flags inside `sym` (disjoint from SYM_MATCH_LUT_BASE..439071; <= 524288)
 // SYM_ENUM_BASE (stride 8): [0]=nameOff, [1]=nameLen, [2]=caseStart, [3]=caseCnt, [4]=minVal, [5]=maxVal, [6]=metaWord(bits0..7=carrierBits|bit8=isUnsigned|bits9..15=exactBits|bit16=isChar|bits17..28=ownerModId), [7]=declNode
-let [<Literal>] SYM_ENUM_CNT = 439100
-let [<Literal>] SYM_ENUM_BASE = 439104
 let [<Literal>] SYM_ENUM_CAP = 256
 let [<Literal>] SYM_ENUM_STRIDE = 8
 // SYM_ENUM_CASE_BASE (stride 4): [0]=nameOff, [1]=nameLen, [2]=enumId, [3]=constVal
-let [<Literal>] SYM_ENUM_CASE_CNT = 441200
-let [<Literal>] SYM_ENUM_CASE_BASE = 441204
 let [<Literal>] SYM_ENUM_CASE_CAP = 2048
 let [<Literal>] SYM_ENUM_CASE_STRIDE = 4
 // SYM_DU_FLAGS_BASE (cap 512): parallel DU flags column (preserves SYM_DU_BASE + 5 ownerModId!)
-let [<Literal>] SYM_DU_FLAGS_BASE = 449400
 let [<Literal>] SYM_DU_FLAGS_CAP = 512
-let [<Literal>] DU_FLAG_TAG_ONLY = 1
-let [<Literal>] DU_FLAG_STRUCT = 2
 // M4 Higher-Order Refined Function Types & Mutual `prove rec ... and ...` Groups (disjoint, <= 524288)
 // SYM_RFN_BASE (stride 8): [0]=fnTyId, [1]=pNameTok0, [2]=pNameTok1, [3]=reqPredN, [4]=ensPredN, [5]=ensRetTok, [6]=rfnNode, [7]=flags
-let [<Literal>] SYM_RFN_CNT = 450000
-let [<Literal>] SYM_RFN_BASE = 450004
 let [<Literal>] SYM_RFN_CAP = 256
 let [<Literal>] SYM_RFN_STRIDE = 8
 // SYM_MUTUAL_GRP_BASE (cap 4096): parallel to SYM_FN_BASE (0 = standalone, >=1 = mutual `prove rec` group ID)
-let [<Literal>] SYM_MUTUAL_GRP_CNT = 452096
-let [<Literal>] SYM_MUTUAL_GRP_BASE = 452100
 let [<Literal>] SYM_MUTUAL_GRP_CAP = 4096
 // User-Defined Computation Expression SoA Tables inside `sym` (disjoint, <= 524288)
 // SYM_CE_MOD_FLAGS_BASE (cap 512): bit0=Builder, bit1=FlatYield, bit2=Async, bit3=Seq, bit4=Extends, bit5=Extension, bit6=ImplicitYield, bit7=InterpHandler
-let [<Literal>] SYM_CE_MOD_FLAGS_BASE = 457000
 let [<Literal>] SYM_CE_MOD_FLAGS_CAP = 512
-let [<Literal>] MOD_FLAG_CE_BUILDER = 1
-let [<Literal>] MOD_FLAG_CE_FLAT_YIELD = 2
-let [<Literal>] MOD_FLAG_CE_ASYNC = 4
-let [<Literal>] MOD_FLAG_CE_SEQ = 8
-let [<Literal>] MOD_FLAG_CE_EXTENDS = 16
-let [<Literal>] MOD_FLAG_CE_EXTENSION = 32
-let [<Literal>] MOD_FLAG_CE_IMPLICIT_YIELD = 64
-let [<Literal>] MOD_FLAG_INTERP_HANDLER = 128
-let [<Literal>] CE_OP_INHERITED_BIT = 256
 // SYM_CE_OP_BASE (stride 4, cap 1024): [0]=ownerModId, [1]=opKind, [2]=fnId, [3]=customOpNameTok
-let [<Literal>] SYM_CE_OP_CNT = 457600
-let [<Literal>] SYM_CE_OP_BASE = 457604
 let [<Literal>] SYM_CE_OP_CAP = 1024
 let [<Literal>] SYM_CE_OP_STRIDE = 4
 // Canonical CE builder operation kinds
-let [<Literal>] CE_OP_NONE = 0
-let [<Literal>] CE_OP_BIND = 1
-let [<Literal>] CE_OP_RETURN = 2
-let [<Literal>] CE_OP_RETURN_FROM = 3
-let [<Literal>] CE_OP_YIELD = 4
-let [<Literal>] CE_OP_YIELD_FROM = 5
-let [<Literal>] CE_OP_ZERO = 6
-let [<Literal>] CE_OP_COMBINE = 7
-let [<Literal>] CE_OP_DELAY = 8
-let [<Literal>] CE_OP_RUN = 9
-let [<Literal>] CE_OP_FOR = 10
-let [<Literal>] CE_OP_WHILE = 11
-let [<Literal>] CE_OP_USING = 12
-let [<Literal>] CE_OP_SOURCE = 13
-let [<Literal>] CE_OP_BIND_RETURN = 14
-let [<Literal>] CE_OP_MERGE_SOURCES = 15
-let [<Literal>] CE_OP_MERGE_SOURCES3 = 16
-let [<Literal>] CE_OP_BIND2 = 17
-let [<Literal>] CE_OP_BIND2_RETURN = 18
-let [<Literal>] CE_OP_BIND3 = 19
-let [<Literal>] CE_OP_BIND3_RETURN = 20
-let [<Literal>] CE_OP_INIT = 21
-let [<Literal>] CE_OP_YIELD_INTO = 22
-let [<Literal>] CE_OP_YIELD_FROM_INTO = 23
-let [<Literal>] CE_OP_CUSTOM = 24
-let [<Literal>] CE_OP_APPEND_LIT = 25
-let [<Literal>] CE_OP_APPEND_HOLE = 26
 // SYM_CE_SEQ_BASE (stride 8, cap 128): settled [<CeSeq>] pull state machine descriptors
-let [<Literal>] SYM_CE_SEQ_CNT = 461700
-let [<Literal>] SYM_CE_SEQ_BASE = 461704
 let [<Literal>] SYM_CE_SEQ_CAP = 128
 let [<Literal>] SYM_CE_SEQ_STRIDE = 8
 // SYM_CE_EXT_BASE (stride 2, cap 128): [<CeExtension(Target)>] rows [extModId, targetModId]
-let [<Literal>] SYM_CE_EXT_CNT = 462800
-let [<Literal>] SYM_CE_EXT_BASE = 462804
 let [<Literal>] SYM_CE_EXT_CAP = 128
 let [<Literal>] SYM_CE_EXT_STRIDE = 2
 // SYM_CE_OPEN_BASE (stride 4, cap 512): lexical `open Mod` rows [modId, openByteOff, scopeEndOff, 0]
-let [<Literal>] SYM_CE_OPEN_CNT = 463100
-let [<Literal>] SYM_CE_OPEN_BASE = 463104
 let [<Literal>] SYM_CE_OPEN_CAP = 512
 let [<Literal>] SYM_CE_OPEN_STRIDE = 4
 // SYM_DOC_ATTR_BASE (stride 6, cap 2048): discovery/lifecycle/safety attributes (`source-documentation.md §2.4`)
 // [itemKind (1=fn, 2=mod, 3=rec, 4=du, 5=enum, 6=lit, 7=modHdr), itemId, docFlags, docGroupTok, lifecycleMsgTok, mustUseMsgTok]
-let [<Literal>] SYM_DOC_ATTR_CNT = 465200
-let [<Literal>] SYM_DOC_ATTR_BASE = 465204
 let [<Literal>] SYM_DOC_ATTR_CAP = 2048
 let [<Literal>] SYM_DOC_ATTR_STRIDE = 6
-let [<Literal>] DOC_FLAG_UNLISTED = 1
-let [<Literal>] DOC_FLAG_ADVANCED = 2
-let [<Literal>] DOC_FLAG_EXPERIMENTAL = 4
-let [<Literal>] DOC_FLAG_OBSOLETE = 8
-let [<Literal>] DOC_FLAG_MUST_USE = 16
 // Function symbol flag bits 33..35 for CE operations & explicit eager startup frontiers (disjoint from bits 0..32)
-let [<Literal>] FN_FLAG_CE_OP = 8589934592
-let [<Literal>] FN_FLAG_CE_CUSTOM_OP = 17179869184
-let [<Literal>] FN_FLAG_EAGER = 34359738368
 
 prove phg_ce_sym_tables_in_bounds =
     ensure (
-        SYM_MUTUAL_GRP_BASE + SYM_MUTUAL_GRP_CAP <= SYM_CE_MOD_FLAGS_BASE
-        && SYM_CE_MOD_FLAGS_BASE + SYM_CE_MOD_FLAGS_CAP <= SYM_CE_OP_CNT
-        && SYM_CE_OP_BASE + SYM_CE_OP_CAP * SYM_CE_OP_STRIDE <= SYM_CE_SEQ_CNT
-        && SYM_CE_SEQ_BASE + SYM_CE_SEQ_CAP * SYM_CE_SEQ_STRIDE <= SYM_CE_EXT_CNT
-        && SYM_CE_EXT_BASE + SYM_CE_EXT_CAP * SYM_CE_EXT_STRIDE <= SYM_CE_OPEN_CNT
-        && SYM_CE_OPEN_BASE + SYM_CE_OPEN_CAP * SYM_CE_OPEN_STRIDE <= SYM_DOC_ATTR_CNT
-        && SYM_DOC_ATTR_BASE + SYM_DOC_ATTR_CAP * SYM_DOC_ATTR_STRIDE <= 524288
-        && (FN_FLAG_CE_OP &&& 8589934591) = 0
-        && (FN_FLAG_CE_CUSTOM_OP &&& 17179869183) = 0
-        && (FN_FLAG_EAGER &&& 34359738367) = 0
-        && (FN_FLAG_CE_OP &&& FN_FLAG_CE_CUSTOM_OP) = 0
-        && (FN_FLAG_CE_CUSTOM_OP &&& FN_FLAG_EAGER) = 0
-        && MOD_FLAG_CE_IMPLICIT_YIELD = 64
-        && MOD_FLAG_INTERP_HANDLER = 128
-        && (MOD_FLAG_CE_IMPLICIT_YIELD &&& 63) = 0
-        && (MOD_FLAG_INTERP_HANDLER &&& 127) = 0
+        (int SymRegion.MutualGrpBase) + SYM_MUTUAL_GRP_CAP <= (int SymRegion.CeModFlagsBase)
+        && (int SymRegion.CeModFlagsBase) + SYM_CE_MOD_FLAGS_CAP <= (int SymRegion.CeOpCnt)
+        && (int SymRegion.CeOpBase) + SYM_CE_OP_CAP * SYM_CE_OP_STRIDE <= (int SymRegion.CeSeqCnt)
+        && (int SymRegion.CeSeqBase) + SYM_CE_SEQ_CAP * SYM_CE_SEQ_STRIDE <= (int SymRegion.CeExtCnt)
+        && (int SymRegion.CeExtBase) + SYM_CE_EXT_CAP * SYM_CE_EXT_STRIDE <= (int SymRegion.CeOpenCnt)
+        && (int SymRegion.CeOpenBase) + SYM_CE_OPEN_CAP * SYM_CE_OPEN_STRIDE <= (int SymRegion.DocAttrCnt)
+        && (int SymRegion.DocAttrBase) + SYM_DOC_ATTR_CAP * SYM_DOC_ATTR_STRIDE <= 524288
+        && ((int FnFlag.CeOp) &&& 8589934591) = 0
+        && ((int FnFlag.CeCustomOp) &&& 17179869183) = 0
+        && ((int FnFlag.Eager) &&& 34359738367) = 0
+        && ((int FnFlag.CsLaw) &&& 68719476735) = 0
+        && ((int FnFlag.LawSchema) &&& 137438953471) = 0
+        && ((int FnFlag.CeOp) &&& (int FnFlag.CeCustomOp)) = 0
+        && ((int FnFlag.CeCustomOp) &&& (int FnFlag.Eager)) = 0
+        && ((int FnFlag.CsLaw) &&& (int FnFlag.LawSchema)) = 0
+        && (int ModFlag.CeImplicitYield) = 64
+        && (int ModFlag.InterpHandler) = 128
+        && ((int ModFlag.CeImplicitYield) &&& 63) = 0
+        && ((int ModFlag.InterpHandler) &&& 127) = 0
     )
 
 // Diagnostic code/message IDs
-let [<Literal>] DIAG_SYNTAX_CHAR = 1
-let [<Literal>] DIAG_SYNTAX_EXPECT = 2
-let [<Literal>] DIAG_SYNTAX_ASSIGN = 3
-let [<Literal>] DIAG_SYNTAX_EXPR = 4
-let [<Literal>] DIAG_SYNTAX_PAT = 5
-let [<Literal>] DIAG_SYNTAX_EXTERN = 6
-let [<Literal>] DIAG_UNDEF_TYPE = 10
-let [<Literal>] DIAG_UNDEF_IDENT = 11
-let [<Literal>] DIAG_UNDEF_FN = 12
-let [<Literal>] DIAG_UNDEF_FIELD = 13
-let [<Literal>] DIAG_NOT_RECORD = 14
-let [<Literal>] DIAG_NOT_INDEXABLE = 15
-let [<Literal>] DIAG_BAD_PATTERN = 16
-let [<Literal>] DIAG_BAD_TUPLE = 17
-let [<Literal>] DIAG_NOT_CALLABLE = 18
-let [<Literal>] DIAG_UNDEF_BUILTIN = 19
-let [<Literal>] DIAG_OBL_DIV0 = 20
-let [<Literal>] DIAG_OBL_BOUNDS = 21
-let [<Literal>] DIAG_OBL_SHIFT = 22
-let [<Literal>] DIAG_SIG_CONFORM = 23
-let [<Literal>] DIAG_OPAQUE_TYPE = 24
-let [<Literal>] DIAG_CONTRACT_PURE = 25
-let [<Literal>] DIAG_CONTRACT_RUNTIME = 26
-let [<Literal>] DIAG_BAD_LENGTH = 27
-let [<Literal>] DIAG_WIDTH_NAMED_TYPE = 28
-let [<Literal>] DIAG_UNIT_MISMATCH = 29
-let [<Literal>] DIAG_FOREIGN_OP = 30
-let [<Literal>] DIAG_FOREIGN_SUBSUMPTION = 31
-let [<Literal>] DIAG_ACCESS_IMMUT = 32
-let [<Literal>] DIAG_ACCESS_WIDEN = 33
-let [<Literal>] DIAG_ACCESS_WRITEONLY = 34
-let [<Literal>] DIAG_GRADE_ZERO = 35
-let [<Literal>] DIAG_LINEAR_LEAK = 36
-let [<Literal>] DIAG_FRAC_LEAK = 37
-let [<Literal>] DIAG_TYPE_MISMATCH = 38
-let [<Literal>] DIAG_SMT_COUNTEREX = 39
-let [<Literal>] DIAG_PROOF_REFUTED = 40
-let [<Literal>] DIAG_PROOF_UNSETTLED = 41
-let [<Literal>] DIAG_LEMMA_TOTAL = 42
-let [<Literal>] DIAG_DECREASES_WF = 43
-let [<Literal>] DIAG_CONTRACT_IMPURE = 44
-let [<Literal>] DIAG_CONTRACT_UNDEF = 45
-let [<Literal>] DIAG_RANGE_OVERFLOW = 46
-let [<Literal>] DIAG_STRUCT_ESCAPE = 47
-let [<Literal>] DIAG_CE_NO_OVERLOAD = 48
-let [<Literal>] DIAG_CE_CUSTOM_OP_CTX = 49
-let [<Literal>] DIAG_CE_BAD_BUILDER = 50
-let [<Literal>] DIAG_CE_AMBIG_OVERLOAD = 51
-let [<Literal>] DIAG_NO_EXCEPTIONS = 52
-let [<Literal>] DIAG_MUST_USE = 53
-let [<Literal>] DIAG_EXPERIMENTAL_API = 54
-let [<Literal>] DIAG_OBSOLETE_API = 55
-
-prove phg_diag_ids_contiguous =
-    ensure (DIAG_FOREIGN_OP = 30 && DIAG_ACCESS_IMMUT = 32 && DIAG_GRADE_ZERO = 35 && DIAG_PROOF_REFUTED = 40 && DIAG_PROOF_UNSETTLED = 41 && DIAG_LEMMA_TOTAL = 42 && DIAG_DECREASES_WF = 43 && DIAG_CONTRACT_IMPURE = 44 && DIAG_CONTRACT_UNDEF = 45 && DIAG_RANGE_OVERFLOW = 46 && DIAG_STRUCT_ESCAPE = 47 && DIAG_CE_NO_OVERLOAD = 48 && DIAG_CE_CUSTOM_OP_CTX = 49 && DIAG_CE_BAD_BUILDER = 50 && DIAG_CE_AMBIG_OVERLOAD = 51 && DIAG_NO_EXCEPTIONS = 52 && DIAG_MUST_USE = 53 && DIAG_EXPERIMENTAL_API = 54 && DIAG_OBSOLETE_API = 55)
-
 // Typed unboxed enums mirroring the canonical PHG/CCS wire tags (zero heap allocation, exact carrier bounds)
 type DiagKind =
     | Unknown = 0
@@ -418,6 +385,32 @@ type DiagKind =
     | MustUse = 53
     | ExperimentalApi = 54
     | ObsoleteApi = 55
+    | CsLegacyTypeTest = 56
+    | CsNotAType = 57
+    | CsEmptyMeet = 58
+    | CsCoeffectGuard = 59
+    | CsRelMustDeclare = 60
+    | CsUntouchableVar = 61
+    | CsNeedsExpected = 62
+    | CsNonExhaustive = 63
+    | CsUnreachableArm = 64
+    | CsAmbigOverlap = 65
+    | CsLawFailed = 66
+    | CsInvalidMember = 67
+    | CsBadScrutinee = 68
+    | CsPolyRec = 69
+    | CsResourceBudget = 70
+    | DeprecatedArrayPipe = 71
+    | NonExhaustiveMatch = 72
+    | AmbiguousConsPat = 73
+    | TypeInvInvalid = 74
+    | KernelRejected = 75
+    | NonZeroInhabited = 76
+    | BitPackedFieldUnbounded = 77
+    | BitPackedWidthOverflow = 78
+    | BitPackedInvalidTarget = 79
+    | ArenaAlignmentInsufficient = 80
+    | StructLayoutInvalidArg = 81
 
 type AbiRetKind =
     | None = 0
@@ -431,177 +424,2157 @@ type ProofOutcome =
     | Refuted = 2
 
 let toDiagKind (raw: int) : DiagKind =
-    if raw >= 0 && raw <= 55 then enum<DiagKind>(raw)
+    if raw >= 0 && raw <= 81 then enum<DiagKind>(raw)
     else DiagKind.Unknown
+
+// Pure-NTU unboxed closed-set, CE specificity, parser, signature, and generic-type enums
+// (zero heap allocation, exact carrier bounds; int conversion confined to SoA array load/store boundaries)
+type CsOwnerKind =
+    | None = 0
+    | Fn = 1
+    | GenericType = 2
+    | SigElem = 3
+    | Abbrev = 4
+
+type CsPromoteMode =
+    | NonHeader = 0
+    | HeaderPhase1Bare = 1
+    | HeaderPhase2Validate = 2
+
+type CsGuardVerdict =
+    | Unknown = -1
+    | False = 0
+    | True = 1
+
+type CsEvalKind =
+    | Guard = 0
+    | IntVal = 1
+
+type CsPlatMode =
+    | Any = 0
+    | Bits32 = 1
+    | Bits64 = 2
+
+type CeScore =
+    | Mismatch = 0
+    | Unconstrained = 1
+    | ClosedSet = 2
+    | Parametric = 3
+    | Concrete = 4
+
+type TypePatMode =
+    | Or = 0
+    | Tuple = 1
+    | And = 2
+    | Atom = 3
+
+type SigElemKind =
+    | Unknown = 0
+    | Val = 1
+    | TypeDef = 2
+    | AbstractType = 3
+    | ProveLaw = 4
+    | RequirePred = 5
+    | RequireLet = 6
+    | ProveLet = 7
+
+type GenericTypeKind =
+    | Record = 0
+    | Union = 1
+
+type CsHeadFilterStatus =
+    | Unconstrained = 0
+    | NoMatch = 1
+    | Unique = 2
+    | Ambiguous = 3
+
+type CsArmOverlapRel =
+    | Disjoint = 0
+    | StrictPriority = 1
+    | MisorderedShadow = 2
+    | Identical = 3
+    | Incomparable = 4
+
+type ArrCompKind =
+    | Range = 1
+    | RangeStep = 2
+    | ForIn = 3
+    | ForRange = 4
+    | YieldBlock = 5
+
+type PatConsKind =
+    | BuiltinList = 1
+    | ContigArr = 2
+    | MutView = 3
+    | RoView = 4
+    | OctetArr = 5
+    | OctetMutView = 6
+    | OctetRoView = 7
+
+type VarKind =
+    | Unresolved = 0
+    | ConstLit = 1
+    | Local = 2
+    | FnRef = 3
+    | OptionNone = 4
+    | NullaryDu = 5
+    | ZeroArgFn = 6
+    | ListEmpty = 12
+
+type FieldKind =
+    | Unresolved = 0
+    | RecordField = 1
+    | ModFnRef = 2
+    | ModZeroArgFn = 3
+    | LoopStateField = 4
+    | EnumMember = 5
+
+type PatVarKind =
+    | Bind = 0
+    | OptionNone = 1
+    | NullaryDuOrEmpty = 2
+    | ConstLit = 3
+
+type PatCtorKind =
+    | Unresolved = 0
+    | OptionSome = 1
+    | ResultCase = 2
+    | DuCase = 3
+
+type ForLoopMode =
+    | RangeUp = 0
+    | RangeDown = 1
+    | ContigIn = 2
+
+type ParserMode =
+    | Block = 0
+    | Stmt = 1
+    | Infix = 2
+    | App = 3
+    | Atom = 4
+    | BracketArr = 5
+
+type TypeParseMode =
+    | Arrow = 0
+    | Tuple = 1
+    | Atom = 2
+
+type PatParseMode =
+    | Or = 0
+    | Tuple = 1
+    | And = 2
+    | Cons = 3
+    | CtorApp = 4
+    | Atom = 5
+
+type LastDiagKind =
+    | None = 0
+    | OblViolation = 1
+    | SigConform = 2
+    | OpaqueType = 3
+
+type LocKind =
+    | Normal = 0
+    | ConstInt = 1
+    | StaticArrLen = 2
+    | LocalFn = 3
+    | MutLocal = 4
+    | SeqAlias = 5
+    | UnannotatedParam = 6
+    | LocalErased = 7
+
+type LocSlotBit =
+    | ProveLet = 536870912
+    | RequireLet = 1073741824
+
+let hasLocSlotBit (slotInfo: int) (b: LocSlotBit) : bool =
+    (slotInfo &&& (int b)) <> 0
+
+let isErasedLocSlot (slotInfo: int) : bool =
+    (slotInfo &&& ((int LocSlotBit.ProveLet) ||| (int LocSlotBit.RequireLet))) <> 0
+
+type DocItemKind =
+    | None = 0
+    | Fn = 1
+    | Mod = 2
+    | Rec = 3
+    | Du = 4
+    | Enum = 5
+    | GenericType = 6
+    | ModHdr = 7
+
+type LoopInvCandKind =
+    | None = 0
+    | LowerBound = 1
+    | UpperBound = 2
+    | RelLe = 3
+
+type DecreasesErrKind =
+    | LoopNonNeg = 1
+    | LoopStep = 2
+    | RecNonNeg = 3
+    | RecStep = 4
+
+type DecInfoSlot =
+    | Count = 0
+    | Expr0 = 1
+    | Expr1 = 2
+    | DeclNode = 3
+
+type EgBuiltinCtorTag =
+    | OptionNone = 10000
+    | OptionSome = 10001
+    | ResultOk = 10002
+    | ResultError = 10003
+
+type ArrFlag =
+    | Mut = 1
+    | Pipe = 2
+    | ConstFlash = 4
+    | FlashEmitted = 8
+
+type ArrCompFlag =
+    | ArenaBacked = 4
+
+type ParamAttrFlag =
+    | NullTerminated = 1
+    | ByRef = 2
+    | ReadOnly = 4
+    | WriteOnly = 8
+
+type DeclAttrFlag =
+    | ReadOnly = 128
+
+type ProveDeclFlag =
+    | Ghost = 32
+    | Rec = 64
+    | MutualHead = 128
+    | MutualSibling = 256
+    | MutErr = 512
+
+type MlirFlagSlot =
+    | UseBoxView = 0
+    | UseEmptyI64Global = 1
+    | UseBoxOctetView = 2
+    | UseEmptyI8Global = 3
+    | UseEmptyListGlobal = 4
+    | PhgNodeCnt = 5
+    | CompBufSlot = 10
+    | CompCntSlot = 11
+    | CompCapSlot = 12
+    | CompArrTy = 13
+
+type TcFlagSlot =
+    | InEnsure = 0
+    | InTraceTarget = 1
+    | CurSynthRetTy = 2
+    | CompYieldElemTy = 3
+    | InAsync = 4
+    | CeSiteOff = 5
+    | TargetIsFpga = 6
+
+type AstSlot =
+    | Kind = 0
+    | F1 = 1
+    | F2 = 2
+    | F3 = 3
+    | F4 = 4
+    | F5 = 5
+    | Ty = 6
+    | Aux = 7
+
+type FnSlot =
+    | NameOff = 0
+    | NameLen = 1
+    | DeclNode = 2
+    | ParamStart = 3
+    | ParamCnt = 4
+    | RetTy = 5
+    | Flags = 6
+    | Aux = 7
+
+type LocSlot =
+    | NameOff = 0
+    | NameLen = 1
+    | Ty = 2
+    | SlotInfo = 3
+    | Kind = 4
+    | AuxVal = 5
+
+type CondPremKind =
+    | None = 0
+    | GeZero = 1
+    | LtLen = 2
+    | SumLeLen = 3
+    | LeLen = 4
+
+type ModeShiftState =
+    | None = 0
+    | OpenPending = 1
+    | ClosedDischarged = 2
+    | ClosedBlocked = 3
+
+type TypeKind =
+    | Unknown = 0
+    | Prim = 1
+    | Record = 2
+    | Union = 3
+    | Tuple = 4
+    | Option = 5
+    | Result = 6
+    | Fn = 7
+    | TyVar = 8
+    | Float = 9
+    | JsRef = 10
+    | Array = 11
+    | Enum = 12
+    | View = 13
+    | RoView = 14
+    | List = 15
+
+type TypeRange =
+    | RecBase = 1000
+    | DuBase = 2000
+    | TupBase = 3000
+    | OptBase = 4000
+    | ResBase = 5000
+    | FnBase = 6000
+    | TvarBase = 7000
+    | FloatDimBase = 8000
+    | JsRefBase = 9000
+    | ArrBase = 10000
+    | EnumBase = 11000
+    | ViewBase = 12000
+    | RoViewBase = 13000
+    | ListBase = 14000
+
+type StateSlot =
+    | TokCnt = 0
+    | Pos = 1
+    | AstCnt = 2
+    | ExCnt = 3
+    | StkTop = 4
+    | OutLen = 5
+    | Ssa = 6
+    | ErrCnt = 7
+    | ConstCnt = 8
+    | FnCnt = 9
+    | LocCnt = 10
+    | StrCnt = 11
+    | StrBytes = 12
+    | EntryFn = 13
+    | CurFn = 14
+    | UseStdout = 15
+    | UseStderr = 16
+    | UseFmtInt = 17
+    | UseStrEq = 18
+    | UseStrCat = 19
+    | UseBoxRef = 20
+    | UseArgv = 21
+    | UseCStr = 22
+    | SrcLen = 23
+    | DeclStart = 24
+    | DeclCnt = 25
+    | RecCnt = 26
+    | RecFldCnt = 27
+    | DuCnt = 28
+    | DuCaseCnt = 29
+    | TupCnt = 30
+    | OptCnt = 31
+    | ResCnt = 32
+    | FnSigCnt = 33
+    | LamCnt = 34
+    | SigCnt = 35
+    | SigElemCnt = 36
+    | ModCnt = 37
+    | UseBoxI64Ref = 38
+    | LocFloor = 39
+    | CurMod = 40
+    | OblErrCnt = 41
+    | ConstEvalOk = 42
+    | SilentDiags = 43
+    | LastDiagKind = 44
+    | ContractErr = 45
+    | SmtEnabled = 46
+    | InContract = 47
+    | WordSize = 48
+    | FileCnt = 49
+    | T4Flags = 50
+    | ParseErrOff = 51
+    | ParseErrLen = 52
+    | ParseErrCode = 53
+    | DiagCnt = 54
+    | MeasCnt = 55
+    | DimCnt = 56
+    | UseFmtFloat = 57
+    | C0I64 = 58
+    | C1I64 = 59
+    | C2I64 = 60
+    | C0Idx = 61
+    | C1Idx = 62
+    | C0I32 = 63
+
+type SymRegion =
+    | ConstBase = 0
+    | FnBase = 8192
+    | LocBase = 40960
+    | StrBase = 73728
+    | RecBase = 139264
+    | RecFldBase = 147456
+    | DuBase = 163840
+    | DuCaseBase = 167936
+    | TupBase = 188416
+    | OptBase = 192512
+    | ResBase = 196608
+    | FnSigBase = 200704
+    | ModBase = 212992
+    | SigElemBase = 221184
+    | TcFlags = 398000
+    | MlirFlags = 477500
+
+type FnFlag =
+    | Extern = 1
+    | Entry = 2
+    | Rec = 4
+    | Lambda = 8
+    | Hidden = 16
+    | Erased = 32
+    | Unreachable = 64
+    | ReadOnly = 128
+    | GradeZero = 4096
+    | JsExtern = 8192
+    | JsTier0 = 16384
+    | JsGlobal = 32768
+    | GenericTmpl = 268435456
+    | JsAsync = 536870912
+    | JsExportDefault = 1073741824
+    | JsHostClass = 2147483648
+    | JsBridge = 4294967296
+    | CeOp = 8589934592
+    | CeCustomOp = 17179869184
+    | Eager = 34359738368
+    | CsLaw = 68719476736
+    | LawSchema = 137438953472
+    | LocalErased = 274877906944
+
+let hasAnyForeignFnFlag (flags: int) : bool =
+    (flags &&& ((int FnFlag.Extern) ||| (int FnFlag.JsExtern) ||| (int FnFlag.JsAsync) ||| (int FnFlag.JsHostClass))) <> 0
+
+prove phg_rfc0006_fn_flags_disjoint =
+    ensure (
+        ((int FnFlag.LocalErased) &&& 274877906943) = 0
+        && ((int FnFlag.LocalErased) &&& (int FnFlag.LawSchema)) = 0
+        && int DiagKind.TypeInvInvalid = 74
+        && int DiagKind.KernelRejected = 75
+    )
+
+prove phg_diag_ids_contiguous =
+    ensure (int DiagKind.ForeignOp = 30 && int DiagKind.AccessImmut = 32 && int DiagKind.GradeZero = 35 && int DiagKind.ProofRefuted = 40 && int DiagKind.ProofUnsettled = 41 && int DiagKind.LemmaTotal = 42 && int DiagKind.DecreasesWf = 43 && int DiagKind.ContractImpure = 44 && int DiagKind.ContractUndef = 45 && int DiagKind.RangeOverflow = 46 && int DiagKind.StructEscape = 47 && int DiagKind.CeNoOverload = 48 && int DiagKind.CeCustomOpCtx = 49 && int DiagKind.CeBadBuilder = 50 && int DiagKind.CeAmbigOverload = 51 && int DiagKind.NoExceptions = 52 && int DiagKind.MustUse = 53 && int DiagKind.ExperimentalApi = 54 && int DiagKind.ObsoleteApi = 55)
+
+prove phg_cs_diag_ids_contiguous =
+    ensure (int DiagKind.CsLegacyTypeTest = 56 && int DiagKind.CsNotAType = 57 && int DiagKind.CsEmptyMeet = 58 && int DiagKind.CsCoeffectGuard = 59 && int DiagKind.CsRelMustDeclare = 60 && int DiagKind.CsUntouchableVar = 61 && int DiagKind.CsNeedsExpected = 62 && int DiagKind.CsNonExhaustive = 63 && int DiagKind.CsUnreachableArm = 64 && int DiagKind.CsAmbigOverlap = 65 && int DiagKind.CsLawFailed = 66 && int DiagKind.CsInvalidMember = 67 && int DiagKind.CsBadScrutinee = 68 && int DiagKind.CsPolyRec = 69 && int DiagKind.CsResourceBudget = 70 && int DiagKind.DeprecatedArrayPipe = 71 && int DiagKind.NonExhaustiveMatch = 72 && int DiagKind.AmbiguousConsPat = 73)
+
+let toProofOutcome (raw: int) : ProofOutcome =
+    match raw with
+    | 1 -> ProofOutcome.Proved
+    | 2 -> ProofOutcome.Refuted
+    | _ -> ProofOutcome.Unsettled
+
+let decSlot (slot: DecInfoSlot) : int =
+    require (int slot >= 0 && int slot <= 3)
+    ensure fun r -> r >= 0 && r <= 3
+    int slot
+
+let toArrCompKind (raw: int) : ArrCompKind =
+    ensure fun r ->
+        int r >= int ArrCompKind.Range && int r <= int ArrCompKind.YieldBlock &&
+        (raw < int ArrCompKind.Range || raw > int ArrCompKind.ForRange || int r = raw) &&
+        ((raw >= int ArrCompKind.Range && raw <= int ArrCompKind.ForRange) || int r = int ArrCompKind.YieldBlock)
+    if raw < int ArrCompKind.Range || raw > int ArrCompKind.ForRange then ArrCompKind.YieldBlock
+    else enum<ArrCompKind>(raw)
+
+let toPatConsKind (raw: int) : PatConsKind =
+    if raw >= 1 && raw <= 7 then enum<PatConsKind>(raw)
+    else PatConsKind.RoView
+
+let toVarKind (raw: int) : VarKind =
+    if raw = 12 then VarKind.ListEmpty
+    elif raw >= 0 && raw <= 6 then enum<VarKind>(raw)
+    else VarKind.Unresolved
+
+let toFieldKind (raw: int) : FieldKind =
+    if raw >= 0 && raw <= 5 then enum<FieldKind>(raw)
+    else FieldKind.Unresolved
+
+let toPatVarKind (raw: int) : PatVarKind =
+    if raw >= 0 && raw <= 3 then enum<PatVarKind>(raw)
+    else PatVarKind.Bind
+
+let toPatCtorKind (raw: int) : PatCtorKind =
+    if raw >= 0 && raw <= 3 then enum<PatCtorKind>(raw)
+    else PatCtorKind.Unresolved
+
+let forLoopMode (raw: int) : ForLoopMode =
+    let lo = raw &&& 15
+    if lo >= 0 && lo <= 2 then enum<ForLoopMode>(lo)
+    else ForLoopMode.RangeUp
+
+let forLoopSeqIdxPlus1 (raw: int) : int =
+    ensure fun r -> 0 <= r && r <= 4095
+    (raw >>> 4) &&& 4095
+
+let packForLoopMode (m: ForLoopMode) (seqIdxPlus1: int) : int =
+    require (seqIdxPlus1 >= 0 && seqIdxPlus1 <= 4095)
+    ensure fun r ->
+        ((r >>> 4) &&& 4095) = seqIdxPlus1 &&
+        (m <> ForLoopMode.RangeUp || (r &&& 15) = 0) &&
+        (m <> ForLoopMode.RangeDown || (r &&& 15) = 1) &&
+        (m <> ForLoopMode.ContigIn || (r &&& 15) = 2)
+    match m with
+    | ForLoopMode.RangeUp -> 0 ||| (seqIdxPlus1 <<< 4)
+    | ForLoopMode.RangeDown -> 1 ||| (seqIdxPlus1 <<< 4)
+    | ForLoopMode.ContigIn -> 2 ||| (seqIdxPlus1 <<< 4)
+    | _ -> 0 ||| (seqIdxPlus1 <<< 4)
+
+let toParserMode (raw: int) : ParserMode =
+    if raw >= 0 && raw <= 5 then enum<ParserMode>(raw)
+    else ParserMode.Block
+
+let toLastDiagKind (raw: int) : LastDiagKind =
+    if raw >= 0 && raw <= 3 then enum<LastDiagKind>(raw)
+    else LastDiagKind.None
+
+let toLocKind (raw: int) : LocKind =
+    if raw >= 0 && raw <= 7 then enum<LocKind>(raw)
+    else LocKind.Normal
+
+let toDocItemKind (raw: int) : DocItemKind =
+    if raw >= 0 && raw <= 7 then enum<DocItemKind>(raw)
+    else DocItemKind.None
+
+let toLoopInvCandKind (raw: int) : LoopInvCandKind =
+    if raw >= 0 && raw <= 3 then enum<LoopInvCandKind>(raw)
+    else LoopInvCandKind.None
+
+let toDecreasesErrKind (raw: int) : DecreasesErrKind =
+    if raw >= 1 && raw <= 4 then enum<DecreasesErrKind>(raw)
+    else DecreasesErrKind.RecStep
+
+let hasArrFlag (flags: int) (f: ArrFlag) : bool =
+    (flags &&& int f) <> 0
+
+let setArrFlag (flags: int) (f: ArrFlag) : int =
+    flags ||| int f
+
+let hasFnFlag (flags: int) (f: FnFlag) : bool =
+    (flags &&& int f) <> 0
+
+let setFnFlag (flags: int) (f: FnFlag) : int =
+    flags ||| int f
+
+let hasParamAttr (flags: int) (f: ParamAttrFlag) : bool =
+    (flags &&& int f) <> 0
+
+let setParamAttr (flags: int) (f: ParamAttrFlag) : int =
+    flags ||| int f
+
+let mlirFlagIdx (slot: MlirFlagSlot) : int =
+    require (int slot >= 0 && int slot < 16)
+    ensure fun r -> r >= int SymRegion.MlirFlags && r < int SymRegion.MlirFlags + 16
+    int SymRegion.MlirFlags + int slot
+
+let tcFlagIdx (slot: TcFlagSlot) : int =
+    require (int slot >= 0 && int slot <= 6)
+    ensure fun r -> r >= int SymRegion.TcFlags && r < int SymRegion.TcFlags + 16
+    int SymRegion.TcFlags + int slot
+
+let stSlotIdx (slot: StateSlot) : int =
+    require (int slot >= 0 && int slot < 64)
+    ensure fun r -> r >= 0 && r < 64
+    int slot
+
+prove st_const_cache_slots_in_bounds =
+    ensure (int StateSlot.C0I64 > int StateSlot.UseFmtFloat && int StateSlot.C0I32 < 64 &&
+            int StateSlot.C0I64 < int StateSlot.C1I64 && int StateSlot.C1I64 < int StateSlot.C2I64 &&
+            int StateSlot.C2I64 < int StateSlot.C0Idx && int StateSlot.C0Idx < int StateSlot.C1Idx &&
+            int StateSlot.C1Idx < int StateSlot.C0I32)
+
+let astSlotOff (nid: int) (slot: AstSlot) : int =
+    require (nid >= 0 && nid < 1000000 && int slot >= 0 && int slot <= 7)
+    ensure fun r -> r >= 0 && r = nid * 8 + int slot
+    nid * 8 + int slot
+
+let symFnSlotOff (fi: int) (slot: FnSlot) : int =
+    require (fi >= 0 && fi < 4096 && int slot >= 0 && int slot <= 7)
+    ensure fun r -> r >= int SymRegion.FnBase && r < int SymRegion.LocBase && r = int SymRegion.FnBase + fi * 8 + int slot
+    int SymRegion.FnBase + fi * 8 + int slot
+
+let symLocSlotOff (li: int) (slot: LocSlot) : int =
+    require (li >= 0 && li < 5460 && int slot >= 0 && int slot <= 5)
+    ensure fun r -> r >= int SymRegion.LocBase && r < int SymRegion.StrBase && r = int SymRegion.LocBase + li * 6 + int slot
+    int SymRegion.LocBase + li * 6 + int slot
+
+let makeTypeId (r: TypeRange) (id: int) : int =
+    require (id >= 0 && id < 1000)
+    ensure fun res -> res >= int r && res < int r + 1000 && res - int r = id
+    int r + id
+
+let typePayload (ty: int) (r: TypeRange) : int =
+    require (ty >= int r && ty < int r + 1000)
+    ensure fun id -> id >= 0 && id < 1000 && int r + id = ty
+    ty - int r
+
+let classifyType (ty: int) : TypeKind =
+    if ty <= 0 then TypeKind.Unknown
+    elif ty < int TypeRange.RecBase then TypeKind.Prim
+    elif ty < int TypeRange.DuBase then TypeKind.Record
+    elif ty < int TypeRange.TupBase then TypeKind.Union
+    elif ty < int TypeRange.OptBase then TypeKind.Tuple
+    elif ty < int TypeRange.ResBase then TypeKind.Option
+    elif ty < int TypeRange.FnBase then TypeKind.Result
+    elif ty < int TypeRange.TvarBase then TypeKind.Fn
+    elif ty < int TypeRange.FloatDimBase then TypeKind.TyVar
+    elif ty < int TypeRange.JsRefBase then TypeKind.Float
+    elif ty < int TypeRange.ArrBase then TypeKind.JsRef
+    elif ty < int TypeRange.EnumBase then TypeKind.Array
+    elif ty < int TypeRange.ViewBase then TypeKind.Enum
+    elif ty < int TypeRange.RoViewBase then TypeKind.View
+    elif ty < int TypeRange.ListBase then TypeKind.RoView
+    elif ty < int TypeRange.ListBase + 1000 then TypeKind.List
+    else TypeKind.Unknown
+
+let arrCompExCount (k: ArrCompKind) (varTokOrCnt: int) : int =
+    ensure fun r ->
+        r >= 0 &&
+        (k <> ArrCompKind.Range || r = 2) &&
+        (k <> ArrCompKind.RangeStep || r = 3) &&
+        (k <> ArrCompKind.ForIn || r = 3) &&
+        (k <> ArrCompKind.ForRange || r = 4) &&
+        (k <> ArrCompKind.YieldBlock || varTokOrCnt <= 0 || r = varTokOrCnt) &&
+        (k <> ArrCompKind.YieldBlock || varTokOrCnt > 0 || r = 0)
+    match k with
+    | ArrCompKind.Range -> 2
+    | ArrCompKind.RangeStep -> 3
+    | ArrCompKind.ForIn -> 3
+    | ArrCompKind.ForRange -> 4
+    | _ -> if varTokOrCnt > 0 then varTokOrCnt else 0
+
+prove phg_bav_enum_wire_tags =
+    ensure (int ArrCompKind.Range = 1 && int ArrCompKind.RangeStep = 2 && int ArrCompKind.ForIn = 3 &&
+            int ArrCompKind.ForRange = 4 && int ArrCompKind.YieldBlock = 5 &&
+            int PatConsKind.BuiltinList = 1 && int PatConsKind.ContigArr = 2 &&
+            int PatConsKind.MutView = 3 && int PatConsKind.RoView = 4 &&
+            int PatConsKind.OctetArr = 5 && int PatConsKind.OctetMutView = 6 &&
+            int PatConsKind.OctetRoView = 7 &&
+            int VarKind.Unresolved = 0 && int VarKind.ConstLit = 1 && int VarKind.Local = 2 &&
+            int VarKind.FnRef = 3 && int VarKind.OptionNone = 4 && int VarKind.NullaryDu = 5 &&
+            int VarKind.ZeroArgFn = 6 && int VarKind.ListEmpty = 12 &&
+            int FieldKind.RecordField = 1 && int FieldKind.ModFnRef = 2 && int FieldKind.ModZeroArgFn = 3 &&
+            int FieldKind.LoopStateField = 4 && int FieldKind.EnumMember = 5 &&
+            int PatVarKind.Bind = 0 && int PatVarKind.OptionNone = 1 && int PatVarKind.NullaryDuOrEmpty = 2 && int PatVarKind.ConstLit = 3 &&
+            int PatCtorKind.OptionSome = 1 && int PatCtorKind.ResultCase = 2 && int PatCtorKind.DuCase = 3 &&
+            int ForLoopMode.RangeUp = 0 && int ForLoopMode.RangeDown = 1 && int ForLoopMode.ContigIn = 2 &&
+            int ArrFlag.Mut = 1 && int ArrFlag.Pipe = 2 && int ArrFlag.ConstFlash = 4 && int ArrFlag.FlashEmitted = 8 &&
+            int FnFlag.Extern = 1 && int FnFlag.Entry = 2 && int FnFlag.Rec = 4 && int FnFlag.Lambda = 8 &&
+            int FnFlag.Hidden = 16 && int FnFlag.Erased = 32 && int FnFlag.Unreachable = 64 && int FnFlag.ReadOnly = 128 &&
+            int FnFlag.GradeZero = 4096 && int FnFlag.JsExtern = 8192 && int FnFlag.JsTier0 = 16384 &&
+            int FnFlag.JsGlobal = 32768 && int FnFlag.GenericTmpl = 268435456 &&
+            int TypeRange.RecBase = 1000 && int TypeRange.ListBase = 14000 &&
+            int SymRegion.FnBase = 8192 && int SymRegion.LocBase = 40960 &&
+            int SymRegion.TcFlags = 398000 && int SymRegion.MlirFlags = 477500)
+
+prove phg_type_id_roundtrip (id: int) =
+    require (id >= 0 && id < 1000)
+    ensure (typePayload (makeTypeId TypeRange.RecBase id) TypeRange.RecBase = id &&
+            typePayload (makeTypeId TypeRange.DuBase id) TypeRange.DuBase = id &&
+            typePayload (makeTypeId TypeRange.ArrBase id) TypeRange.ArrBase = id &&
+            typePayload (makeTypeId TypeRange.ViewBase id) TypeRange.ViewBase = id &&
+            typePayload (makeTypeId TypeRange.RoViewBase id) TypeRange.RoViewBase = id &&
+            typePayload (makeTypeId TypeRange.ListBase id) TypeRange.ListBase = id)
+
+prove phg_for_loop_mode_roundtrip (seqP1: int) =
+    require (seqP1 >= 0 && seqP1 <= 4095)
+    let p0 = packForLoopMode ForLoopMode.RangeUp seqP1
+    let p1 = packForLoopMode ForLoopMode.RangeDown seqP1
+    let p2 = packForLoopMode ForLoopMode.ContigIn seqP1
+    ensure ((p0 &&& 15) = 0 &&
+            (p1 &&& 15) = 1 &&
+            (p2 &&& 15) = 2 &&
+            ((p2 >>> 4) &&& 4095) = seqP1)
+
+prove arr_comp_ex_count_exact =
+    let c1 = arrCompExCount ArrCompKind.Range 0
+    let c2 = arrCompExCount ArrCompKind.RangeStep 0
+    let c3 = arrCompExCount ArrCompKind.ForIn 0
+    let c4 = arrCompExCount ArrCompKind.ForRange 0
+    let c5 = arrCompExCount ArrCompKind.YieldBlock 5
+    let c6 = arrCompExCount ArrCompKind.YieldBlock (-1)
+    ensure (c1 = 2 && c2 = 3 && c3 = 3 && c4 = 4 && c5 = 5 && c6 = 0)
+
+type AbbrevCycleState =
+    | Acyclic = 0
+    | Cyclic = 1
+
+type TupleKind =
+    | Ref = 0
+    | Struct = 1
+
+let toCsOwnerKind (raw: int) : CsOwnerKind =
+    if raw >= 0 && raw <= 4 then enum<CsOwnerKind>(raw)
+    else CsOwnerKind.None
+
+let toSigElemKind (raw: int) : SigElemKind =
+    if raw >= 1 && raw <= 7 then enum<SigElemKind>(raw)
+    else SigElemKind.Unknown
+
+let packSigErasedAux (retTyNode: int) (revExprN: int) : int =
+    require (-1 <= retTyNode && retTyNode < 16777215 && -1 <= revExprN && revExprN < 16777215)
+    ensure fun p -> p >= 0 && p = (retTyNode + 1) + (revExprN + 1) * 16777216
+    (retTyNode + 1) + (revExprN + 1) * 16777216
+
+let sigErasedRetNode (aux: int) : int =
+    ensure fun r -> r >= -1
+    if aux < 0 then -1 else (aux % 16777216) - 1
+
+let sigErasedRevExpr (aux: int) : int =
+    ensure fun r -> r >= -1
+    if aux < 0 then -1 else ((aux / 16777216) % 16777216) - 1
+
+prove phg_sig_erased_aux_roundtrip (r1: int) (e1: int) (r2: int) (e2: int) =
+    require (-1 <= r1 && r1 < 16777215 && -1 <= e1 && e1 < 16777215)
+    require (-1 <= r2 && r2 < 16777215 && -1 <= e2 && e2 < 16777215)
+    require (packSigErasedAux r1 e1 = packSigErasedAux r2 e2)
+    ensure (r1 = r2 && e1 = e2)
+    prove ((r1 + 1) + (e1 + 1) * 16777216 = (r2 + 1) + (e2 + 1) * 16777216)
+    prove (for rr in -1 .. 4 -> (for ee in -1 .. 4 -> (((rr + 1) + (ee + 1) * 16777216) % 16777216) - 1 = rr && ((((rr + 1) + (ee + 1) * 16777216) / 16777216) % 16777216) - 1 = ee))
+    if e1 < e2 then
+        prove ((r1 + 1) - (r2 + 1) = (e2 - e1) * 16777216 && (e2 - e1) * 16777216 >= 16777216 && (r1 + 1) - (r2 + 1) < 16777216)
+        prove (r1 = r2 && e1 = e2)
+    elif e1 > e2 then
+        prove ((r2 + 1) - (r1 + 1) = (e1 - e2) * 16777216 && (e1 - e2) * 16777216 >= 16777216 && (r2 + 1) - (r1 + 1) < 16777216)
+        prove (r1 = r2 && e1 = e2)
+    else
+        prove (e1 = e2 && r1 = r2)
+
+let packSigTypeAux (constrCnt: int) (invBlk: int) : int =
+    require (0 <= constrCnt && constrCnt < 256 && -1 <= invBlk && invBlk < 16777215)
+    ensure fun r -> r >= 0 && r = constrCnt + (invBlk + 1) * 256
+    constrCnt + (invBlk + 1) * 256
+
+let sigTypeConstrCnt (aux: int) : int =
+    if aux < 0 then 0 else aux % 256
+
+let sigTypeInvBlk (aux: int) : int =
+    ensure fun r -> r >= -1
+    if aux < 0 then -1 else (aux / 256) - 1
+
+prove phg_sig_type_aux_roundtrip =
+    ensure (for c in 0 .. 4 -> (for inv in -1 .. 4 -> ((c + (inv + 1) * 256) % 256) = c && (((c + (inv + 1) * 256) / 256) - 1) = inv))
+
+let toGenericTypeKind (raw: int) : GenericTypeKind =
+    if (raw &&& (int GTypeFlag.IsUnion)) <> 0 then GenericTypeKind.Union
+    else GenericTypeKind.Record
+
+let toCsArmOverlapRel (raw: int) : CsArmOverlapRel =
+    if raw >= 0 && raw <= 4 then enum<CsArmOverlapRel>(raw)
+    else CsArmOverlapRel.Disjoint
+
+let toAbbrevCycleState (raw: int) : AbbrevCycleState =
+    if raw <> 0 then AbbrevCycleState.Cyclic
+    else AbbrevCycleState.Acyclic
+
+let toTupleKind (raw: int) : TupleKind =
+    if raw = 1 then TupleKind.Struct
+    else TupleKind.Ref
+
+prove phg_cs_enum_wire_tags_core =
+    ensure (int CsOwnerKind.None = 0 && int CsOwnerKind.Fn = 1 && int CsOwnerKind.GenericType = 2 && int CsOwnerKind.SigElem = 3 && int CsOwnerKind.Abbrev = 4 &&
+            int CsPromoteMode.NonHeader = 0 && int CsPromoteMode.HeaderPhase1Bare = 1 && int CsPromoteMode.HeaderPhase2Validate = 2 &&
+            int CsGuardVerdict.Unknown = -1 && int CsGuardVerdict.False = 0 && int CsGuardVerdict.True = 1 &&
+            int CsEvalKind.Guard = 0 && int CsEvalKind.IntVal = 1 &&
+            int CsPlatMode.Any = 0 && int CsPlatMode.Bits32 = 1 && int CsPlatMode.Bits64 = 2)
+
+prove phg_cs_enum_wire_tags_ce_parser =
+    ensure (int CeScore.Mismatch = 0 && int CeScore.Unconstrained = 1 && int CeScore.ClosedSet = 2 && int CeScore.Parametric = 3 && int CeScore.Concrete = 4 &&
+            int TypePatMode.Or = 0 && int TypePatMode.Tuple = 1 && int TypePatMode.And = 2 && int TypePatMode.Atom = 3 &&
+            int SigElemKind.Val = 1 && int SigElemKind.TypeDef = 2 && int SigElemKind.AbstractType = 3 && int SigElemKind.ProveLaw = 4 &&
+            int SigElemKind.RequirePred = 5 && int SigElemKind.RequireLet = 6 && int SigElemKind.ProveLet = 7)
+
+prove phg_cs_enum_wire_tags_meta =
+    ensure (int GenericTypeKind.Record = 0 && int GenericTypeKind.Union = 1 &&
+            int CsHeadFilterStatus.Unconstrained = 0 && int CsHeadFilterStatus.NoMatch = 1 && int CsHeadFilterStatus.Unique = 2 && int CsHeadFilterStatus.Ambiguous = 3 &&
+            int CsArmOverlapRel.Disjoint = 0 && int CsArmOverlapRel.StrictPriority = 1 && int CsArmOverlapRel.MisorderedShadow = 2 && int CsArmOverlapRel.Identical = 3 && int CsArmOverlapRel.Incomparable = 4 &&
+            int AbbrevCycleState.Acyclic = 0 && int AbbrevCycleState.Cyclic = 1 &&
+            int TupleKind.Ref = 0 && int TupleKind.Struct = 1)
+
+// RFC 0005 Contiguous Array/View/List sym-table metadata (disjoint in 477500..481999, strictly < SYM_ABBREV_CNT = 482000)
+// SYM_MLIR_FLAGS: [+0]=USE_BOX_VIEW, [+1]=USE_EMPTY_I64_GLOBAL, [+2]=USE_BOX_OCTET_VIEW, [+3]=USE_EMPTY_I8_GLOBAL, [+4]=USE_EMPTY_LIST_GLOBAL
+let [<Literal>] SYM_VIEW_CAP = 512
+let [<Literal>] SYM_ROVIEW_CAP = 512
+let [<Literal>] SYM_LIST_CAP = 512
+
+// Closed-set & arbitrary-arity specialization sym-table metadata (reserved 482000..524287; 477500..481999 owned by RFC 0005)
+let [<Literal>] SYM_ABBREV_CAP = 256
+let [<Literal>] SYM_ABBREV_STRIDE = 8
+let [<Literal>] SYM_CS_CONSTR_CAP = 512
+let [<Literal>] SYM_CS_CONSTR_STRIDE = 8
+let [<Literal>] SYM_CS_MEM_CAP = 2048
+let [<Literal>] SYM_CS_MEM_STRIDE = 4
+let [<Literal>] SYM_CS_LAW_CAP = 512
+let [<Literal>] SYM_CS_LAW_STRIDE = 4
+let [<Literal>] SYM_FN_CS_MAP_CAP = 2048
+let [<Literal>] SYM_CS_MONO_ARG_CAP = 16384
+let [<Literal>] SYM_CS_ABLAW_CAP = 460
+let [<Literal>] SYM_CS_ABLAW_STRIDE = 10
+
+prove phg_rfc0005_sym_tables_in_bounds =
+    ensure (
+        (int SymRegion.DocAttrBase) + SYM_DOC_ATTR_CAP * SYM_DOC_ATTR_STRIDE <= (int SymRegion.MlirFlags)
+        && (int SymRegion.MlirFlags) + 16 <= (int SymRegion.ViewCnt)
+        && (int SymRegion.ViewBase) + SYM_VIEW_CAP <= (int SymRegion.RoViewCnt)
+        && (int SymRegion.RoViewBase) + SYM_ROVIEW_CAP <= (int SymRegion.ListCnt)
+        && (int SymRegion.ListBase) + SYM_LIST_CAP + 4 <= (int SymRegion.AbbrevCnt)
+    )
+
+prove phg_cs_sym_tables_in_bounds =
+    ensure ((int SymRegion.AbbrevBase) + SYM_ABBREV_CAP * SYM_ABBREV_STRIDE <= (int SymRegion.CsConstrCnt) &&
+            (int SymRegion.CsConstrBase) + SYM_CS_CONSTR_CAP * SYM_CS_CONSTR_STRIDE <= (int SymRegion.CsMemCnt) &&
+            (int SymRegion.CsMemBase) + SYM_CS_MEM_CAP * SYM_CS_MEM_STRIDE <= (int SymRegion.CsLawCnt) &&
+            (int SymRegion.CsLawBase) + SYM_CS_LAW_CAP * SYM_CS_LAW_STRIDE <= (int SymRegion.FnCsMapBase) &&
+            (int SymRegion.FnCsMapBase) + SYM_FN_CS_MAP_CAP * 2 <= (int SymRegion.CsMonoArgCnt) &&
+            (int SymRegion.CsMonoArgBase) + SYM_CS_MONO_ARG_CAP <= (int SymRegion.CsAblawCnt) &&
+            (int SymRegion.CsAblawBase) + SYM_CS_ABLAW_CAP * SYM_CS_ABLAW_STRIDE <= (int SymRegion.AbbrevOwnerBase) &&
+            (int SymRegion.AbbrevOwnerBase) + SYM_ABBREV_CAP <= (int SymRegion.CsCurScope) &&
+            (int SymRegion.CsCurScope) + 4 <= 524288)
 prove phg_phase1_sym_tables_in_bounds =
-    ensure (SYM_MONO_FN_META_BASE + SYM_MONO_FN_CAP * 8 <= SYM_EXTERN_CT_BASE && SYM_EXTERN_CT_BASE + 4096 <= SYM_SIG_NODE_BASE && SYM_SIG_NODE_BASE + 2048 <= SYM_TC_FLAGS && SYM_TC_FLAGS + 16 <= SYM_MATCH_PLAN_CNT && SYM_MATCH_PLAN_BASE + SYM_MATCH_PLAN_CAP * MP_STRIDE <= SYM_MATCH_LUT_CNT && SYM_MATCH_LUT_BASE + SYM_MATCH_LUT_CAP <= SYM_ENUM_CNT && SYM_ENUM_BASE + SYM_ENUM_CAP * SYM_ENUM_STRIDE <= SYM_ENUM_CASE_CNT && SYM_ENUM_CASE_BASE + SYM_ENUM_CASE_CAP * SYM_ENUM_CASE_STRIDE <= SYM_DU_FLAGS_BASE && SYM_DU_FLAGS_BASE + SYM_DU_FLAGS_CAP <= SYM_RFN_CNT && SYM_RFN_BASE + SYM_RFN_CAP * SYM_RFN_STRIDE <= SYM_MUTUAL_GRP_CNT && SYM_MUTUAL_GRP_BASE + SYM_MUTUAL_GRP_CAP <= 524288)
+    ensure ((int SymRegion.MonoFnMetaBase) + SYM_MONO_FN_CAP * 8 <= (int SymRegion.ExternCtBase) && (int SymRegion.ExternCtBase) + 4096 <= (int SymRegion.SigNodeBase) && (int SymRegion.SigNodeBase) + 2048 <= (int SymRegion.TcFlags) && (int SymRegion.TcFlags) + 16 <= (int SymRegion.MatchPlanCnt) && (int SymRegion.MatchPlanBase) + SYM_MATCH_PLAN_CAP * MP_STRIDE <= (int SymRegion.MatchLutCnt) && (int SymRegion.MatchLutBase) + SYM_MATCH_LUT_CAP <= (int SymRegion.EnumCnt) && (int SymRegion.EnumBase) + SYM_ENUM_CAP * SYM_ENUM_STRIDE <= (int SymRegion.EnumCaseCnt) && (int SymRegion.EnumCaseBase) + SYM_ENUM_CASE_CAP * SYM_ENUM_CASE_STRIDE <= (int SymRegion.DuFlagsBase) && (int SymRegion.DuFlagsBase) + SYM_DU_FLAGS_CAP <= (int SymRegion.RfnCnt) && (int SymRegion.RfnBase) + SYM_RFN_CAP * SYM_RFN_STRIDE <= (int SymRegion.MutualGrpCnt) && (int SymRegion.MutualGrpBase) + SYM_MUTUAL_GRP_CAP <= 524288)
+
+// RFC 0007 Settled Layout, BitPacked, ZeroInhabited, Two-Tier SoA & Arena Alignment Contracts
+let [<Literal>] REC_LAYOUT_STRIDE = 4
+let [<Literal>] SYM_REC_BITFLD_CAP = 4096
+let [<Literal>] REC_BITFLD_STRIDE = 4
+let [<Literal>] SYM_ZI_WORDS = 512
+let [<Literal>] SYM_ZI_BITS_PER_WORD = 30
+let [<Literal>] SYM_ARENA_ALIGN_CAP = 512
+let [<Literal>] SYM_PHG_AUX_CAP = 32768
+let [<Literal>] BITPACKED_CPU_MAX_BITS = 64
+
+let [<Literal>] SYM_CONST_CAP = 2048
+let [<Literal>] SYM_FN_CAP = 4096
+let [<Literal>] SYM_LOC_CAP = 5460
+let [<Literal>] SYM_STR_CAP = 32768
+let [<Literal>] SYM_REC_CAP = 1364
+let [<Literal>] SYM_REC_FLD_CAP = 4096
+let [<Literal>] SYM_DU_CAP = 680
+let [<Literal>] SYM_DU_CASE_CAP = 2560
+let [<Literal>] SYM_TUP_CAP = 512
+let [<Literal>] SYM_RES_CAP = 2048
+let [<Literal>] SYM_FNSIG_CAP = 1536
+let [<Literal>] SYM_MOD_CAP = 1364
+let [<Literal>] SYM_SIG_ELEM_CAP = 10240
+
+prove sym_core_soa_regions_in_bounds =
+    ensure (
+        (int SymRegion.ConstBase) + SYM_CONST_CAP * 4 <= (int SymRegion.FnBase)
+        && (int SymRegion.FnBase) + SYM_FN_CAP * 8 <= (int SymRegion.LocBase)
+        && (int SymRegion.LocBase) + SYM_LOC_CAP * 6 <= (int SymRegion.StrBase)
+        && (int SymRegion.StrBase) + SYM_STR_CAP * 2 <= (int SymRegion.RecBase)
+        && (int SymRegion.RecBase) + SYM_REC_CAP * 6 <= (int SymRegion.RecFldBase)
+        && (int SymRegion.RecFldBase) + SYM_REC_FLD_CAP * 4 <= (int SymRegion.DuBase)
+        && (int SymRegion.DuBase) + SYM_DU_CAP * 6 <= (int SymRegion.DuCaseBase)
+        && (int SymRegion.DuCaseBase) + SYM_DU_CASE_CAP * 8 <= (int SymRegion.TupBase)
+        && (int SymRegion.TupBase) + SYM_TUP_CAP * 8 <= (int SymRegion.OptBase)
+        && (int SymRegion.ResBase) + SYM_RES_CAP * 2 <= (int SymRegion.FnSigBase)
+        && (int SymRegion.FnSigBase) + SYM_FNSIG_CAP * 8 <= (int SymRegion.ModBase)
+        && (int SymRegion.ModBase) + SYM_MOD_CAP * 6 <= (int SymRegion.SigElemBase)
+        && (int SymRegion.SigElemBase) + SYM_SIG_ELEM_CAP * 4 <= (int SymRegion.HashConstBase)
+    )
+
+[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
+type SymConstSoA =
+    { NameOff: View<int>
+      NameLen: View<int>
+      Val: View<int>
+      Ty: View<int> }
+
+[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
+type SymFnSoA =
+    { NameOff: View<int>
+      NameLen: View<int>
+      DeclNode: View<int>
+      ParamStart: View<int>
+      ParamCnt: View<int>
+      RetTy: View<int>
+      Flags: View<int>
+      Aux: View<int> }
+
+[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
+type SymLocSoA =
+    { NameOff: View<int>
+      NameLen: View<int>
+      Ty: View<int>
+      SlotInfo: View<int>
+      Kind: View<int>
+      AuxVal: View<int> }
+
+[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
+type SymStrSoA =
+    { Off: View<int>
+      Len: View<int> }
+
+[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
+type SymRecSoA =
+    { NameOff: View<int>
+      NameLen: View<int>
+      FldStart: View<int>
+      FldCnt: View<int>
+      DeclNode: View<int>
+      OwnerMod: View<int> }
+
+[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
+type SymRecFldSoA =
+    { NameOff: View<int>
+      NameLen: View<int>
+      Ty: View<int>
+      Flags: View<int> }
+
+[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
+type SymDuSoA =
+    { NameOff: View<int>
+      NameLen: View<int>
+      CaseStart: View<int>
+      CaseCnt: View<int>
+      DeclNode: View<int>
+      OwnerMod: View<int> }
+
+[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
+type SymDuCaseSoA =
+    { NameOff: View<int>
+      NameLen: View<int>
+      DuId: View<int>
+      Tag: View<int>
+      PayCnt: View<int>
+      P0: View<int>
+      P1: View<int>
+      P2: View<int> }
+
+[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
+type SymTupSoA =
+    { Arity: View<int>
+      E0: View<int>
+      E1: View<int>
+      E2: View<int>
+      E3: View<int>
+      ExOff: View<int>
+      Aux0: View<int>
+      Kind: View<int> }
+
+[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
+type SymResSoA =
+    { OkTy: View<int>
+      ErrTy: View<int> }
+
+[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
+type SymFnSigSoA =
+    { ParamCnt: View<int>
+      RetTy: View<int>
+      Flags: View<int>
+      P0: View<int>
+      P1: View<int>
+      P2: View<int>
+      P3: View<int>
+      Aux: View<int> }
+
+[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
+type SymModSoA =
+    { NameOff: View<int>
+      NameLen: View<int>
+      C2: View<int>
+      C3: View<int>
+      C4: View<int>
+      C5: View<int> }
+
+[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
+type SymSigElemSoA =
+    { SigIdx: View<int>
+      C1: View<int>
+      C2: View<int>
+      C3: View<int> }
+
+let symConstSoaOfSym (sym: int array) : SymConstSoA =
+    if sym.Length >= SYM_CAP then
+        let b = symSlot SymRegion.ConstBase
+        { NameOff = View.slice (b + 0 * SYM_CONST_CAP) (b + 1 * SYM_CONST_CAP - 1) sym
+          NameLen = View.slice (b + 1 * SYM_CONST_CAP) (b + 2 * SYM_CONST_CAP - 1) sym
+          Val     = View.slice (b + 2 * SYM_CONST_CAP) (b + 3 * SYM_CONST_CAP - 1) sym
+          Ty      = View.slice (b + 3 * SYM_CONST_CAP) (b + 4 * SYM_CONST_CAP - 1) sym }
+    else
+        let a = Arena.create (4 * 8 + 16)
+        { NameOff = Arena.alloc a 1; NameLen = Arena.alloc a 1; Val = Arena.alloc a 1; Ty = Arena.alloc a 1 }
+
+let symFnSoaOfSym (sym: int array) : SymFnSoA =
+    if sym.Length >= SYM_CAP then
+        let b = symSlot SymRegion.FnBase
+        { NameOff    = View.slice (b + 0 * SYM_FN_CAP) (b + 1 * SYM_FN_CAP - 1) sym
+          NameLen    = View.slice (b + 1 * SYM_FN_CAP) (b + 2 * SYM_FN_CAP - 1) sym
+          DeclNode   = View.slice (b + 2 * SYM_FN_CAP) (b + 3 * SYM_FN_CAP - 1) sym
+          ParamStart = View.slice (b + 3 * SYM_FN_CAP) (b + 4 * SYM_FN_CAP - 1) sym
+          ParamCnt   = View.slice (b + 4 * SYM_FN_CAP) (b + 5 * SYM_FN_CAP - 1) sym
+          RetTy      = View.slice (b + 5 * SYM_FN_CAP) (b + 6 * SYM_FN_CAP - 1) sym
+          Flags      = View.slice (b + 6 * SYM_FN_CAP) (b + 7 * SYM_FN_CAP - 1) sym
+          Aux        = View.slice (b + 7 * SYM_FN_CAP) (b + 8 * SYM_FN_CAP - 1) sym }
+    else
+        let a = Arena.create (8 * 8 + 16)
+        { NameOff = Arena.alloc a 1; NameLen = Arena.alloc a 1; DeclNode = Arena.alloc a 1; ParamStart = Arena.alloc a 1
+          ParamCnt = Arena.alloc a 1; RetTy = Arena.alloc a 1; Flags = Arena.alloc a 1; Aux = Arena.alloc a 1 }
+
+let symLocSoaOfSym (sym: int array) : SymLocSoA =
+    if sym.Length >= SYM_CAP then
+        let b = symSlot SymRegion.LocBase
+        { NameOff  = View.slice (b + 0 * SYM_LOC_CAP) (b + 1 * SYM_LOC_CAP - 1) sym
+          NameLen  = View.slice (b + 1 * SYM_LOC_CAP) (b + 2 * SYM_LOC_CAP - 1) sym
+          Ty       = View.slice (b + 2 * SYM_LOC_CAP) (b + 3 * SYM_LOC_CAP - 1) sym
+          SlotInfo = View.slice (b + 3 * SYM_LOC_CAP) (b + 4 * SYM_LOC_CAP - 1) sym
+          Kind     = View.slice (b + 4 * SYM_LOC_CAP) (b + 5 * SYM_LOC_CAP - 1) sym
+          AuxVal   = View.slice (b + 5 * SYM_LOC_CAP) (b + 6 * SYM_LOC_CAP - 1) sym }
+    else
+        let a = Arena.create (6 * 8 + 16)
+        { NameOff = Arena.alloc a 1; NameLen = Arena.alloc a 1; Ty = Arena.alloc a 1
+          SlotInfo = Arena.alloc a 1; Kind = Arena.alloc a 1; AuxVal = Arena.alloc a 1 }
+
+let symStrSoaOfSym (sym: int array) : SymStrSoA =
+    if sym.Length >= SYM_CAP then
+        let b = symSlot SymRegion.StrBase
+        { Off = View.slice (b + 0 * SYM_STR_CAP) (b + 1 * SYM_STR_CAP - 1) sym
+          Len = View.slice (b + 1 * SYM_STR_CAP) (b + 2 * SYM_STR_CAP - 1) sym }
+    else
+        let a = Arena.create (2 * 8 + 16)
+        { Off = Arena.alloc a 1; Len = Arena.alloc a 1 }
+
+let symRecSoaOfSym (sym: int array) : SymRecSoA =
+    if sym.Length >= SYM_CAP then
+        let b = symSlot SymRegion.RecBase
+        { NameOff  = View.slice (b + 0 * SYM_REC_CAP) (b + 1 * SYM_REC_CAP - 1) sym
+          NameLen  = View.slice (b + 1 * SYM_REC_CAP) (b + 2 * SYM_REC_CAP - 1) sym
+          FldStart = View.slice (b + 2 * SYM_REC_CAP) (b + 3 * SYM_REC_CAP - 1) sym
+          FldCnt   = View.slice (b + 3 * SYM_REC_CAP) (b + 4 * SYM_REC_CAP - 1) sym
+          DeclNode = View.slice (b + 4 * SYM_REC_CAP) (b + 5 * SYM_REC_CAP - 1) sym
+          OwnerMod = View.slice (b + 5 * SYM_REC_CAP) (b + 6 * SYM_REC_CAP - 1) sym }
+    else
+        let a = Arena.create (6 * 8 + 16)
+        { NameOff = Arena.alloc a 1; NameLen = Arena.alloc a 1; FldStart = Arena.alloc a 1
+          FldCnt = Arena.alloc a 1; DeclNode = Arena.alloc a 1; OwnerMod = Arena.alloc a 1 }
+
+let symRecFldSoaOfSym (sym: int array) : SymRecFldSoA =
+    if sym.Length >= SYM_CAP then
+        let b = symSlot SymRegion.RecFldBase
+        { NameOff = View.slice (b + 0 * SYM_REC_FLD_CAP) (b + 1 * SYM_REC_FLD_CAP - 1) sym
+          NameLen = View.slice (b + 1 * SYM_REC_FLD_CAP) (b + 2 * SYM_REC_FLD_CAP - 1) sym
+          Ty      = View.slice (b + 2 * SYM_REC_FLD_CAP) (b + 3 * SYM_REC_FLD_CAP - 1) sym
+          Flags   = View.slice (b + 3 * SYM_REC_FLD_CAP) (b + 4 * SYM_REC_FLD_CAP - 1) sym }
+    else
+        let a = Arena.create (4 * 8 + 16)
+        { NameOff = Arena.alloc a 1; NameLen = Arena.alloc a 1; Ty = Arena.alloc a 1; Flags = Arena.alloc a 1 }
+
+let symDuSoaOfSym (sym: int array) : SymDuSoA =
+    if sym.Length >= SYM_CAP then
+        let b = symSlot SymRegion.DuBase
+        { NameOff   = View.slice (b + 0 * SYM_DU_CAP) (b + 1 * SYM_DU_CAP - 1) sym
+          NameLen   = View.slice (b + 1 * SYM_DU_CAP) (b + 2 * SYM_DU_CAP - 1) sym
+          CaseStart = View.slice (b + 2 * SYM_DU_CAP) (b + 3 * SYM_DU_CAP - 1) sym
+          CaseCnt   = View.slice (b + 3 * SYM_DU_CAP) (b + 4 * SYM_DU_CAP - 1) sym
+          DeclNode  = View.slice (b + 4 * SYM_DU_CAP) (b + 5 * SYM_DU_CAP - 1) sym
+          OwnerMod  = View.slice (b + 5 * SYM_DU_CAP) (b + 6 * SYM_DU_CAP - 1) sym }
+    else
+        let a = Arena.create (6 * 8 + 16)
+        { NameOff = Arena.alloc a 1; NameLen = Arena.alloc a 1; CaseStart = Arena.alloc a 1
+          CaseCnt = Arena.alloc a 1; DeclNode = Arena.alloc a 1; OwnerMod = Arena.alloc a 1 }
+
+let symDuCaseSoaOfSym (sym: int array) : SymDuCaseSoA =
+    if sym.Length >= SYM_CAP then
+        let b = symSlot SymRegion.DuCaseBase
+        { NameOff = View.slice (b + 0 * SYM_DU_CASE_CAP) (b + 1 * SYM_DU_CASE_CAP - 1) sym
+          NameLen = View.slice (b + 1 * SYM_DU_CASE_CAP) (b + 2 * SYM_DU_CASE_CAP - 1) sym
+          DuId    = View.slice (b + 2 * SYM_DU_CASE_CAP) (b + 3 * SYM_DU_CASE_CAP - 1) sym
+          Tag     = View.slice (b + 3 * SYM_DU_CASE_CAP) (b + 4 * SYM_DU_CASE_CAP - 1) sym
+          PayCnt  = View.slice (b + 4 * SYM_DU_CASE_CAP) (b + 5 * SYM_DU_CASE_CAP - 1) sym
+          P0      = View.slice (b + 5 * SYM_DU_CASE_CAP) (b + 6 * SYM_DU_CASE_CAP - 1) sym
+          P1      = View.slice (b + 6 * SYM_DU_CASE_CAP) (b + 7 * SYM_DU_CASE_CAP - 1) sym
+          P2      = View.slice (b + 7 * SYM_DU_CASE_CAP) (b + 8 * SYM_DU_CASE_CAP - 1) sym }
+    else
+        let a = Arena.create (8 * 8 + 16)
+        { NameOff = Arena.alloc a 1; NameLen = Arena.alloc a 1; DuId = Arena.alloc a 1; Tag = Arena.alloc a 1
+          PayCnt = Arena.alloc a 1; P0 = Arena.alloc a 1; P1 = Arena.alloc a 1; P2 = Arena.alloc a 1 }
+
+let symTupSoaOfSym (sym: int array) : SymTupSoA =
+    if sym.Length >= SYM_CAP then
+        let b = symSlot SymRegion.TupBase
+        { Arity = View.slice (b + 0 * SYM_TUP_CAP) (b + 1 * SYM_TUP_CAP - 1) sym
+          E0    = View.slice (b + 1 * SYM_TUP_CAP) (b + 2 * SYM_TUP_CAP - 1) sym
+          E1    = View.slice (b + 2 * SYM_TUP_CAP) (b + 3 * SYM_TUP_CAP - 1) sym
+          E2    = View.slice (b + 3 * SYM_TUP_CAP) (b + 4 * SYM_TUP_CAP - 1) sym
+          E3    = View.slice (b + 4 * SYM_TUP_CAP) (b + 5 * SYM_TUP_CAP - 1) sym
+          ExOff = View.slice (b + 5 * SYM_TUP_CAP) (b + 6 * SYM_TUP_CAP - 1) sym
+          Aux0  = View.slice (b + 6 * SYM_TUP_CAP) (b + 7 * SYM_TUP_CAP - 1) sym
+          Kind  = View.slice (b + 7 * SYM_TUP_CAP) (b + 8 * SYM_TUP_CAP - 1) sym }
+    else
+        let a = Arena.create (8 * 8 + 16)
+        { Arity = Arena.alloc a 1; E0 = Arena.alloc a 1; E1 = Arena.alloc a 1; E2 = Arena.alloc a 1
+          E3 = Arena.alloc a 1; ExOff = Arena.alloc a 1; Aux0 = Arena.alloc a 1; Kind = Arena.alloc a 1 }
+
+let symResSoaOfSym (sym: int array) : SymResSoA =
+    if sym.Length >= SYM_CAP then
+        let b = symSlot SymRegion.ResBase
+        { OkTy  = View.slice (b + 0 * SYM_RES_CAP) (b + 1 * SYM_RES_CAP - 1) sym
+          ErrTy = View.slice (b + 1 * SYM_RES_CAP) (b + 2 * SYM_RES_CAP - 1) sym }
+    else
+        let a = Arena.create (2 * 8 + 16)
+        { OkTy = Arena.alloc a 1; ErrTy = Arena.alloc a 1 }
+
+let symFnSigSoaOfSym (sym: int array) : SymFnSigSoA =
+    if sym.Length >= SYM_CAP then
+        let b = symSlot SymRegion.FnSigBase
+        { ParamCnt = View.slice (b + 0 * SYM_FNSIG_CAP) (b + 1 * SYM_FNSIG_CAP - 1) sym
+          RetTy    = View.slice (b + 1 * SYM_FNSIG_CAP) (b + 2 * SYM_FNSIG_CAP - 1) sym
+          Flags    = View.slice (b + 2 * SYM_FNSIG_CAP) (b + 3 * SYM_FNSIG_CAP - 1) sym
+          P0       = View.slice (b + 3 * SYM_FNSIG_CAP) (b + 4 * SYM_FNSIG_CAP - 1) sym
+          P1       = View.slice (b + 4 * SYM_FNSIG_CAP) (b + 5 * SYM_FNSIG_CAP - 1) sym
+          P2       = View.slice (b + 5 * SYM_FNSIG_CAP) (b + 6 * SYM_FNSIG_CAP - 1) sym
+          P3       = View.slice (b + 6 * SYM_FNSIG_CAP) (b + 7 * SYM_FNSIG_CAP - 1) sym
+          Aux      = View.slice (b + 7 * SYM_FNSIG_CAP) (b + 8 * SYM_FNSIG_CAP - 1) sym }
+    else
+        let a = Arena.create (8 * 8 + 16)
+        { ParamCnt = Arena.alloc a 1; RetTy = Arena.alloc a 1; Flags = Arena.alloc a 1; P0 = Arena.alloc a 1
+          P1 = Arena.alloc a 1; P2 = Arena.alloc a 1; P3 = Arena.alloc a 1; Aux = Arena.alloc a 1 }
+
+let symModSoaOfSym (sym: int array) : SymModSoA =
+    if sym.Length >= SYM_CAP then
+        let b = symSlot SymRegion.ModBase
+        { NameOff = View.slice (b + 0 * SYM_MOD_CAP) (b + 1 * SYM_MOD_CAP - 1) sym
+          NameLen = View.slice (b + 1 * SYM_MOD_CAP) (b + 2 * SYM_MOD_CAP - 1) sym
+          C2      = View.slice (b + 2 * SYM_MOD_CAP) (b + 3 * SYM_MOD_CAP - 1) sym
+          C3      = View.slice (b + 3 * SYM_MOD_CAP) (b + 4 * SYM_MOD_CAP - 1) sym
+          C4      = View.slice (b + 4 * SYM_MOD_CAP) (b + 5 * SYM_MOD_CAP - 1) sym
+          C5      = View.slice (b + 5 * SYM_MOD_CAP) (b + 6 * SYM_MOD_CAP - 1) sym }
+    else
+        let a = Arena.create (6 * 8 + 16)
+        { NameOff = Arena.alloc a 1; NameLen = Arena.alloc a 1; C2 = Arena.alloc a 1
+          C3 = Arena.alloc a 1; C4 = Arena.alloc a 1; C5 = Arena.alloc a 1 }
+
+let symSigElemSoaOfSym (sym: int array) : SymSigElemSoA =
+    if sym.Length >= SYM_CAP then
+        let b = symSlot SymRegion.SigElemBase
+        { SigIdx = View.slice (b + 0 * SYM_SIG_ELEM_CAP) (b + 1 * SYM_SIG_ELEM_CAP - 1) sym
+          C1     = View.slice (b + 1 * SYM_SIG_ELEM_CAP) (b + 2 * SYM_SIG_ELEM_CAP - 1) sym
+          C2     = View.slice (b + 2 * SYM_SIG_ELEM_CAP) (b + 3 * SYM_SIG_ELEM_CAP - 1) sym
+          C3     = View.slice (b + 3 * SYM_SIG_ELEM_CAP) (b + 4 * SYM_SIG_ELEM_CAP - 1) sym }
+    else
+        let a = Arena.create (4 * 8 + 16)
+        { SigIdx = Arena.alloc a 1; C1 = Arena.alloc a 1; C2 = Arena.alloc a 1; C3 = Arena.alloc a 1 }
+
+[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
+type SymDiagSoA = { Off: View<int>; Len: View<int>; CodeId: View<int>; Aux: View<int> }
+
+[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
+type SymCapSoA = { Off: View<int>; Len: View<int>; Ty: View<int>; Flags: View<int> }
+
+[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
+type SymLamMetaSoA = { CapStart: View<int>; CapCnt: View<int>; Flags: View<int>; OwnerLetN: View<int> }
+
+[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
+type SymGTypeSoA =
+    { NameOff: View<int>; NameLen: View<int>; Kind: View<int>; DeclNode: View<int>
+      TpStart: View<int>; TpCnt: View<int>; OwnerMod: View<int>; NameHash: View<int> }
+
+[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
+type SymTParamSoA = { Off: View<int>; Len: View<int> }
+
+[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
+type SymMonoTypeSoA =
+    { KindAndTid: View<int>; ArgCnt: View<int>; A0: View<int>; A1: View<int>; A2: View<int>; ConcreteId: View<int> }
+
+[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
+type SymTSubSoA = { Off: View<int>; Len: View<int>; ConcreteTy: View<int> }
+
+[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
+type SymMonoFnSoA =
+    { TemplateFi: View<int>; ArgCnt: View<int>; A0: View<int>; A1: View<int>
+      A2: View<int>; A3: View<int>; ConcreteFi: View<int>; Flags: View<int> }
+
+[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
+type SymMatchPlanSoA = { Kind: View<int>; MinTag: View<int>; Mask: View<int>; Aux: View<int> }
+
+[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
+type SymEnumSoA =
+    { NameOff: View<int>; NameLen: View<int>; CaseStart: View<int>; CaseCnt: View<int>
+      MinVal: View<int>; MaxVal: View<int>; MetaWord: View<int>; DeclNode: View<int> }
+
+[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
+type SymEnumCaseSoA = { NameOff: View<int>; NameLen: View<int>; EnumId: View<int>; ConstVal: View<int> }
+
+[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
+type SymRfnSoA =
+    { FnTyId: View<int>; PNameTok0: View<int>; PNameTok1: View<int>; ReqPredN: View<int>
+      EnsPredN: View<int>; EnsRetTok: View<int>; RfnNode: View<int>; Flags: View<int> }
+
+[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
+type SymCeOpSoA = { OwnerModId: View<int>; OpKind: View<int>; FnId: View<int>; CustomNameTok: View<int> }
+
+[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
+type SymCeSeqSoA =
+    { VarTok: View<int>; LoN: View<int>; HiN: View<int>; CondN: View<int>
+      YieldN: View<int>; C5: View<int>; C6: View<int>; C7: View<int> }
+
+[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
+type SymCeExtSoA = { ExtModId: View<int>; TargetModId: View<int> }
+
+[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
+type SymCeOpenSoA = { ModId: View<int>; OpenOff: View<int>; ScopeEndOff: View<int>; Aux: View<int> }
+
+[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
+type SymDocAttrSoA =
+    { ItemKind: View<int>; ItemId: View<int>; DocFlags: View<int>
+      DocGroupTok: View<int>; LifeMsgTok: View<int>; MustUseMsgTok: View<int> }
+
+[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
+type SymRecLayoutSoA = { LayoutKind: View<int>; AlignAndMeta: View<int>; TotalBits: View<int>; CarrierBits: View<int> }
+
+[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
+type SymRecBitFldSoA = { BitOff: View<int>; BitWidth: View<int>; Bias: View<int>; Flags: View<int> }
+
+[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
+type SymAbbrevSoA = { C0: View<int>; C1: View<int>; C2: View<int>; C3: View<int>; C4: View<int>; C5: View<int>; C6: View<int>; C7: View<int> }
+
+[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
+type SymCsConstrSoA = { C0: View<int>; C1: View<int>; C2: View<int>; C3: View<int>; C4: View<int>; C5: View<int>; C6: View<int>; C7: View<int> }
+
+[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
+type SymCsMemSoA = { C0: View<int>; C1: View<int>; C2: View<int>; C3: View<int> }
+
+[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
+type SymCsLawSoA = { C0: View<int>; C1: View<int>; C2: View<int>; C3: View<int> }
+
+[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
+type SymFnCsMapSoA = { C0: View<int>; C1: View<int> }
+
+[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
+type SymCsAblawHeadSoA = { C0: View<int>; C1: View<int>; C2: View<int>; C3: View<int>; C4: View<int>; C5: View<int> }
+
+[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
+type SymCsAblawTailSoA = { C6: View<int>; C7: View<int>; C8: View<int>; C9: View<int> }
+
+[<Struct>]
+type SymCsAblawSoA = { Head: SymCsAblawHeadSoA; Tail: SymCsAblawTailSoA }
+
+let symDiagSoaOfSym (sym: int array) : SymDiagSoA =
+    if sym.Length >= SYM_CAP then
+        let b = symSlot SymRegion.DiagBase
+        { Off = View.slice (b + 0 * SYM_DIAG_CAP) (b + 1 * SYM_DIAG_CAP - 1) sym
+          Len = View.slice (b + 1 * SYM_DIAG_CAP) (b + 2 * SYM_DIAG_CAP - 1) sym
+          CodeId = View.slice (b + 2 * SYM_DIAG_CAP) (b + 3 * SYM_DIAG_CAP - 1) sym
+          Aux = View.slice (b + 3 * SYM_DIAG_CAP) (b + 4 * SYM_DIAG_CAP - 1) sym }
+    else
+        let a = Arena.create (4 * 8 + 16)
+        { Off = Arena.alloc a 1; Len = Arena.alloc a 1; CodeId = Arena.alloc a 1; Aux = Arena.alloc a 1 }
+
+let symCapSoaOfSym (sym: int array) : SymCapSoA =
+    if sym.Length >= SYM_CAP then
+        let b = symSlot SymRegion.CapBase
+        { Off = View.slice (b + 0 * SYM_CAP_CAP) (b + 1 * SYM_CAP_CAP - 1) sym
+          Len = View.slice (b + 1 * SYM_CAP_CAP) (b + 2 * SYM_CAP_CAP - 1) sym
+          Ty = View.slice (b + 2 * SYM_CAP_CAP) (b + 3 * SYM_CAP_CAP - 1) sym
+          Flags = View.slice (b + 3 * SYM_CAP_CAP) (b + 4 * SYM_CAP_CAP - 1) sym }
+    else
+        let a = Arena.create (4 * 8 + 16)
+        { Off = Arena.alloc a 1; Len = Arena.alloc a 1; Ty = Arena.alloc a 1; Flags = Arena.alloc a 1 }
+
+let symLamMetaSoaOfSym (sym: int array) : SymLamMetaSoA =
+    if sym.Length >= SYM_CAP then
+        let b = symSlot SymRegion.LamMetaBase
+        { CapStart = View.slice (b + 0 * SYM_LAM_META_CAP) (b + 1 * SYM_LAM_META_CAP - 1) sym
+          CapCnt = View.slice (b + 1 * SYM_LAM_META_CAP) (b + 2 * SYM_LAM_META_CAP - 1) sym
+          Flags = View.slice (b + 2 * SYM_LAM_META_CAP) (b + 3 * SYM_LAM_META_CAP - 1) sym
+          OwnerLetN = View.slice (b + 3 * SYM_LAM_META_CAP) (b + 4 * SYM_LAM_META_CAP - 1) sym }
+    else
+        let a = Arena.create (4 * 8 + 16)
+        { CapStart = Arena.alloc a 1; CapCnt = Arena.alloc a 1; Flags = Arena.alloc a 1; OwnerLetN = Arena.alloc a 1 }
+
+let symGTypeSoaOfSym (sym: int array) : SymGTypeSoA =
+    if sym.Length >= SYM_CAP then
+        let b = symSlot SymRegion.GTypeBase
+        { NameOff = View.slice (b + 0 * SYM_GTYPE_CAP) (b + 1 * SYM_GTYPE_CAP - 1) sym
+          NameLen = View.slice (b + 1 * SYM_GTYPE_CAP) (b + 2 * SYM_GTYPE_CAP - 1) sym
+          Kind = View.slice (b + 2 * SYM_GTYPE_CAP) (b + 3 * SYM_GTYPE_CAP - 1) sym
+          DeclNode = View.slice (b + 3 * SYM_GTYPE_CAP) (b + 4 * SYM_GTYPE_CAP - 1) sym
+          TpStart = View.slice (b + 4 * SYM_GTYPE_CAP) (b + 5 * SYM_GTYPE_CAP - 1) sym
+          TpCnt = View.slice (b + 5 * SYM_GTYPE_CAP) (b + 6 * SYM_GTYPE_CAP - 1) sym
+          OwnerMod = View.slice (b + 6 * SYM_GTYPE_CAP) (b + 7 * SYM_GTYPE_CAP - 1) sym
+          NameHash = View.slice (b + 7 * SYM_GTYPE_CAP) (b + 8 * SYM_GTYPE_CAP - 1) sym }
+    else
+        let a = Arena.create (8 * 8 + 16)
+        { NameOff = Arena.alloc a 1; NameLen = Arena.alloc a 1; Kind = Arena.alloc a 1; DeclNode = Arena.alloc a 1
+          TpStart = Arena.alloc a 1; TpCnt = Arena.alloc a 1; OwnerMod = Arena.alloc a 1; NameHash = Arena.alloc a 1 }
+
+let symTParamSoaOfSym (sym: int array) : SymTParamSoA =
+    if sym.Length >= SYM_CAP then
+        let b = symSlot SymRegion.TParamBase
+        { Off = View.slice (b + 0 * SYM_TPARAM_CAP) (b + 1 * SYM_TPARAM_CAP - 1) sym
+          Len = View.slice (b + 1 * SYM_TPARAM_CAP) (b + 2 * SYM_TPARAM_CAP - 1) sym }
+    else
+        let a = Arena.create (2 * 8 + 16)
+        { Off = Arena.alloc a 1; Len = Arena.alloc a 1 }
+
+let symMonoTypeSoaOfSym (sym: int array) : SymMonoTypeSoA =
+    if sym.Length >= SYM_CAP then
+        let b = symSlot SymRegion.MonoTypeMetaBase
+        { KindAndTid = View.slice (b + 0 * SYM_MONO_TYPE_CAP) (b + 1 * SYM_MONO_TYPE_CAP - 1) sym
+          ArgCnt = View.slice (b + 1 * SYM_MONO_TYPE_CAP) (b + 2 * SYM_MONO_TYPE_CAP - 1) sym
+          A0 = View.slice (b + 2 * SYM_MONO_TYPE_CAP) (b + 3 * SYM_MONO_TYPE_CAP - 1) sym
+          A1 = View.slice (b + 3 * SYM_MONO_TYPE_CAP) (b + 4 * SYM_MONO_TYPE_CAP - 1) sym
+          A2 = View.slice (b + 4 * SYM_MONO_TYPE_CAP) (b + 5 * SYM_MONO_TYPE_CAP - 1) sym
+          ConcreteId = View.slice (b + 5 * SYM_MONO_TYPE_CAP) (b + 6 * SYM_MONO_TYPE_CAP - 1) sym }
+    else
+        let a = Arena.create (6 * 8 + 16)
+        { KindAndTid = Arena.alloc a 1; ArgCnt = Arena.alloc a 1; A0 = Arena.alloc a 1
+          A1 = Arena.alloc a 1; A2 = Arena.alloc a 1; ConcreteId = Arena.alloc a 1 }
+
+let symTSubSoaOfSym (sym: int array) : SymTSubSoA =
+    if sym.Length >= SYM_CAP then
+        let b = symSlot SymRegion.TSubBase
+        { Off = View.slice (b + 0 * SYM_TSUB_CAP) (b + 1 * SYM_TSUB_CAP - 1) sym
+          Len = View.slice (b + 1 * SYM_TSUB_CAP) (b + 2 * SYM_TSUB_CAP - 1) sym
+          ConcreteTy = View.slice (b + 2 * SYM_TSUB_CAP) (b + 3 * SYM_TSUB_CAP - 1) sym }
+    else
+        let a = Arena.create (3 * 8 + 16)
+        { Off = Arena.alloc a 1; Len = Arena.alloc a 1; ConcreteTy = Arena.alloc a 1 }
+
+let symMonoFnSoaOfSym (sym: int array) : SymMonoFnSoA =
+    if sym.Length >= SYM_CAP then
+        let b = symSlot SymRegion.MonoFnMetaBase
+        { TemplateFi = View.slice (b + 0 * SYM_MONO_FN_CAP) (b + 1 * SYM_MONO_FN_CAP - 1) sym
+          ArgCnt = View.slice (b + 1 * SYM_MONO_FN_CAP) (b + 2 * SYM_MONO_FN_CAP - 1) sym
+          A0 = View.slice (b + 2 * SYM_MONO_FN_CAP) (b + 3 * SYM_MONO_FN_CAP - 1) sym
+          A1 = View.slice (b + 3 * SYM_MONO_FN_CAP) (b + 4 * SYM_MONO_FN_CAP - 1) sym
+          A2 = View.slice (b + 4 * SYM_MONO_FN_CAP) (b + 5 * SYM_MONO_FN_CAP - 1) sym
+          A3 = View.slice (b + 5 * SYM_MONO_FN_CAP) (b + 6 * SYM_MONO_FN_CAP - 1) sym
+          ConcreteFi = View.slice (b + 6 * SYM_MONO_FN_CAP) (b + 7 * SYM_MONO_FN_CAP - 1) sym
+          Flags = View.slice (b + 7 * SYM_MONO_FN_CAP) (b + 8 * SYM_MONO_FN_CAP - 1) sym }
+    else
+        let a = Arena.create (8 * 8 + 16)
+        { TemplateFi = Arena.alloc a 1; ArgCnt = Arena.alloc a 1; A0 = Arena.alloc a 1; A1 = Arena.alloc a 1
+          A2 = Arena.alloc a 1; A3 = Arena.alloc a 1; ConcreteFi = Arena.alloc a 1; Flags = Arena.alloc a 1 }
+
+let symMatchPlanSoaOfSym (sym: int array) : SymMatchPlanSoA =
+    if sym.Length >= SYM_CAP then
+        let b = symSlot SymRegion.MatchPlanBase
+        { Kind = View.slice (b + 0 * SYM_MATCH_PLAN_CAP) (b + 1 * SYM_MATCH_PLAN_CAP - 1) sym
+          MinTag = View.slice (b + 1 * SYM_MATCH_PLAN_CAP) (b + 2 * SYM_MATCH_PLAN_CAP - 1) sym
+          Mask = View.slice (b + 2 * SYM_MATCH_PLAN_CAP) (b + 3 * SYM_MATCH_PLAN_CAP - 1) sym
+          Aux = View.slice (b + 3 * SYM_MATCH_PLAN_CAP) (b + 4 * SYM_MATCH_PLAN_CAP - 1) sym }
+    else
+        let a = Arena.create (4 * 8 + 16)
+        { Kind = Arena.alloc a 1; MinTag = Arena.alloc a 1; Mask = Arena.alloc a 1; Aux = Arena.alloc a 1 }
+
+let symEnumSoaOfSym (sym: int array) : SymEnumSoA =
+    if sym.Length >= SYM_CAP then
+        let b = symSlot SymRegion.EnumBase
+        { NameOff = View.slice (b + 0 * SYM_ENUM_CAP) (b + 1 * SYM_ENUM_CAP - 1) sym
+          NameLen = View.slice (b + 1 * SYM_ENUM_CAP) (b + 2 * SYM_ENUM_CAP - 1) sym
+          CaseStart = View.slice (b + 2 * SYM_ENUM_CAP) (b + 3 * SYM_ENUM_CAP - 1) sym
+          CaseCnt = View.slice (b + 3 * SYM_ENUM_CAP) (b + 4 * SYM_ENUM_CAP - 1) sym
+          MinVal = View.slice (b + 4 * SYM_ENUM_CAP) (b + 5 * SYM_ENUM_CAP - 1) sym
+          MaxVal = View.slice (b + 5 * SYM_ENUM_CAP) (b + 6 * SYM_ENUM_CAP - 1) sym
+          MetaWord = View.slice (b + 6 * SYM_ENUM_CAP) (b + 7 * SYM_ENUM_CAP - 1) sym
+          DeclNode = View.slice (b + 7 * SYM_ENUM_CAP) (b + 8 * SYM_ENUM_CAP - 1) sym }
+    else
+        let a = Arena.create (8 * 8 + 16)
+        { NameOff = Arena.alloc a 1; NameLen = Arena.alloc a 1; CaseStart = Arena.alloc a 1; CaseCnt = Arena.alloc a 1
+          MinVal = Arena.alloc a 1; MaxVal = Arena.alloc a 1; MetaWord = Arena.alloc a 1; DeclNode = Arena.alloc a 1 }
+
+let symEnumCaseSoaOfSym (sym: int array) : SymEnumCaseSoA =
+    if sym.Length >= SYM_CAP then
+        let b = symSlot SymRegion.EnumCaseBase
+        { NameOff = View.slice (b + 0 * SYM_ENUM_CASE_CAP) (b + 1 * SYM_ENUM_CASE_CAP - 1) sym
+          NameLen = View.slice (b + 1 * SYM_ENUM_CASE_CAP) (b + 2 * SYM_ENUM_CASE_CAP - 1) sym
+          EnumId = View.slice (b + 2 * SYM_ENUM_CASE_CAP) (b + 3 * SYM_ENUM_CASE_CAP - 1) sym
+          ConstVal = View.slice (b + 3 * SYM_ENUM_CASE_CAP) (b + 4 * SYM_ENUM_CASE_CAP - 1) sym }
+    else
+        let a = Arena.create (4 * 8 + 16)
+        { NameOff = Arena.alloc a 1; NameLen = Arena.alloc a 1; EnumId = Arena.alloc a 1; ConstVal = Arena.alloc a 1 }
+
+let symRfnSoaOfSym (sym: int array) : SymRfnSoA =
+    if sym.Length >= SYM_CAP then
+        let b = symSlot SymRegion.RfnBase
+        { FnTyId = View.slice (b + 0 * SYM_RFN_CAP) (b + 1 * SYM_RFN_CAP - 1) sym
+          PNameTok0 = View.slice (b + 1 * SYM_RFN_CAP) (b + 2 * SYM_RFN_CAP - 1) sym
+          PNameTok1 = View.slice (b + 2 * SYM_RFN_CAP) (b + 3 * SYM_RFN_CAP - 1) sym
+          ReqPredN = View.slice (b + 3 * SYM_RFN_CAP) (b + 4 * SYM_RFN_CAP - 1) sym
+          EnsPredN = View.slice (b + 4 * SYM_RFN_CAP) (b + 5 * SYM_RFN_CAP - 1) sym
+          EnsRetTok = View.slice (b + 5 * SYM_RFN_CAP) (b + 6 * SYM_RFN_CAP - 1) sym
+          RfnNode = View.slice (b + 6 * SYM_RFN_CAP) (b + 7 * SYM_RFN_CAP - 1) sym
+          Flags = View.slice (b + 7 * SYM_RFN_CAP) (b + 8 * SYM_RFN_CAP - 1) sym }
+    else
+        let a = Arena.create (8 * 8 + 16)
+        { FnTyId = Arena.alloc a 1; PNameTok0 = Arena.alloc a 1; PNameTok1 = Arena.alloc a 1; ReqPredN = Arena.alloc a 1
+          EnsPredN = Arena.alloc a 1; EnsRetTok = Arena.alloc a 1; RfnNode = Arena.alloc a 1; Flags = Arena.alloc a 1 }
+
+let symCeOpSoaOfSym (sym: int array) : SymCeOpSoA =
+    if sym.Length >= SYM_CAP then
+        let b = symSlot SymRegion.CeOpBase
+        { OwnerModId = View.slice (b + 0 * SYM_CE_OP_CAP) (b + 1 * SYM_CE_OP_CAP - 1) sym
+          OpKind = View.slice (b + 1 * SYM_CE_OP_CAP) (b + 2 * SYM_CE_OP_CAP - 1) sym
+          FnId = View.slice (b + 2 * SYM_CE_OP_CAP) (b + 3 * SYM_CE_OP_CAP - 1) sym
+          CustomNameTok = View.slice (b + 3 * SYM_CE_OP_CAP) (b + 4 * SYM_CE_OP_CAP - 1) sym }
+    else
+        let a = Arena.create (4 * 8 + 16)
+        { OwnerModId = Arena.alloc a 1; OpKind = Arena.alloc a 1; FnId = Arena.alloc a 1; CustomNameTok = Arena.alloc a 1 }
+
+let symCeSeqSoaOfSym (sym: int array) : SymCeSeqSoA =
+    if sym.Length >= SYM_CAP then
+        let b = symSlot SymRegion.CeSeqBase
+        { VarTok = View.slice (b + 0 * SYM_CE_SEQ_CAP) (b + 1 * SYM_CE_SEQ_CAP - 1) sym
+          LoN = View.slice (b + 1 * SYM_CE_SEQ_CAP) (b + 2 * SYM_CE_SEQ_CAP - 1) sym
+          HiN = View.slice (b + 2 * SYM_CE_SEQ_CAP) (b + 3 * SYM_CE_SEQ_CAP - 1) sym
+          CondN = View.slice (b + 3 * SYM_CE_SEQ_CAP) (b + 4 * SYM_CE_SEQ_CAP - 1) sym
+          YieldN = View.slice (b + 4 * SYM_CE_SEQ_CAP) (b + 5 * SYM_CE_SEQ_CAP - 1) sym
+          C5 = View.slice (b + 5 * SYM_CE_SEQ_CAP) (b + 6 * SYM_CE_SEQ_CAP - 1) sym
+          C6 = View.slice (b + 6 * SYM_CE_SEQ_CAP) (b + 7 * SYM_CE_SEQ_CAP - 1) sym
+          C7 = View.slice (b + 7 * SYM_CE_SEQ_CAP) (b + 8 * SYM_CE_SEQ_CAP - 1) sym }
+    else
+        let a = Arena.create (8 * 8 + 16)
+        { VarTok = Arena.alloc a 1; LoN = Arena.alloc a 1; HiN = Arena.alloc a 1; CondN = Arena.alloc a 1
+          YieldN = Arena.alloc a 1; C5 = Arena.alloc a 1; C6 = Arena.alloc a 1; C7 = Arena.alloc a 1 }
+
+let symCeExtSoaOfSym (sym: int array) : SymCeExtSoA =
+    if sym.Length >= SYM_CAP then
+        let b = symSlot SymRegion.CeExtBase
+        { ExtModId = View.slice (b + 0 * SYM_CE_EXT_CAP) (b + 1 * SYM_CE_EXT_CAP - 1) sym
+          TargetModId = View.slice (b + 1 * SYM_CE_EXT_CAP) (b + 2 * SYM_CE_EXT_CAP - 1) sym }
+    else
+        let a = Arena.create (2 * 8 + 16)
+        { ExtModId = Arena.alloc a 1; TargetModId = Arena.alloc a 1 }
+
+let symCeOpenSoaOfSym (sym: int array) : SymCeOpenSoA =
+    if sym.Length >= SYM_CAP then
+        let b = symSlot SymRegion.CeOpenBase
+        { ModId = View.slice (b + 0 * SYM_CE_OPEN_CAP) (b + 1 * SYM_CE_OPEN_CAP - 1) sym
+          OpenOff = View.slice (b + 1 * SYM_CE_OPEN_CAP) (b + 2 * SYM_CE_OPEN_CAP - 1) sym
+          ScopeEndOff = View.slice (b + 2 * SYM_CE_OPEN_CAP) (b + 3 * SYM_CE_OPEN_CAP - 1) sym
+          Aux = View.slice (b + 3 * SYM_CE_OPEN_CAP) (b + 4 * SYM_CE_OPEN_CAP - 1) sym }
+    else
+        let a = Arena.create (4 * 8 + 16)
+        { ModId = Arena.alloc a 1; OpenOff = Arena.alloc a 1; ScopeEndOff = Arena.alloc a 1; Aux = Arena.alloc a 1 }
+
+let symDocAttrSoaOfSym (sym: int array) : SymDocAttrSoA =
+    if sym.Length >= SYM_CAP then
+        let b = symSlot SymRegion.DocAttrBase
+        { ItemKind = View.slice (b + 0 * SYM_DOC_ATTR_CAP) (b + 1 * SYM_DOC_ATTR_CAP - 1) sym
+          ItemId = View.slice (b + 1 * SYM_DOC_ATTR_CAP) (b + 2 * SYM_DOC_ATTR_CAP - 1) sym
+          DocFlags = View.slice (b + 2 * SYM_DOC_ATTR_CAP) (b + 3 * SYM_DOC_ATTR_CAP - 1) sym
+          DocGroupTok = View.slice (b + 3 * SYM_DOC_ATTR_CAP) (b + 4 * SYM_DOC_ATTR_CAP - 1) sym
+          LifeMsgTok = View.slice (b + 4 * SYM_DOC_ATTR_CAP) (b + 5 * SYM_DOC_ATTR_CAP - 1) sym
+          MustUseMsgTok = View.slice (b + 5 * SYM_DOC_ATTR_CAP) (b + 6 * SYM_DOC_ATTR_CAP - 1) sym }
+    else
+        let a = Arena.create (6 * 8 + 16)
+        { ItemKind = Arena.alloc a 1; ItemId = Arena.alloc a 1; DocFlags = Arena.alloc a 1
+          DocGroupTok = Arena.alloc a 1; LifeMsgTok = Arena.alloc a 1; MustUseMsgTok = Arena.alloc a 1 }
+
+let symRecLayoutSoaOfSym (sym: int array) : SymRecLayoutSoA =
+    if sym.Length >= SYM_CAP then
+        let b = symSlot SymRegion.RecLayoutBase
+        { LayoutKind = View.slice (b + 0 * SYM_REC_FLAGS_CAP) (b + 1 * SYM_REC_FLAGS_CAP - 1) sym
+          AlignAndMeta = View.slice (b + 1 * SYM_REC_FLAGS_CAP) (b + 2 * SYM_REC_FLAGS_CAP - 1) sym
+          TotalBits = View.slice (b + 2 * SYM_REC_FLAGS_CAP) (b + 3 * SYM_REC_FLAGS_CAP - 1) sym
+          CarrierBits = View.slice (b + 3 * SYM_REC_FLAGS_CAP) (b + 4 * SYM_REC_FLAGS_CAP - 1) sym }
+    else
+        let a = Arena.create (4 * 8 + 16)
+        { LayoutKind = Arena.alloc a 1; AlignAndMeta = Arena.alloc a 1; TotalBits = Arena.alloc a 1; CarrierBits = Arena.alloc a 1 }
+
+let symRecBitFldSoaOfSym (sym: int array) : SymRecBitFldSoA =
+    if sym.Length >= SYM_CAP then
+        let b = symSlot SymRegion.RecBitFldBase
+        { BitOff = View.slice (b + 0 * SYM_REC_BITFLD_CAP) (b + 1 * SYM_REC_BITFLD_CAP - 1) sym
+          BitWidth = View.slice (b + 1 * SYM_REC_BITFLD_CAP) (b + 2 * SYM_REC_BITFLD_CAP - 1) sym
+          Bias = View.slice (b + 2 * SYM_REC_BITFLD_CAP) (b + 3 * SYM_REC_BITFLD_CAP - 1) sym
+          Flags = View.slice (b + 3 * SYM_REC_BITFLD_CAP) (b + 4 * SYM_REC_BITFLD_CAP - 1) sym }
+    else
+        let a = Arena.create (4 * 8 + 16)
+        { BitOff = Arena.alloc a 1; BitWidth = Arena.alloc a 1; Bias = Arena.alloc a 1; Flags = Arena.alloc a 1 }
+
+let symAbbrevSoaOfSym (sym: int array) : SymAbbrevSoA =
+    if sym.Length >= SYM_CAP then
+        let b = symSlot SymRegion.AbbrevBase
+        { C0 = View.slice (b + 0 * SYM_ABBREV_CAP) (b + 1 * SYM_ABBREV_CAP - 1) sym
+          C1 = View.slice (b + 1 * SYM_ABBREV_CAP) (b + 2 * SYM_ABBREV_CAP - 1) sym
+          C2 = View.slice (b + 2 * SYM_ABBREV_CAP) (b + 3 * SYM_ABBREV_CAP - 1) sym
+          C3 = View.slice (b + 3 * SYM_ABBREV_CAP) (b + 4 * SYM_ABBREV_CAP - 1) sym
+          C4 = View.slice (b + 4 * SYM_ABBREV_CAP) (b + 5 * SYM_ABBREV_CAP - 1) sym
+          C5 = View.slice (b + 5 * SYM_ABBREV_CAP) (b + 6 * SYM_ABBREV_CAP - 1) sym
+          C6 = View.slice (b + 6 * SYM_ABBREV_CAP) (b + 7 * SYM_ABBREV_CAP - 1) sym
+          C7 = View.slice (b + 7 * SYM_ABBREV_CAP) (b + 8 * SYM_ABBREV_CAP - 1) sym }
+    else
+        let a = Arena.create (8 * 8 + 16)
+        { C0 = Arena.alloc a 1; C1 = Arena.alloc a 1; C2 = Arena.alloc a 1; C3 = Arena.alloc a 1
+          C4 = Arena.alloc a 1; C5 = Arena.alloc a 1; C6 = Arena.alloc a 1; C7 = Arena.alloc a 1 }
+
+let symCsConstrSoaOfSym (sym: int array) : SymCsConstrSoA =
+    if sym.Length >= SYM_CAP then
+        let b = symSlot SymRegion.CsConstrBase
+        { C0 = View.slice (b + 0 * SYM_CS_CONSTR_CAP) (b + 1 * SYM_CS_CONSTR_CAP - 1) sym
+          C1 = View.slice (b + 1 * SYM_CS_CONSTR_CAP) (b + 2 * SYM_CS_CONSTR_CAP - 1) sym
+          C2 = View.slice (b + 2 * SYM_CS_CONSTR_CAP) (b + 3 * SYM_CS_CONSTR_CAP - 1) sym
+          C3 = View.slice (b + 3 * SYM_CS_CONSTR_CAP) (b + 4 * SYM_CS_CONSTR_CAP - 1) sym
+          C4 = View.slice (b + 4 * SYM_CS_CONSTR_CAP) (b + 5 * SYM_CS_CONSTR_CAP - 1) sym
+          C5 = View.slice (b + 5 * SYM_CS_CONSTR_CAP) (b + 6 * SYM_CS_CONSTR_CAP - 1) sym
+          C6 = View.slice (b + 6 * SYM_CS_CONSTR_CAP) (b + 7 * SYM_CS_CONSTR_CAP - 1) sym
+          C7 = View.slice (b + 7 * SYM_CS_CONSTR_CAP) (b + 8 * SYM_CS_CONSTR_CAP - 1) sym }
+    else
+        let a = Arena.create (8 * 8 + 16)
+        { C0 = Arena.alloc a 1; C1 = Arena.alloc a 1; C2 = Arena.alloc a 1; C3 = Arena.alloc a 1
+          C4 = Arena.alloc a 1; C5 = Arena.alloc a 1; C6 = Arena.alloc a 1; C7 = Arena.alloc a 1 }
+
+let symCsMemSoaOfSym (sym: int array) : SymCsMemSoA =
+    if sym.Length >= SYM_CAP then
+        let b = symSlot SymRegion.CsMemBase
+        { C0 = View.slice (b + 0 * SYM_CS_MEM_CAP) (b + 1 * SYM_CS_MEM_CAP - 1) sym
+          C1 = View.slice (b + 1 * SYM_CS_MEM_CAP) (b + 2 * SYM_CS_MEM_CAP - 1) sym
+          C2 = View.slice (b + 2 * SYM_CS_MEM_CAP) (b + 3 * SYM_CS_MEM_CAP - 1) sym
+          C3 = View.slice (b + 3 * SYM_CS_MEM_CAP) (b + 4 * SYM_CS_MEM_CAP - 1) sym }
+    else
+        let a = Arena.create (4 * 8 + 16)
+        { C0 = Arena.alloc a 1; C1 = Arena.alloc a 1; C2 = Arena.alloc a 1; C3 = Arena.alloc a 1 }
+
+let symCsLawSoaOfSym (sym: int array) : SymCsLawSoA =
+    if sym.Length >= SYM_CAP then
+        let b = symSlot SymRegion.CsLawBase
+        { C0 = View.slice (b + 0 * SYM_CS_LAW_CAP) (b + 1 * SYM_CS_LAW_CAP - 1) sym
+          C1 = View.slice (b + 1 * SYM_CS_LAW_CAP) (b + 2 * SYM_CS_LAW_CAP - 1) sym
+          C2 = View.slice (b + 2 * SYM_CS_LAW_CAP) (b + 3 * SYM_CS_LAW_CAP - 1) sym
+          C3 = View.slice (b + 3 * SYM_CS_LAW_CAP) (b + 4 * SYM_CS_LAW_CAP - 1) sym }
+    else
+        let a = Arena.create (4 * 8 + 16)
+        { C0 = Arena.alloc a 1; C1 = Arena.alloc a 1; C2 = Arena.alloc a 1; C3 = Arena.alloc a 1 }
+
+let symFnCsMapSoaOfSym (sym: int array) : SymFnCsMapSoA =
+    if sym.Length >= SYM_CAP then
+        let b = symSlot SymRegion.FnCsMapBase
+        { C0 = View.slice (b + 0 * SYM_FN_CS_MAP_CAP) (b + 1 * SYM_FN_CS_MAP_CAP - 1) sym
+          C1 = View.slice (b + 1 * SYM_FN_CS_MAP_CAP) (b + 2 * SYM_FN_CS_MAP_CAP - 1) sym }
+    else
+        let a = Arena.create (2 * 8 + 16)
+        { C0 = Arena.alloc a 1; C1 = Arena.alloc a 1 }
+
+let symCsAblawSoaOfSym (sym: int array) : SymCsAblawSoA =
+    if sym.Length >= SYM_CAP then
+        let b = symSlot SymRegion.CsAblawBase
+        let h : SymCsAblawHeadSoA =
+            { C0 = View.slice (b + 0 * SYM_CS_ABLAW_CAP) (b + 1 * SYM_CS_ABLAW_CAP - 1) sym
+              C1 = View.slice (b + 1 * SYM_CS_ABLAW_CAP) (b + 2 * SYM_CS_ABLAW_CAP - 1) sym
+              C2 = View.slice (b + 2 * SYM_CS_ABLAW_CAP) (b + 3 * SYM_CS_ABLAW_CAP - 1) sym
+              C3 = View.slice (b + 3 * SYM_CS_ABLAW_CAP) (b + 4 * SYM_CS_ABLAW_CAP - 1) sym
+              C4 = View.slice (b + 4 * SYM_CS_ABLAW_CAP) (b + 5 * SYM_CS_ABLAW_CAP - 1) sym
+              C5 = View.slice (b + 5 * SYM_CS_ABLAW_CAP) (b + 6 * SYM_CS_ABLAW_CAP - 1) sym }
+        let t : SymCsAblawTailSoA =
+            { C6 = View.slice (b + 6 * SYM_CS_ABLAW_CAP) (b + 7 * SYM_CS_ABLAW_CAP - 1) sym
+              C7 = View.slice (b + 7 * SYM_CS_ABLAW_CAP) (b + 8 * SYM_CS_ABLAW_CAP - 1) sym
+              C8 = View.slice (b + 8 * SYM_CS_ABLAW_CAP) (b + 9 * SYM_CS_ABLAW_CAP - 1) sym
+              C9 = View.slice (b + 9 * SYM_CS_ABLAW_CAP) (b + 10 * SYM_CS_ABLAW_CAP - 1) sym }
+        { Head = h; Tail = t }
+    else
+        let a = Arena.create (10 * 8 + 16)
+        let h : SymCsAblawHeadSoA =
+            { C0 = Arena.alloc a 1; C1 = Arena.alloc a 1; C2 = Arena.alloc a 1
+              C3 = Arena.alloc a 1; C4 = Arena.alloc a 1; C5 = Arena.alloc a 1 }
+        let t : SymCsAblawTailSoA =
+            { C6 = Arena.alloc a 1; C7 = Arena.alloc a 1; C8 = Arena.alloc a 1; C9 = Arena.alloc a 1 }
+        { Head = h; Tail = t }
+
+[<Struct>]
+type SymCoreSoA =
+    { Const: SymConstSoA; Fn: SymFnSoA; Loc: SymLocSoA; Str: SymStrSoA
+      Rec: SymRecSoA; RecFld: SymRecFldSoA; Du: SymDuSoA; DuCase: SymDuCaseSoA
+      Tup: SymTupSoA; Res: SymResSoA; FnSig: SymFnSigSoA; Mod: SymModSoA; SigElem: SymSigElemSoA }
+
+[<Struct>]
+type SymExtSoA =
+    { Diag: SymDiagSoA; Cap: SymCapSoA; LamMeta: SymLamMetaSoA; GType: SymGTypeSoA
+      TParam: SymTParamSoA; MonoType: SymMonoTypeSoA; TSub: SymTSubSoA; MonoFn: SymMonoFnSoA
+      MatchPlan: SymMatchPlanSoA; Enum: SymEnumSoA; EnumCase: SymEnumCaseSoA; Rfn: SymRfnSoA
+      CeOp: SymCeOpSoA; CeSeq: SymCeSeqSoA; CeExt: SymCeExtSoA; CeOpen: SymCeOpenSoA
+      DocAttr: SymDocAttrSoA; RecLayout: SymRecLayoutSoA; RecBitFld: SymRecBitFldSoA }
+
+[<Struct>]
+type SymCsSoA =
+    { Abbrev: SymAbbrevSoA; CsConstr: SymCsConstrSoA; CsMem: SymCsMemSoA
+      CsLaw: SymCsLawSoA; FnCsMap: SymFnCsMapSoA; CsAblaw: SymCsAblawSoA }
+
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
+type ZiBitsetSoA = {
+    Settled : View<int>
+    Values  : View<int>
+} invariant (Settled.Length = SYM_ZI_WORDS && Values.Length = Settled.Length && View.disjoint Settled Values)
+
+let ziBitsetSoaOfSym (sym: int array) : ZiBitsetSoA =
+    require (sym.Length >= SYM_CAP)
+    let sCol = View.slice (int SymRegion.ZiSettledBase) ((int SymRegion.ZiSettledBase) + SYM_ZI_WORDS - 1) sym
+    let vCol = View.slice (int SymRegion.ZiValBase) ((int SymRegion.ZiValBase) + SYM_ZI_WORDS - 1) sym
+    { Settled = sCol; Values = vCol }
+
+[<Struct>]
+type SymStore =
+    { Raw: int array
+      Core: SymCoreSoA
+      Ext: SymExtSoA
+      Cs: SymCsSoA
+      Zi: ZiBitsetSoA }
+
+let symStoreCreate (cap: int) : SymStore =
+    let n = if cap >= SYM_CAP then cap else SYM_CAP
+    let raw : int array = Array.zeroCreate n
+    { Raw = raw
+      Core =
+        { Const = symConstSoaOfSym raw; Fn = symFnSoaOfSym raw; Loc = symLocSoaOfSym raw; Str = symStrSoaOfSym raw
+          Rec = symRecSoaOfSym raw; RecFld = symRecFldSoaOfSym raw; Du = symDuSoaOfSym raw; DuCase = symDuCaseSoaOfSym raw
+          Tup = symTupSoaOfSym raw; Res = symResSoaOfSym raw; FnSig = symFnSigSoaOfSym raw; Mod = symModSoaOfSym raw; SigElem = symSigElemSoaOfSym raw }
+      Ext =
+        { Diag = symDiagSoaOfSym raw; Cap = symCapSoaOfSym raw; LamMeta = symLamMetaSoaOfSym raw; GType = symGTypeSoaOfSym raw
+          TParam = symTParamSoaOfSym raw; MonoType = symMonoTypeSoaOfSym raw; TSub = symTSubSoaOfSym raw; MonoFn = symMonoFnSoaOfSym raw
+          MatchPlan = symMatchPlanSoaOfSym raw; Enum = symEnumSoaOfSym raw; EnumCase = symEnumCaseSoaOfSym raw; Rfn = symRfnSoaOfSym raw
+          CeOp = symCeOpSoaOfSym raw; CeSeq = symCeSeqSoaOfSym raw; CeExt = symCeExtSoaOfSym raw; CeOpen = symCeOpenSoaOfSym raw
+          DocAttr = symDocAttrSoaOfSym raw; RecLayout = symRecLayoutSoaOfSym raw; RecBitFld = symRecBitFldSoaOfSym raw }
+      Cs =
+        { Abbrev = symAbbrevSoaOfSym raw; CsConstr = symCsConstrSoaOfSym raw; CsMem = symCsMemSoaOfSym raw
+          CsLaw = symCsLawSoaOfSym raw; FnCsMap = symFnCsMapSoaOfSym raw; CsAblaw = symCsAblawSoaOfSym raw }
+      Zi = ziBitsetSoaOfSym raw }
+
+let hasRecFlag (sym: SymStore) (ri: int) (flag: RecFlag) : bool =
+    ri >= 0 && ri < SYM_REC_FLAGS_CAP && (sym.Raw.[(symSlot SymRegion.RecFlagsBase) + ri] &&& (int flag)) <> 0
+
+let recInvBlk (sym: SymStore) (ri: int) : int =
+    ensure fun r -> r >= -1
+    if ri >= 0 && ri < SYM_REC_INV_CAP && (symSlot SymRegion.RecInvBase) + ri < sym.Raw.Length then
+        let raw = sym.Raw.[(symSlot SymRegion.RecInvBase) + ri]
+        if raw > 0 then raw - 1 else -1
+    else -1
+
+let duInvBlk (sym: SymStore) (di: int) : int =
+    ensure fun r -> r >= -1
+    if di >= 0 && di < SYM_DU_INV_CAP && (symSlot SymRegion.DuInvBase) + di < sym.Raw.Length then
+        let raw = sym.Raw.[(symSlot SymRegion.DuInvBase) + di]
+        if raw > 0 then raw - 1 else -1
+    else -1
+
+let tyDirectInvBlk (sym: SymStore) (ty: int) : int =
+    ensure fun r -> r >= -1
+    if ty >= (int TypeRange.RecBase) && ty < (int TypeRange.DuBase) then
+        recInvBlk sym (ty - (int TypeRange.RecBase))
+    elif ty >= (int TypeRange.DuBase) && ty < (int TypeRange.TupBase) then
+        duInvBlk sym (ty - (int TypeRange.DuBase))
+    else -1
+
+
+
+let isRecFldMutable (sym: SymStore) (fldIdx: int) : bool =
+    let rf = sym.Core.RecFld
+    fldIdx >= 0 && fldIdx < rf.Flags.Length && (rf.Flags.[fldIdx] &&& (int RecFldFlag.Mutable)) <> 0
+
+let phgMonoTypeArg (mt: SymMonoTypeSoA) (mi: int) (ai: int) : int =
+    if mi < 0 || mi >= mt.ArgCnt.Length then (int PrimType.Unknown)
+    elif ai = 0 then mt.A0.[mi]
+    elif ai = 1 then mt.A1.[mi]
+    elif ai = 2 then mt.A2.[mi]
+    else (int PrimType.Unknown)
+
+let phgCsAblawGetArg (ab: SymCsAblawSoA) (row: int) (ai: int) : int =
+    if row < 0 || row >= ab.Head.C0.Length || row >= ab.Tail.C6.Length then (int PrimType.Unknown)
+    elif ai = 0 then ab.Head.C2.[row]
+    elif ai = 1 then ab.Head.C3.[row]
+    elif ai = 2 then ab.Head.C4.[row]
+    elif ai = 3 then ab.Head.C5.[row]
+    elif ai = 4 then ab.Tail.C6.[row]
+    elif ai = 5 then ab.Tail.C7.[row]
+    elif ai = 6 then ab.Tail.C8.[row]
+    elif ai = 7 then ab.Tail.C9.[row]
+    else (int PrimType.Unknown)
+
+let phgCsAblawSetArg (ab: SymCsAblawSoA) (row: int) (ai: int) (v: int) : unit =
+    if row >= 0 && row < ab.Head.C0.Length && row < ab.Tail.C6.Length then
+        match ai with
+        | 0 -> ab.Head.C2.[row] <- v
+        | 1 -> ab.Head.C3.[row] <- v
+        | 2 -> ab.Head.C4.[row] <- v
+        | 3 -> ab.Head.C5.[row] <- v
+        | 4 -> ab.Tail.C6.[row] <- v
+        | 5 -> ab.Tail.C7.[row] <- v
+        | 6 -> ab.Tail.C8.[row] <- v
+        | 7 -> ab.Tail.C9.[row] <- v
+        | _ -> ()
+
+type LayoutKind =
+    | Sequential = 0
+    | Explicit = 1
+    | BitPacked = 2
+
+type AlignmentKind =
+    | Natural = 0
+    | CacheLine = 1
+    | Page = 2
+
+type SoaTier =
+    | None = 0
+    | SharedLength = 1
+    | DisjointColumns = 2
+
+type RecLayoutSlot =
+    | LayoutKind = 0
+    | AlignAndMeta = 1
+    | TotalBits = 2
+    | CarrierBits = 3
+
+type RecBitFldSlot =
+    | BitOff = 0
+    | BitWidth = 1
+    | Bias = 2
+    | Flags = 3
+
+type RecLayoutFlag =
+    | None = 0
+    | InvalidArg = 1
+    | BadPack = 2
+    | NonStructBitPacked = 4
+    | HasPack1 = 8
+
+type RecBitFldFlag =
+    | None = 0
+    | Settled = 1
+    | Biased = 2
+    | Singleton = 4
+    | NestedBitPacked = 8
+    | BoolField = 16
+    | EnumField = 32
+
+let toLayoutKind (raw: int) : LayoutKind =
+    ensure fun r -> 0 <= int r && int r <= 2
+    if raw >= 0 && raw <= 2 then enum<LayoutKind>(raw) else LayoutKind.Sequential
+
+let toAlignmentKind (raw: int) : AlignmentKind =
+    ensure fun r -> 0 <= int r && int r <= 2
+    if raw >= 0 && raw <= 2 then enum<AlignmentKind>(raw) else AlignmentKind.Natural
+
+let toSoaTier (raw: int) : SoaTier =
+    ensure fun r -> 0 <= int r && int r <= 2
+    if raw >= 0 && raw <= 2 then enum<SoaTier>(raw) else SoaTier.None
+
+let recLayoutSlotOff (s: RecLayoutSlot) : int =
+    require (int s >= 0 && int s < REC_LAYOUT_STRIDE)
+    ensure fun r -> r >= 0 && r < REC_LAYOUT_STRIDE && r = int s
+    int s
+
+let recBitFldSlotOff (s: RecBitFldSlot) : int =
+    require (int s >= 0 && int s < REC_BITFLD_STRIDE)
+    ensure fun r -> r >= 0 && r < REC_BITFLD_STRIDE && r = int s
+    int s
+
+let recLayoutOff (ri: int) : int =
+    require (0 <= ri && ri < SYM_REC_FLAGS_CAP)
+    ensure fun r -> r >= (int SymRegion.RecLayoutBase) && r + REC_LAYOUT_STRIDE <= (int SymRegion.RecBitFldBase)
+    (symSlot SymRegion.RecLayoutBase) + ri * REC_LAYOUT_STRIDE
+
+let recBitFldOff (fi: int) : int =
+    require (0 <= fi && fi < SYM_REC_BITFLD_CAP)
+    ensure fun r -> r >= (int SymRegion.RecBitFldBase) && r + REC_BITFLD_STRIDE <= (int SymRegion.ZiSettledBase)
+    (symSlot SymRegion.RecBitFldBase) + fi * REC_BITFLD_STRIDE
+
+/// Pack `[<Struct; StructLayout(...)>]` declaration attributes into `DeclRec` slot `+4` before TypeChecker assigns `ri`.
+let packDeclRecAttrWord (isStruct: int) (layoutKind: int) (alignKind: int) (hasPack1: int) (invalidArg: int) (badPack: int) : int =
+    require (0 <= isStruct && isStruct <= 1 && 0 <= layoutKind && layoutKind <= 2 && 0 <= alignKind && alignKind <= 2 && 0 <= hasPack1 && hasPack1 <= 1 && 0 <= invalidArg && invalidArg <= 1 && 0 <= badPack && badPack <= 1)
+    ensure fun r ->
+        (r &&& 1) = isStruct
+        && ((r >>> 1) &&& 3) = layoutKind
+        && ((r >>> 3) &&& 3) = alignKind
+        && ((r >>> 5) &&& 1) = hasPack1
+        && ((r >>> 6) &&& 1) = invalidArg
+        && ((r >>> 7) &&& 1) = badPack
+    isStruct ||| (layoutKind <<< 1) ||| (alignKind <<< 3) ||| (hasPack1 <<< 5) ||| (invalidArg <<< 6) ||| (badPack <<< 7)
+
+let declRecIsStruct (w: int) : bool = (w &&& 1) <> 0
+let declRecLayoutKind (w: int) : LayoutKind =
+    ensure fun r -> 0 <= int r && int r <= 2
+    toLayoutKind ((w >>> 1) &&& 3)
+let declRecAlignKind (w: int) : AlignmentKind =
+    ensure fun r -> 0 <= int r && int r <= 2
+    toAlignmentKind ((w >>> 3) &&& 3)
+let declRecHasPack1 (w: int) : bool = ((w >>> 5) &&& 1) <> 0
+let declRecHasInvalidArg (w: int) : bool = ((w >>> 6) &&& 1) <> 0
+let declRecHasBadPack (w: int) : bool = ((w >>> 7) &&& 1) <> 0
+
+/// Pack `RecLayoutSlot.AlignAndMeta`: bits 0..3 = alignKind, bits 4..7 = packBytes, bits 8..11 = soaTier, bits 12..19 = soaColCnt, bits 20..23 = layoutFlags.
+let packRecLayoutMeta (alignKind: int) (packBytes: int) (soaTier: int) (soaColCnt: int) (flags: int) : int =
+    require (0 <= alignKind && alignKind <= 15 && 0 <= packBytes && packBytes <= 15 && 0 <= soaTier && soaTier <= 15 && 0 <= soaColCnt && soaColCnt <= 255 && 0 <= flags && flags <= 15)
+    ensure fun r ->
+        (r &&& 15) = alignKind
+        && ((r >>> 4) &&& 15) = packBytes
+        && ((r >>> 8) &&& 15) = soaTier
+        && ((r >>> 12) &&& 255) = soaColCnt
+        && ((r >>> 20) &&& 15) = flags
+    alignKind ||| (packBytes <<< 4) ||| (soaTier <<< 8) ||| (soaColCnt <<< 12) ||| (flags <<< 20)
+
+let recLayoutAlignKind (sym: SymStore) (ri: int) : AlignmentKind =
+    let rl = sym.Ext.RecLayout
+    if ri >= 0 && ri < rl.AlignAndMeta.Length then
+        toAlignmentKind (rl.AlignAndMeta.[ri] &&& 15)
+    else AlignmentKind.Natural
+
+let recLayoutKindOf (sym: SymStore) (ri: int) : LayoutKind =
+    let rl = sym.Ext.RecLayout
+    if ri >= 0 && ri < rl.LayoutKind.Length then
+        toLayoutKind rl.LayoutKind.[ri]
+    else LayoutKind.Sequential
+
+let recLayoutSoaTier (sym: SymStore) (ri: int) : SoaTier =
+    let rl = sym.Ext.RecLayout
+    if ri >= 0 && ri < rl.AlignAndMeta.Length then
+        toSoaTier ((rl.AlignAndMeta.[ri] >>> 8) &&& 15)
+    else SoaTier.None
+
+let recLayoutTotalBits (sym: SymStore) (ri: int) : int =
+    let rl = sym.Ext.RecLayout
+    if ri >= 0 && ri < rl.TotalBits.Length then
+        rl.TotalBits.[ri]
+    else 0
+
+let recLayoutCarrierBits (sym: SymStore) (ri: int) : int =
+    let rl = sym.Ext.RecLayout
+    if ri >= 0 && ri < rl.CarrierBits.Length then
+        rl.CarrierBits.[ri]
+    else 0
+
+let recLayoutSoaColCnt (sym: SymStore) (ri: int) : int =
+    let rl = sym.Ext.RecLayout
+    if ri >= 0 && ri < rl.AlignAndMeta.Length then
+        (rl.AlignAndMeta.[ri] >>> 12) &&& 255
+    else 0
+
+let isSoaRec (sym: SymStore) (ri: int) : bool =
+    recLayoutSoaTier sym ri <> SoaTier.None && recLayoutSoaColCnt sym ri >= 2
+
+let isSoaTy (sym: SymStore) (ty: int) : bool =
+    ty >= (int TypeRange.RecBase) && ty < (int TypeRange.DuBase) && isSoaRec sym (ty - (int TypeRange.RecBase))
+
+/// O(1) read of settled `ZeroInhabited` bit for record `ri` (defaults true if unset).
+let recIsZeroInhabitedSettled (sym: SymStore) (ri: int) : bool =
+    if ri >= 0 && ri < SYM_REC_FLAGS_CAP then
+        let rTy = makeTypeId TypeRange.RecBase ri
+        if rTy >= 0 && rTy < SYM_ZI_WORDS * SYM_ZI_BITS_PER_WORD && (symSlot SymRegion.ZiValBase) + SYM_ZI_WORDS <= sym.Raw.Length then
+            let wi = ziWordIdx rTy
+            let bm = ziBitMask rTy
+            if (sym.Raw.[(symSlot SymRegion.ZiSettledBase) + wi] &&& bm) <> 0 then
+                (sym.Raw.[(symSlot SymRegion.ZiValBase) + wi] &&& bm) <> 0
+            else true
+        else true
+    else true
+
+/// True iff `[<Struct>]` record `ri` has `K >= 2` contiguous view/array fields (used for neutral `Sequential Views` projection).
+let recIsAllContigViews (sym: SymStore) (ri: int) : bool =
+    let _sRec = sym.Core.Rec
+    let _sRecFld = sym.Core.RecFld
+    if ri < 0 || ri >= SYM_REC_FLAGS_CAP || not (hasRecFlag sym ri RecFlag.Struct) then false
+    else
+        let ro = ri
+        let fStart = _sRec.FldStart.[ro]
+        let rawFCnt = _sRec.FldCnt.[ro]
+        if rawFCnt < 2 || rawFCnt > 64 then false
+        else
+            let fCnt = rawFCnt
+            let mutable ok = true
+            let mutable i = 0
+            while i < fCnt && ok do
+                invariant (0 <= i && i <= fCnt)
+                decreases (fCnt - i)
+                let fo = fStart + i
+                if fo >= _sRecFld.NameOff.Length || not (isContiguousTy _sRecFld.Ty.[fo]) then ok <- false
+                i <- i + 1
+            ok
+
+type ArenaAlignFlag =
+    | None = 0
+    | Natural = 1
+    | CacheLine = 2
+    | Page = 4
+    | FromArray = 8
+
+let arenaAlignFlagForKind (ak: AlignmentKind) : int =
+    match ak with
+    | AlignmentKind.Page -> int ArenaAlignFlag.Page
+    | AlignmentKind.CacheLine -> int ArenaAlignFlag.CacheLine
+    | _ -> int ArenaAlignFlag.Natural
+
+let arenaAlignSlot (h: int) : int =
+    ensure fun r -> 0 <= r && r < SYM_ARENA_ALIGN_CAP
+    let ah = if h < 0 then (0 - h) else h
+    ah &&& (SYM_ARENA_ALIGN_CAP - 1)
+
+let arenaAlignBytesOfMask (mask: int) : int =
+    ensure fun r -> r = 8 || r = 64 || r = 4096
+    if (mask &&& (int ArenaAlignFlag.Page)) <> 0 then 4096
+    elif (mask &&& (int ArenaAlignFlag.CacheLine)) <> 0 then 64
+    else 8
+
+let arenaAlignSlotsOfMask (mask: int) : int =
+    ensure fun r -> r = 1 || r = 8 || r = 512
+    if (mask &&& (int ArenaAlignFlag.Page)) <> 0 then 512
+    elif (mask &&& (int ArenaAlignFlag.CacheLine)) <> 0 then 8
+    else 1
+
+let isBitPackedRec (sym: SymStore) (ri: int) : bool =
+    recLayoutKindOf sym ri = LayoutKind.BitPacked && recLayoutCarrierBits sym ri > 0
+
+let isBitPackedTy (sym: SymStore) (ty: int) : bool =
+    ty >= (int TypeRange.RecBase) && ty < (int TypeRange.DuBase) && isBitPackedRec sym (ty - (int TypeRange.RecBase))
+
+/// Target-legal byte-aligned carrier width in `{8, 16, 32, 64}` for bit-width `w` (`0..64`); returns `0` if `w > 64`.
+let bitPackedCarrierForBits (w: int) : int =
+    require (w >= 0)
+    ensure fun c -> c = 0 || c = 8 || c = 16 || c = 32 || c = 64
+    if w <= 8 then 8
+    elif w <= 16 then 16
+    elif w <= 32 then 32
+    elif w <= BITPACKED_CPU_MAX_BITS then 64
+    else 0
+
+/// Minimal bit count `ceil(log2(span))` for a finite range cardinality `span >= 1` (`0` for singleton `span = 1`).
+let bitWidthForCardinality (span: int) : int =
+    require (span >= 1)
+    ensure fun w -> 0 <= w && w <= 63
+    if span <= 1 then 0
+    else
+        let mutable bits = 0
+        while bits < 62 && (1 <<< bits) < span do
+            invariant (0 <= bits && bits <= 62)
+            decreases (62 - bits)
+            bits <- bits + 1
+        if (1 <<< bits) < span then 63 else bits
+
+/// Safe `w`-bit unsigned mask (`(1 <<< w) - 1` for `0 <= w <= 62`, max-i64 for 63, `-1` for 64; zero shift-by-64 UB).
+let bitMaskForWidth (w: int) : int =
+    require (0 <= w && w <= 64)
+    if w <= 0 then 0
+    elif w <= 62 then (1 <<< w) - 1
+    elif w = 63 then 9223372036854775807
+    else -1
+
+let alignBytesForKind (ak: AlignmentKind) : int =
+    ensure fun b -> b = 8 || b = 64 || b = 4096
+    match ak with
+    | AlignmentKind.CacheLine -> 64
+    | AlignmentKind.Page -> 4096
+    | _ -> 8
+
+let ziWordIdx (ty: int) : int =
+    require (0 <= ty && ty < SYM_ZI_WORDS * SYM_ZI_BITS_PER_WORD)
+    ensure fun w -> 0 <= w && w < SYM_ZI_WORDS
+    ty / SYM_ZI_BITS_PER_WORD
+
+let ziBitMask (ty: int) : int =
+    require (0 <= ty)
+    ensure fun m -> m > 0
+    1 <<< (ty % SYM_ZI_BITS_PER_WORD)
+
+prove phg_rfc0007_sym_tables_in_bounds =
+    ensure (
+        (int SymRegion.CsCurScope) + 4 <= (int SymRegion.RecLayoutBase)
+        && (int SymRegion.RecLayoutBase) + SYM_REC_FLAGS_CAP * REC_LAYOUT_STRIDE <= (int SymRegion.RecBitFldBase)
+        && (int SymRegion.RecBitFldBase) + SYM_REC_BITFLD_CAP * REC_BITFLD_STRIDE <= (int SymRegion.ZiSettledBase)
+        && (int SymRegion.ZiSettledBase) + SYM_ZI_WORDS <= (int SymRegion.ZiValBase)
+        && (int SymRegion.ZiValBase) + SYM_ZI_WORDS <= (int SymRegion.ArenaAlignMaskBase)
+        && (int SymRegion.ArenaAlignMaskBase) + SYM_ARENA_ALIGN_CAP <= (int SymRegion.PhgLenClassBase)
+        && (int SymRegion.PhgLenClassBase) + SYM_PHG_AUX_CAP <= (int SymRegion.PhgRootIdBase)
+        && (int SymRegion.PhgRootIdBase) + SYM_PHG_AUX_CAP <= SYM_CAP
+        && ((int SymRegion.RecLayoutBase) &&& 3) = 0
+        && ((int SymRegion.RecBitFldBase) &&& 3) = 0
+        && ((int SymRegion.PhgLenClassBase) &&& 3) = 0
+        && ((int SymRegion.PhgRootIdBase) &&& 3) = 0
+        && (int LayoutKind.Sequential) = 0 && (int LayoutKind.Explicit) = 1 && (int LayoutKind.BitPacked) = 2
+        && (int AlignmentKind.Natural) = 0 && (int AlignmentKind.CacheLine) = 1 && (int AlignmentKind.Page) = 2
+        && (int SoaTier.None) = 0 && (int SoaTier.SharedLength) = 1 && (int SoaTier.DisjointColumns) = 2
+    )
 
 // Token / operator tags
-let [<Literal>] TK_EOF = 0
-let [<Literal>] TK_IDENT = 1
-let [<Literal>] TK_INT = 2
-let [<Literal>] TK_STR = 6
-let [<Literal>] TK_CHAR = 7
+type TokenKind =
+    | Eof = 0
+    | Ident = 1
+    | Int = 2
+    | Str = 6
+    | Char = 7
+    | Module = 10
+    | Let = 11
+    | Rec = 12
+    | Mutable = 13
+    | If = 14
+    | Then = 15
+    | Elif = 16
+    | Else = 17
+    | While = 18
+    | Do = 19
+    | In = 20
+    | True = 21
+    | False = 22
+    | Not = 23
+    | Open = 24
+    | Type = 25
+    | Of = 26
+    | Match = 27
+    | With = 28
+    | When = 29
+    | Lparen = 30
+    | Rparen = 31
+    | Lbrack = 32
+    | Rbrack = 33
+    | Lattr = 34
+    | Rattr = 35
+    | Colon = 36
+    | Semi = 37
+    | Comma = 38
+    | Dot = 39
+    | Fun = 40
+    | Val = 41
+    | Begin = 42
+    | End = 43
+    | Lbrace = 44
+    | Rbrace = 45
+    | Bar = 46
+    | Rarrow = 47
+    | Pipe = 48
+    | Larrow = 50
+    | Or = 51
+    | And = 52
+    | Eq = 53
+    | Neq = 54
+    | Lt = 55
+    | Le = 56
+    | Gt = 57
+    | Ge = 58
+    | Band = 59
+    | Bor = 60
+    | Bxor = 61
+    | Shl = 62
+    | Shr = 63
+    | Plus = 64
+    | Minus = 65
+    | Star = 66
+    | Slash = 67
+    | Mod = 68
+    | Bnot = 69
+    | For = 70
+    | To = 71
+    | Downto = 72
+    | Lbarr = 73
+    | Rbarr = 74
+    | Require = 75
+    | Ensure = 76
+    | Prove = 77
+    | Check = 78
+    | Invariant = 79
+    | Decreases = 80
+    | Dotdot = 81
+    | Float = 82
+    | Caret = 83
+    | LetBang = 84
+    | DoBang = 85
+    | Use = 86
+    | UseBang = 87
+    | MatchBang = 88
+    | AndBang = 89
+    | Return = 90
+    | ReturnBang = 91
+    | Yield = 92
+    | YieldBang = 93
+    | Try = 94
+    | InterpFull = 95
+    | InterpStart = 96
+    | InterpMid = 97
+    | InterpEnd = 98
+    | Eager = 99
+    | Amp = 100
+    | Typar = 101
+    | Coloncolon = 102
 
-let [<Literal>] TK_MODULE = 10
-let [<Literal>] TK_LET = 11
-let [<Literal>] TK_REC = 12
-let [<Literal>] TK_MUTABLE = 13
-let [<Literal>] TK_IF = 14
-let [<Literal>] TK_THEN = 15
-let [<Literal>] TK_ELIF = 16
-let [<Literal>] TK_ELSE = 17
-let [<Literal>] TK_WHILE = 18
-let [<Literal>] TK_DO = 19
-let [<Literal>] TK_IN = 20
-let [<Literal>] TK_TRUE = 21
-let [<Literal>] TK_FALSE = 22
-let [<Literal>] TK_NOT = 23
-let [<Literal>] TK_OPEN = 24
-let [<Literal>] TK_TYPE = 25
-let [<Literal>] TK_OF = 26
-let [<Literal>] TK_MATCH = 27
-let [<Literal>] TK_WITH = 28
-let [<Literal>] TK_WHEN = 29
-
-let [<Literal>] TK_LPAREN = 30
-let [<Literal>] TK_RPAREN = 31
-let [<Literal>] TK_LBRACK = 32
-let [<Literal>] TK_RBRACK = 33
-let [<Literal>] TK_LATTR = 34
-let [<Literal>] TK_RATTR = 35
-let [<Literal>] TK_COLON = 36
-let [<Literal>] TK_SEMI = 37
-let [<Literal>] TK_COMMA = 38
-let [<Literal>] TK_DOT = 39
-let [<Literal>] TK_FUN = 40
-let [<Literal>] TK_VAL = 41
-let [<Literal>] TK_BEGIN = 42
-let [<Literal>] TK_END = 43
-let [<Literal>] TK_LBRACE = 44
-let [<Literal>] TK_RBRACE = 45
-let [<Literal>] TK_BAR = 46
-let [<Literal>] TK_RARROW = 47
-let [<Literal>] TK_PIPE = 48
-
-let [<Literal>] TK_LARROW = 50
-let [<Literal>] TK_OR = 51
-let [<Literal>] TK_AND = 52
-let [<Literal>] TK_EQ = 53
-let [<Literal>] TK_NEQ = 54
-let [<Literal>] TK_LT = 55
-let [<Literal>] TK_LE = 56
-let [<Literal>] TK_GT = 57
-let [<Literal>] TK_GE = 58
-let [<Literal>] TK_BAND = 59
-let [<Literal>] TK_BOR = 60
-let [<Literal>] TK_BXOR = 61
-let [<Literal>] TK_SHL = 62
-let [<Literal>] TK_SHR = 63
-let [<Literal>] TK_PLUS = 64
-let [<Literal>] TK_MINUS = 65
-let [<Literal>] TK_STAR = 66
-let [<Literal>] TK_SLASH = 67
-let [<Literal>] TK_MOD = 68
-let [<Literal>] TK_BNOT = 69
-let [<Literal>] TK_FOR = 70
-let [<Literal>] TK_TO = 71
-let [<Literal>] TK_DOWNTO = 72
-let [<Literal>] TK_LBARR = 73
-let [<Literal>] TK_RBARR = 74
-let [<Literal>] TK_REQUIRE = 75
-let [<Literal>] TK_ENSURE = 76
-let [<Literal>] TK_PROVE = 77
-let [<Literal>] TK_CHECK = 78
-let [<Literal>] TK_INVARIANT = 79
-let [<Literal>] TK_DECREASES = 80
-let [<Literal>] TK_DOTDOT = 81
-let [<Literal>] TK_FLOAT = 82
-let [<Literal>] TK_CARET = 83
-let [<Literal>] TK_LET_BANG = 84
-let [<Literal>] TK_DO_BANG = 85
-let [<Literal>] TK_USE = 86
-let [<Literal>] TK_USE_BANG = 87
-let [<Literal>] TK_MATCH_BANG = 88
-let [<Literal>] TK_AND_BANG = 89
-let [<Literal>] TK_RETURN = 90
-let [<Literal>] TK_RETURN_BANG = 91
-let [<Literal>] TK_YIELD = 92
-let [<Literal>] TK_YIELD_BANG = 93
-let [<Literal>] TK_TRY = 94
-let [<Literal>] TK_INTERP_FULL = 95
-let [<Literal>] TK_INTERP_START = 96
-let [<Literal>] TK_INTERP_MID = 97
-let [<Literal>] TK_INTERP_END = 98
-let [<Literal>] TK_EAGER = 99
+let toTokenKind (raw: int) : TokenKind =
+    if raw >= 0 && raw <= 102 then enum<TokenKind>(raw)
+    else TokenKind.Eof
 
 // Type tags (pure NTU)
-let [<Literal>] TY_UNKNOWN = 0
-let [<Literal>] TY_INT = 1
-let [<Literal>] TY_BOOL = 2
-let [<Literal>] TY_UNIT = 3
-let [<Literal>] TY_CHAR = 4
-let [<Literal>] TY_STR = 5
-let [<Literal>] TY_INT_ARR = 6
-let [<Literal>] TY_STR_ARR = 7
-let [<Literal>] TY_OCTET_ARR = 8
-let [<Literal>] TY_JSVALUE = 9
-let [<Literal>] TY_REC_BASE = 1000
-let [<Literal>] TY_DU_BASE = 2000
-let [<Literal>] TY_TUP_BASE = 3000
-let [<Literal>] TY_OPT_BASE = 4000
-let [<Literal>] TY_RES_BASE = 5000
-let [<Literal>] TY_FN_BASE = 6000
-let [<Literal>] TY_TVAR_BASE = 7000
-let [<Literal>] TY_FLOAT_DIM_BASE = 8000
-let [<Literal>] TY_FLOAT = 8000
-let [<Literal>] TY_FLOAT_DIM_MAX = 8999
-let [<Literal>] TY_JSREF_BASE = 9000
-let [<Literal>] TY_JSREF_MAX = 9999
-let [<Literal>] TY_ARR_BASE = 10000
-let [<Literal>] TY_ARR_MAX = 10999
-let [<Literal>] TY_ENUM_BASE = 11000
-let [<Literal>] TY_ENUM_MAX = 11999
+type PrimType =
+    | Unknown = 0
+    | Int = 1
+    | Bool = 2
+    | Unit = 3
+    | Char = 4
+    | Str = 5
+    | IntArr = 6
+    | StrArr = 7
+    | OctetArr = 8
+    | JsValue = 9
+    | OctetView = 10
+    | OctetRoView = 11
+    | Arena = 12
+    | Float = 8000
+
+type TypeRangeMax =
+    | FloatDimMax = 8999
+    | JsRefMax = 9999
+    | ArrMax = 10999
+    | EnumMax = 11999
+    | ViewMax = 12999
+    | RoViewMax = 13999
+    | ListMax = 14999
+
+let toPrimType (raw: int) : PrimType =
+    if raw >= 0 && raw <= 12 then enum<PrimType>(raw)
+    elif raw = 8000 then PrimType.Float
+    else PrimType.Unknown
 
 // Live Clef proof guards for PHG SoA contract disjointness (zero runtime MLIR ops).
 prove phg_contract_type_ranges_disjoint =
     ensure (
-        TY_OCTET_ARR = 8 && TY_JSVALUE = 9 && TY_JSVALUE < TY_REC_BASE
-        && TY_REC_BASE < TY_DU_BASE && TY_DU_BASE < TY_TUP_BASE && TY_TUP_BASE < TY_OPT_BASE
-        && TY_OPT_BASE < TY_RES_BASE && TY_RES_BASE < TY_FN_BASE && TY_FN_BASE < TY_TVAR_BASE
-        && TY_TVAR_BASE < TY_FLOAT_DIM_BASE && TY_FLOAT = TY_FLOAT_DIM_BASE
-        && TY_FLOAT_DIM_MAX < TY_JSREF_BASE && TY_JSREF_MAX < TY_ARR_BASE
-        && TY_ARR_MAX < TY_ENUM_BASE && TY_ENUM_MAX < 32768
+        (int PrimType.OctetArr) = 8 && (int PrimType.JsValue) = 9 && (int PrimType.OctetView) = 10 && (int PrimType.OctetRoView) = 11 && (int PrimType.Arena) = 12 && (int PrimType.Arena) < (int TypeRange.RecBase)
+        && (int TypeRange.RecBase) < (int TypeRange.DuBase) && (int TypeRange.DuBase) < (int TypeRange.TupBase) && (int TypeRange.TupBase) < (int TypeRange.OptBase)
+        && (int TypeRange.OptBase) < (int TypeRange.ResBase) && (int TypeRange.ResBase) < (int TypeRange.FnBase) && (int TypeRange.FnBase) < (int TypeRange.TvarBase)
+        && (int TypeRange.TvarBase) < (int TypeRange.FloatDimBase) && (int PrimType.Float) = (int TypeRange.FloatDimBase)
+        && (int TypeRangeMax.FloatDimMax) < (int TypeRange.JsRefBase) && (int TypeRangeMax.JsRefMax) < (int TypeRange.ArrBase)
+        && (int TypeRangeMax.ArrMax) < (int TypeRange.EnumBase) && (int TypeRangeMax.EnumMax) < (int TypeRange.ViewBase)
+        && (int TypeRangeMax.ViewMax) < (int TypeRange.RoViewBase) && (int TypeRangeMax.RoViewMax) < (int TypeRange.ListBase)
+        && (int TypeRangeMax.ListMax) < 32768
     )
 
 prove phg_contract_sym_tables_in_bounds =
     ensure (
-        SYM_DIAG_BASE + SYM_DIAG_CAP * 4 < SYM_MEAS_BASE
-        && SYM_MEAS_BASE + SYM_MEAS_CAP * 4 < SYM_DIM_BASE
-        && SYM_DIM_BASE + SYM_DIM_CAP * SYM_DIM_STRIDE < SYM_JSREF_CNT
-        && SYM_JSREF_BASE + SYM_JSREF_CAP < SYM_ARR_CNT
-        && SYM_ARR_BASE + SYM_ARR_CAP < SYM_CAP_CNT
-        && SYM_CAP_BASE + SYM_CAP_CAP * 4 < SYM_LAM_META_BASE
-        && SYM_LAM_META_BASE + SYM_LAM_META_CAP * 4 < SYM_GTYPE_CNT
-        && SYM_GTYPE_BASE + SYM_GTYPE_CAP * 8 < SYM_GTYPE_KEY_BASE
-        && SYM_GTYPE_KEY_BASE + SYM_GTYPE_CAP + 4 < SYM_TPARAM_CNT
-        && SYM_TPARAM_BASE + SYM_TPARAM_CAP * 2 < SYM_MONO_TYPE_CNT
-        && SYM_MONO_TYPE_KEY_BASE + SYM_MONO_TYPE_CAP + 4 < SYM_MONO_TYPE_META_BASE
-        && SYM_MONO_TYPE_META_BASE + SYM_MONO_TYPE_CAP * 6 < SYM_TSUB_CNT
-        && SYM_TSUB_BASE + SYM_TSUB_CAP * 3 < SYM_MONO_FN_CNT
-        && SYM_MONO_FN_KEY_BASE + SYM_MONO_FN_CAP + 4 < SYM_MONO_FN_META_BASE
-        && SYM_MONO_FN_META_BASE + SYM_MONO_FN_CAP * 8 < 524288
+        (int SymRegion.DiagBase) + SYM_DIAG_CAP * 4 < (int SymRegion.MeasBase)
+        && (int SymRegion.MeasBase) + SYM_MEAS_CAP * 4 < (int SymRegion.DimBase)
+        && (int SymRegion.DimBase) + SYM_DIM_CAP * SYM_DIM_STRIDE < (int SymRegion.JsRefCnt)
+        && (int SymRegion.JsRefBase) + SYM_JSREF_CAP < (int SymRegion.ArrCnt)
+        && (int SymRegion.ArrBase) + SYM_ARR_CAP < (int SymRegion.CapCnt)
+        && (int SymRegion.CapBase) + SYM_CAP_CAP * 4 < (int SymRegion.LamMetaBase)
+        && (int SymRegion.LamMetaBase) + SYM_LAM_META_CAP * 4 < (int SymRegion.GTypeCnt)
+        && (int SymRegion.GTypeBase) + SYM_GTYPE_CAP * 8 < (int SymRegion.GTypeKeyBase)
+        && (int SymRegion.GTypeKeyBase) + SYM_GTYPE_CAP + 4 < (int SymRegion.TParamCnt)
+        && (int SymRegion.TParamBase) + SYM_TPARAM_CAP * 2 < (int SymRegion.MonoTypeCnt)
+        && (int SymRegion.MonoTypeKeyBase) + SYM_MONO_TYPE_CAP + 4 < (int SymRegion.MonoTypeMetaBase)
+        && (int SymRegion.MonoTypeMetaBase) + SYM_MONO_TYPE_CAP * 6 < (int SymRegion.TSubCnt)
+        && (int SymRegion.TSubBase) + SYM_TSUB_CAP * 3 < (int SymRegion.MonoFnCnt)
+        && (int SymRegion.MonoFnKeyBase) + SYM_MONO_FN_CAP + 4 < (int SymRegion.MonoFnMetaBase)
+        && (int SymRegion.MonoFnMetaBase) + SYM_MONO_FN_CAP * 8 < 524288
     )
 
 // Proof-first Phase B/C invariants: packed 64-bit monomorphization key bitfields are strictly disjoint & total over all concrete TY_* tags.
 prove phg_mono_key_bitfields_disjoint =
     ensure (
-        SYM_GTYPE_CAP <= 128 && TY_ARR_MAX < 32768
+        SYM_GTYPE_CAP <= 128 && (int TypeRangeMax.ListMax) < 32768
         && 15 + 15 <= 30 && 30 + 15 <= 45 && 45 + 3 <= 48 && 48 + 11 <= 62
-        && (FN_FLAG_GENERIC_TMPL &&& 268435455) = 0
-        && FN_FLAG_GENERIC_TMPL = 268435456
-        && (FN_AUX_MONO_TAG &&& 536870911) = 0
-        && FN_AUX_MONO_TAG = 536870912
+        && ((int FnFlag.GenericTmpl) &&& 268435455) = 0
+        && (int FnFlag.GenericTmpl) = 268435456
+        && ((int FnAuxFlag.MonoTag) &&& 536870911) = 0
+        && (int FnAuxFlag.MonoTag) = 536870912
     )
 
 // Live Clef proof guard for flat closure layout (slot 0 = selector, slots 1..capCnt = captures; Rocq closure_capture_layout_sound).
@@ -612,216 +2585,356 @@ prove phg_closure_env_slots_disjoint (capCnt: int) (ci: int) =
     ensure (totalSlots >= 2 && slotIdx >= 1 && slotIdx < totalSlots && slotIdx <> 0)
 
 // Extern return ABI tags
-let [<Literal>] ABI_I32 = 1
-let [<Literal>] ABI_I64 = 2
-let [<Literal>] ABI_VOID = 3
 
 // Settled PHG/IR node kinds (stride 8: kind, a, b, c, d, e, ty, aux)
-let [<Literal>] NK_DECL_LIT = 1
-let [<Literal>] NK_DECL_FN = 2
-let [<Literal>] NK_PARAM = 3
-let [<Literal>] NK_DECL_REC = 4
-let [<Literal>] NK_DECL_DU = 5
-let [<Literal>] NK_DECL_MOD = 6
-let [<Literal>] NK_DECL_SIG = 7
-let [<Literal>] NK_REC_FLD_DECL = 8
-let [<Literal>] NK_DU_CASE_DECL = 9
+type NodeKind =
+    | None = 0
+    | DeclLit = 1
+    | DeclFn = 2
+    | Param = 3
+    | DeclRec = 4
+    | DeclDu = 5
+    | DeclMod = 6
+    | DeclSig = 7
+    | RecFldDecl = 8
+    | DuCaseDecl = 9
+    | Int = 10
+    | Bool = 11
+    | Unit = 12
+    | Str = 13
+    | Var = 14
+    | Qname = 15
+    | Unary = 16
+    | Binop = 17
+    | Call = 18
+    | Index = 19
+    | ArrLength = 20
+    | Let = 21
+    | AssignVar = 22
+    | AssignIdx = 23
+    | If = 24
+    | While = 25
+    | Block = 26
+    | Field = 27
+    | Record = 28
+    | Tuple = 29
+    | LetTup = 30
+    | Match = 31
+    | MatchArm = 32
+    | Lambda = 33
+    | For = 34
+    | ArrLit = 35
+    | AssignField = 36
+    | Float = 37
+    | DeclMeasure = 38
+    | Require = 70
+    | Ensure = 71
+    | Prove = 72
+    | Check = 73
+    | Invariant = 74
+    | Decreases = 75
+    | DeclRequire = 76
+    | DeclProve = 77
+    | Forall = 78
+    | ProveLet = 79
+    | DeclEnum = 80
+    | EnumCast = 81
+    | CeExpr = 82
+    | CeLetBang = 83
+    | CeDoBang = 84
+    | CeUse = 85
+    | CeMatchBang = 86
+    | CeReturn = 87
+    | CeYield = 88
+    | CeSeqFor = 89
+    | CeAsyncAll = 90
+    | DeclOpen = 91
+    | DeclModHdr = 92
+    | TyAnnot = 93
+    | DeclDocAttr = 94
+    | InterpStr = 95
+    | Eager = 96
+    | DeclAbbrev = 97
+    | PatAnd = 98
+    | TypeMatch = 99
+    | TypeMatchArm = 100
+    | TyConstr = 101
+    | TyPatOr = 102
+    | TyPatAnd = 103
+    | TyPatTup = 104
+    | TyPatWild = 105
+    | TyLawRef = 106
+    | Slice = 107
+    | ArrComp = 108
+    | PatArr = 109
+    | PatCons = 110
+    | DeclRequireLet = 111
+    | DeclProveLet = 112
+    | RequireLet = 113
+    | RequireLetTup = 114
+    | ProveLetTup = 115
+    | SigElem = 40
+    | TyNamed = 41
+    | TyArr = 42
+    | TyOpt = 43
+    | TyTup = 44
+    | TyFn = 45
+    | TyRfn = 46
+    | PatWild = 50
+    | PatVar = 51
+    | PatInt = 52
+    | PatBool = 53
+    | PatStr = 54
+    | PatTup = 55
+    | PatCtor = 56
+    | PatOr = 57
+    | PatQual = 58
 
-let [<Literal>] NK_INT = 10
-let [<Literal>] NK_BOOL = 11
-let [<Literal>] NK_UNIT = 12
-let [<Literal>] NK_STR = 13
-let [<Literal>] NK_VAR = 14
-let [<Literal>] NK_QNAME = 15
-let [<Literal>] NK_UNARY = 16
-let [<Literal>] NK_BINOP = 17
-let [<Literal>] NK_CALL = 18
-let [<Literal>] NK_INDEX = 19
-let [<Literal>] NK_LENGTH = 20
-let [<Literal>] NK_LET = 21
-let [<Literal>] NK_ASSIGN_VAR = 22
-let [<Literal>] NK_ASSIGN_IDX = 23
-let [<Literal>] NK_IF = 24
-let [<Literal>] NK_WHILE = 25
-let [<Literal>] NK_BLOCK = 26
-let [<Literal>] NK_FIELD = 27
-let [<Literal>] NK_RECORD = 28
-let [<Literal>] NK_TUPLE = 29
-let [<Literal>] NK_LET_TUP = 30
-let [<Literal>] NK_MATCH = 31
-let [<Literal>] NK_MATCH_ARM = 32
-let [<Literal>] NK_LAMBDA = 33
-let [<Literal>] NK_FOR = 34
-let [<Literal>] NK_ARR_LIT = 35
-let [<Literal>] NK_ASSIGN_FIELD = 36
-let [<Literal>] NK_FLOAT = 37
-let [<Literal>] NK_DECL_MEASURE = 38
+let toNodeKind (raw: int) : NodeKind =
+    if raw >= 1 && raw <= 115 then enum<NodeKind>(raw)
+    else NodeKind.None
 
+prove phg_rfc0006_phase2_node_kinds =
+    ensure (int NodeKind.DeclRequireLet = 111 && int NodeKind.DeclProveLet = 112 &&
+            int NodeKind.RequireLet = 113 && int NodeKind.RequireLetTup = 114 && int NodeKind.ProveLetTup = 115 &&
+            int LocKind.LocalErased = 7 &&
+            ((int LocSlotBit.ProveLet) &&& (int LocSlotBit.RequireLet)) = 0)
 // RFC 0004 Erasable Contract node kinds
-let [<Literal>] NK_REQUIRE = 70
-let [<Literal>] NK_ENSURE = 71
-let [<Literal>] NK_PROVE = 72
-let [<Literal>] NK_CHECK = 73
-let [<Literal>] NK_INVARIANT = 74
-let [<Literal>] NK_DECREASES = 75
-let [<Literal>] NK_DECL_REQUIRE = 76
-let [<Literal>] NK_DECL_PROVE = 77
-let [<Literal>] NK_FORALL = 78
-let [<Literal>] NK_PROVE_LET = 79
 // M2 Statically-Sized Enums
-let [<Literal>] NK_DECL_ENUM = 80
-let [<Literal>] NK_ENUM_CAST = 81
 // User-Defined Computation Expressions (Pure-NTU)
-let [<Literal>] NK_CE_EXPR = 82
-let [<Literal>] NK_CE_LET_BANG = 83
-let [<Literal>] NK_CE_DO_BANG = 84
-let [<Literal>] NK_CE_USE = 85
-let [<Literal>] NK_CE_MATCH_BANG = 86
-let [<Literal>] NK_CE_RETURN = 87
-let [<Literal>] NK_CE_YIELD = 88
-let [<Literal>] NK_CE_SEQ_FOR = 89
-let [<Literal>] NK_CE_ASYNC_ALL = 90
-let [<Literal>] NK_DECL_OPEN = 91
-let [<Literal>] NK_DECL_MOD_HDR = 92
-let [<Literal>] NK_TY_ANNOT = 93
-let [<Literal>] NK_DECL_DOC_ATTR = 94
-let [<Literal>] NK_INTERP_STR = 95
-let [<Literal>] NK_EAGER = 96
-
-let [<Literal>] NK_SIG_ELEM = 40
-let [<Literal>] NK_TY_NAMED = 41
-let [<Literal>] NK_TY_ARR = 42
-let [<Literal>] NK_TY_OPT = 43
-let [<Literal>] NK_TY_TUP = 44
-let [<Literal>] NK_TY_FN = 45
-let [<Literal>] NK_TY_RFN = 46
-
-let [<Literal>] NK_PAT_WILD = 50
-let [<Literal>] NK_PAT_VAR = 51
-let [<Literal>] NK_PAT_INT = 52
-let [<Literal>] NK_PAT_BOOL = 53
-let [<Literal>] NK_PAT_STR = 54
-let [<Literal>] NK_PAT_TUP = 55
-let [<Literal>] NK_PAT_CTOR = 56
-let [<Literal>] NK_PAT_OR = 57
-let [<Literal>] NK_PAT_QUAL = 58
+// RFC 0005 Native Contiguous Array, Slice, Comprehension & Pattern node kinds (all < 128)
 
 // Call target kinds (stored in node.[n*8 + 4] for NK_CALL)
-let [<Literal>] CK_USER = 0
-let [<Literal>] CK_CAST_INT = 1
-let [<Literal>] CK_CAST_CHAR = 2
-let [<Literal>] CK_ARR_ZERO = 10
-let [<Literal>] CK_ARR_BLIT = 11
-let [<Literal>] CK_CON_WRITELN = 12
-let [<Literal>] CK_CON_WRITE = 13
-let [<Literal>] CK_CON_EWRITELN = 14
-let [<Literal>] CK_CON_EWRITE = 15
-let [<Literal>] CK_FMT_INT = 16
-let [<Literal>] CK_STR_TOBYTES = 17
-let [<Literal>] CK_STR_FROMBYTES = 18
-let [<Literal>] CK_STR_LEN = 19
-let [<Literal>] CK_STR_CAT2 = 20
-let [<Literal>] CK_NATIVE_ZEROED = 21
-let [<Literal>] CK_BITS_SHR_U = 22
-let [<Literal>] CK_BITS_DIV_U = 23
-let [<Literal>] CK_BITS_REM_U = 24
-let [<Literal>] CK_BITS_LT_U = 25
-let [<Literal>] CK_BITS_LE_U = 26
-let [<Literal>] CK_BITS_GT_U = 27
-let [<Literal>] CK_BITS_GE_U = 28
-let [<Literal>] CK_OPT_DEFAULT = 29
-let [<Literal>] CK_OPT_ISSOME = 30
-let [<Literal>] CK_OPT_ISNONE = 31
-let [<Literal>] CK_RES_ISOK = 32
-let [<Literal>] CK_RES_ISERR = 33
-let [<Literal>] CK_CTOR_SOME = 34
-let [<Literal>] CK_CTOR_OK = 35
-let [<Literal>] CK_CTOR_ERR = 36
-let [<Literal>] CK_CTOR_DU = 37
-let [<Literal>] CK_FN_INDIRECT = 38
-let [<Literal>] CK_FN_LAMBDA = 39
-let [<Literal>] CK_FST = 40
-let [<Literal>] CK_SND = 41
-let [<Literal>] CK_ARR_LEN = 42
-let [<Literal>] CK_ARR_CREATE = 43
-let [<Literal>] CK_PROOF_EQUALS = 44
-let [<Literal>] CK_PROOF_ATMOST = 45
-let [<Literal>] CK_IGNORE = 46
-let [<Literal>] CK_ABS = 47
-let [<Literal>] CK_TRACE_OF = 48
-let [<Literal>] CK_TRACE_SAME_BRANCHES = 49
-let [<Literal>] CK_TRACE_SAME_MEM = 50
-let [<Literal>] CK_TRACE_SAME_RESULT = 51
-let [<Literal>] CK_TRACE_ALIGN_LOOPS = 52
-let [<Literal>] CK_DIST_OF = 53
-let [<Literal>] CK_DIST_DIVERGENCE = 54
-let [<Literal>] CK_BITS_CTZ = 55
-let [<Literal>] CK_BITS_POPCOUNT = 56
-let [<Literal>] CK_SIMD_MATCH_EQ4 = 57
-let [<Literal>] CK_SIMD_ANY_NZ4 = 58
-let [<Literal>] CK_SIMD_OR4 = 59
-let [<Literal>] CK_SIMD_AND4 = 60
-let [<Literal>] CK_BITS_SELECT = 61
-let [<Literal>] CK_DIST_COMPOSE = 62
-let [<Literal>] CK_FMT_FLOAT = 63
-let [<Literal>] CK_FLOAT_CONV = 64
-let [<Literal>] CK_FLOAT_FLOOR = 65
-let [<Literal>] CK_FLOAT_CEIL = 66
-let [<Literal>] CK_FLOAT_ROUND = 67
-let [<Literal>] CK_FLOAT_TRUNC = 68
-let [<Literal>] CK_MIN = 69
-let [<Literal>] CK_MAX = 70
-let [<Literal>] CK_SIGN = 71
-let [<Literal>] CK_CLAMP = 72
-let [<Literal>] CK_CONTRACT_OLD = 73
-let [<Literal>] CK_ARR_INIT = 74
-let [<Literal>] CK_ARR_MAP = 75
-let [<Literal>] CK_ARR_FILTER = 76
-let [<Literal>] CK_LIST_MAP = 77
-let [<Literal>] CK_LIST_FILTER = 78
-let [<Literal>] CK_DIST_GAUSSIAN = 79
-let [<Literal>] CK_DIST_RENYI = 80
-let [<Literal>] CK_PROOF_EQUALS_POINTWISE = 81
-let [<Literal>] CK_ARR_EXISTS = 82
-let [<Literal>] CK_LIST_EXISTS = 83
-let [<Literal>] CK_SIN = 84
-let [<Literal>] CK_COS = 85
-let [<Literal>] CK_EXP = 86
-let [<Literal>] CK_LOG = 87
-let [<Literal>] CK_SQRT = 88
-let [<Literal>] CK_SIMD_FIND_EQ4 = 89
-let [<Literal>] CK_PROMISE_RESOLVE = 96
-let [<Literal>] CK_CE_ASYNC_ALL = 97
-let [<Literal>] CK_FMT_CHAR = 98
+type CallKind =
+    | User = 0
+    | CastInt = 1
+    | CastChar = 2
+    | ArrZero = 10
+    | ArrBlit = 11
+    | ConWriteln = 12
+    | ConWrite = 13
+    | ConEwriteln = 14
+    | ConEwrite = 15
+    | FmtInt = 16
+    | StrTobytes = 17
+    | StrFrombytes = 18
+    | StrLen = 19
+    | StrCat2 = 20
+    | NativeZeroed = 21
+    | BitsShrU = 22
+    | BitsDivU = 23
+    | BitsRemU = 24
+    | BitsLtU = 25
+    | BitsLeU = 26
+    | BitsGtU = 27
+    | BitsGeU = 28
+    | OptDefault = 29
+    | OptIssome = 30
+    | OptIsnone = 31
+    | ResIsok = 32
+    | ResIserr = 33
+    | CtorSome = 34
+    | CtorOk = 35
+    | CtorErr = 36
+    | CtorDu = 37
+    | FnIndirect = 38
+    | FnLambda = 39
+    | Fst = 40
+    | Snd = 41
+    | ArrLen = 42
+    | ArrCreate = 43
+    | ProofEquals = 44
+    | ProofAtmost = 45
+    | Ignore = 46
+    | Abs = 47
+    | TraceOf = 48
+    | TraceSameBranches = 49
+    | TraceSameMem = 50
+    | TraceSameResult = 51
+    | TraceAlignLoops = 52
+    | DistOf = 53
+    | DistDivergence = 54
+    | BitsCtz = 55
+    | BitsPopcount = 56
+    | SimdMatchEq4 = 57
+    | SimdAnyNz4 = 58
+    | SimdOr4 = 59
+    | SimdAnd4 = 60
+    | BitsSelect = 61
+    | DistCompose = 62
+    | FmtFloat = 63
+    | FloatConv = 64
+    | FloatFloor = 65
+    | FloatCeil = 66
+    | FloatRound = 67
+    | FloatTrunc = 68
+    | Min = 69
+    | Max = 70
+    | Sign = 71
+    | Clamp = 72
+    | ContractOld = 73
+    | ArrInit = 74
+    | ArrMap = 75
+    | ArrFilter = 76
+    | ListMap = 77
+    | ListFilter = 78
+    | DistGaussian = 79
+    | DistRenyi = 80
+    | ProofEqualsPointwise = 81
+    | ArrExists = 82
+    | ListExists = 83
+    | Sin = 84
+    | Cos = 85
+    | Exp = 86
+    | Log = 87
+    | Sqrt = 88
+    | SimdFindEq4 = 89
+    | PromiseAwait = 90
+    | PromiseAwaitResult = 91
+    | JsNarrowInt = 92
+    | JsNarrowString = 93
+    | JsNarrowBool = 94
+    | JsNowMs = 95
+    | PromiseResolve = 96
+    | CeAsyncAll = 97
+    | FmtChar = 98
+    | SimdMatchEq16 = 99
+    | SimdMatchEq32 = 100
+    | ViewOfArray = 101
+    | ViewAsRo = 102
+    | ViewLength = 103
+    | ViewSlice = 104
+    | ViewToArray = 105
+    | ArrSlice = 106
+    | ArrTake = 107
+    | ArrSkip = 108
+    | ArrCopy = 109
+    | ListOf = 110
+    | ListLen = 111
+    | ArenaArray = 112
+    | ArenaCreate = 113
+    | ArenaFromArray = 114
+    | ViewDisjoint = 115
+    | ArenaAlloc = 116
+    | ArenaAllocFill = 117
+    | ArenaAllocInit = 118
+    | ArenaRemaining = 119
+    | ArenaReset = 120
+
+let toCallKind (raw: int) : CallKind =
+    if raw >= 0 && raw <= 120 then enum<CallKind>(raw)
+    else CallKind.User
+// RFC 0005/0007 View, Owned Array Slice, Built-in List & Arena call kinds (disjoint 101..120)
+
+prove ck_simd_promise_disjoint =
+    ensure (
+        (int CallKind.SimdFindEq4) = 89
+        && (int CallKind.PromiseResolve) = 96
+        && (int CallKind.CeAsyncAll) = 97
+        && (int CallKind.FmtChar) = 98
+        && (int CallKind.SimdMatchEq16) = 99
+        && (int CallKind.SimdMatchEq32) = 100
+        && (int CallKind.SimdMatchEq16) <> (int CallKind.PromiseResolve)
+        && (int CallKind.SimdMatchEq32) <> (int CallKind.CeAsyncAll)
+        && (int CallKind.SimdMatchEq16) <> (int CallKind.SimdMatchEq32)
+        && (int CallKind.ViewOfArray) = 101
+        && (int CallKind.ViewAsRo) = 102
+        && (int CallKind.ViewLength) = 103
+        && (int CallKind.ViewSlice) = 104
+        && (int CallKind.ViewToArray) = 105
+        && (int CallKind.ArrSlice) = 106
+        && (int CallKind.ArrTake) = 107
+        && (int CallKind.ArrSkip) = 108
+        && (int CallKind.ArrCopy) = 109
+        && (int CallKind.ListOf) = 110
+        && (int CallKind.ListLen) = 111
+        && (int CallKind.ArenaArray) = 112
+        && (int CallKind.ArenaCreate) = 113
+        && (int CallKind.ArenaFromArray) = 114
+        && (int CallKind.ViewDisjoint) = 115
+        && (int CallKind.ArenaAlloc) = 116
+        && (int CallKind.ArenaAllocFill) = 117
+        && (int CallKind.ArenaAllocInit) = 118
+        && (int CallKind.ArenaRemaining) = 119
+        && (int CallKind.ArenaReset) = 120
+    )
 
 // =========================================================================
 // Pure Read-Only PHG SoA Accessors & Byte-Buffer Emitters (Zone A)
 // =========================================================================
 
 let isFloatTy (t: int) : bool =
-    t >= TY_FLOAT_DIM_BASE && t <= TY_FLOAT_DIM_MAX
+    t >= (int TypeRange.FloatDimBase) && t <= (int TypeRangeMax.FloatDimMax)
 
 let isEnumTy (t: int) : bool =
-    t >= TY_ENUM_BASE && t <= TY_ENUM_MAX
+    t >= (int TypeRange.EnumBase) && t <= (int TypeRangeMax.EnumMax)
 
-let isTagOnlyDuTy (sym: int array) (t: int) : bool =
-    if t >= TY_DU_BASE && t < TY_TUP_BASE then
-        let di = t - TY_DU_BASE
-        di >= 0 && di < SYM_DU_FLAGS_CAP && (sym.[SYM_DU_FLAGS_BASE + di] &&& DU_FLAG_TAG_ONLY) <> 0
+let isTyVarTy (t: int) : bool =
+    t >= (int TypeRange.TvarBase) && t < (int TypeRange.FloatDimBase)
+
+let isViewTy (t: int) : bool =
+    t = (int PrimType.OctetView) || (t >= (int TypeRange.ViewBase) && t <= (int TypeRangeMax.ViewMax))
+
+let isRoViewTy (t: int) : bool =
+    t = (int PrimType.OctetRoView) || (t >= (int TypeRange.RoViewBase) && t <= (int TypeRangeMax.RoViewMax))
+
+let isAnyViewTy (t: int) : bool =
+    isViewTy t || isRoViewTy t
+
+let isOctetViewTy (t: int) : bool =
+    t = (int PrimType.OctetView) || t = (int PrimType.OctetRoView)
+
+let isStridedI64ViewTy (t: int) : bool =
+    (t >= (int TypeRange.ViewBase) && t <= (int TypeRangeMax.ViewMax)) || (t >= (int TypeRange.RoViewBase) && t <= (int TypeRangeMax.RoViewMax))
+
+let isBuiltinListTy (t: int) : bool =
+    t >= (int TypeRange.ListBase) && t <= (int TypeRangeMax.ListMax)
+
+let isAnyArrTyPhg (t: int) : bool =
+    t = (int PrimType.IntArr) || t = (int PrimType.StrArr) || t = (int PrimType.OctetArr) || (t >= (int TypeRange.ArrBase) && t <= (int TypeRangeMax.ArrMax))
+
+let isContiguousTy (t: int) : bool =
+    isAnyArrTyPhg t || isAnyViewTy t
+
+let contiguousElemTy (sym: SymStore) (t: int) : int =
+    if t = (int PrimType.IntArr) || t = (int PrimType.OctetArr) || t = (int PrimType.OctetView) || t = (int PrimType.OctetRoView) then (int PrimType.Int)
+    elif t = (int PrimType.StrArr) then (int PrimType.Str)
+    elif t >= (int TypeRange.ArrBase) && t <= (int TypeRangeMax.ArrMax) then
+        let idx = t - (int TypeRange.ArrBase)
+        if idx >= 0 && idx < SYM_ARR_CAP && (symSlot SymRegion.ArrBase) + idx < sym.Raw.Length then sym.Raw.[(symSlot SymRegion.ArrBase) + idx] else (int PrimType.Unknown)
+    elif t >= (int TypeRange.ViewBase) && t <= (int TypeRangeMax.ViewMax) then
+        let idx = t - (int TypeRange.ViewBase)
+        if idx >= 0 && idx < SYM_VIEW_CAP && (symSlot SymRegion.ViewBase) + idx < sym.Raw.Length then sym.Raw.[(symSlot SymRegion.ViewBase) + idx] else (int PrimType.Unknown)
+    elif t >= (int TypeRange.RoViewBase) && t <= (int TypeRangeMax.RoViewMax) then
+        let idx = t - (int TypeRange.RoViewBase)
+        if idx >= 0 && idx < SYM_ROVIEW_CAP && (symSlot SymRegion.RoViewBase) + idx < sym.Raw.Length then sym.Raw.[(symSlot SymRegion.RoViewBase) + idx] else (int PrimType.Unknown)
+    else (int PrimType.Unknown)
+
+let builtinListElemTy (sym: SymStore) (t: int) : int =
+    if t >= (int TypeRange.ListBase) && t <= (int TypeRangeMax.ListMax) then
+        let idx = t - (int TypeRange.ListBase)
+        if idx >= 0 && idx < SYM_LIST_CAP && (symSlot SymRegion.ListBase) + idx < sym.Raw.Length then sym.Raw.[(symSlot SymRegion.ListBase) + idx] else (int PrimType.Unknown)
+    else (int PrimType.Unknown)
+
+let isTagOnlyDuTy (sym: SymStore) (t: int) : bool =
+    if t >= (int TypeRange.DuBase) && t < (int TypeRange.TupBase) then
+        let di = t - (int TypeRange.DuBase)
+        di >= 0 && di < SYM_DU_FLAGS_CAP && (sym.Raw.[(symSlot SymRegion.DuFlagsBase) + di] &&& (int DuFlag.TagOnly)) <> 0
     else false
 
-let isStructDuTy (sym: int array) (t: int) : bool =
-    if t >= TY_DU_BASE && t < TY_TUP_BASE then
-        let di = t - TY_DU_BASE
-        di >= 0 && di < SYM_DU_FLAGS_CAP && (sym.[SYM_DU_FLAGS_BASE + di] &&& DU_FLAG_STRUCT) <> 0
+let isStructDuTy (sym: SymStore) (t: int) : bool =
+    if t >= (int TypeRange.DuBase) && t < (int TypeRange.TupBase) then
+        let di = t - (int TypeRange.DuBase)
+        di >= 0 && di < SYM_DU_FLAGS_CAP && (sym.Raw.[(symSlot SymRegion.DuFlagsBase) + di] &&& (int DuFlag.Struct)) <> 0
     else false
 
 /// Lookup refined function-type contract entry index in `SYM_RFN_BASE` for `fnTy` (`-1` if unrefined).
-let findRefinedFnType (sym: int array) (fnTy: int) : int =
+let findRefinedFnType (sym: SymStore) (fnTy: int) : int =
     ensure fun r -> r >= -1 && r < SYM_RFN_CAP
-    if fnTy < TY_FN_BASE || fnTy >= TY_TVAR_BASE then -1
+    let _sRfn = sym.Ext.Rfn
+    if fnTy < (int TypeRange.FnBase) || fnTy >= (int TypeRange.TvarBase) then -1
     else
-        let cnt = sym.[SYM_RFN_CNT]
+        let cnt = sym.Raw.[(symSlot SymRegion.RfnCnt)]
         if cnt <= 0 then -1
         else
             let lim = if cnt < SYM_RFN_CAP then cnt else SYM_RFN_CAP
@@ -829,40 +2942,48 @@ let findRefinedFnType (sym: int array) (fnTy: int) : int =
             let mutable found = -1
             while i < lim && found < 0 do
                 invariant (0 <= i && i <= lim && found >= -1 && found < SYM_RFN_CAP)
-                if sym.[SYM_RFN_BASE + i * SYM_RFN_STRIDE] = fnTy then
+                if _sRfn.FnTyId.[i] = fnTy then
                     found <- i
                 i <- i + 1
             found
 
-/// Inspect a list-shaped DU type (`| Nil | Cons of 'T * List<'T>`).
+/// Inspect a list-shaped DU type (`| Nil | Cons of 'T * List<'T>`) or built-in `list<'T>` (`TY_LIST_BASE..`).
 /// Populates `outLayout.[0]=nilTag, [1]=consTag, [2]=elemTy, [3]=maxPay` and returns `true` iff both cases exist.
-let findListDuLayout (sym: int array) (duTy: int) (outLayout: int array) : bool =
+let findListDuLayout (sym: SymStore) (duTy: int) (outLayout: int array) : bool =
     require (outLayout.Length >= 4)
-    if duTy < TY_DU_BASE || duTy >= TY_TUP_BASE then false
+    let _sDu = sym.Core.Du
+    let _sDuCase = sym.Core.DuCase
+    if isBuiltinListTy duTy then
+        outLayout.[0] <- 0
+        outLayout.[1] <- 1
+        outLayout.[2] <- builtinListElemTy sym duTy
+        outLayout.[3] <- 2
+        true
+    elif duTy < (int TypeRange.DuBase) || duTy >= (int TypeRange.TupBase) then false
     else
-        let di = duTy - TY_DU_BASE
+        let di = duTy - (int TypeRange.DuBase)
         if di < 0 || di >= 512 then false
         else
-            let doo = SYM_DU_BASE + di * 6
-            let caseStart = sym.[doo + 2]
-            let cCnt = sym.[doo + 3]
-            let maxPay = sym.[doo + 4]
+            let doo = di
+            let caseStart = _sDu.CaseStart.[doo]
+            let cCnt = _sDu.CaseCnt.[doo]
+            let maxPay = _sDu.DeclNode.[doo]
             if caseStart < 0 || cCnt < 2 || cCnt > 16 then false
             else
                 let mutable nilTag = -1
                 let mutable consTag = -1
-                let mutable elemTy = TY_INT
+                let mutable elemTy = (int PrimType.Int)
                 let mutable ci = 0
                 while ci < cCnt do
                     invariant (0 <= ci && ci <= cCnt)
-                    let co = SYM_DU_CASE_BASE + (caseStart + ci) * 8
-                    let tag = sym.[co + 3]
-                    let payCnt = sym.[co + 4]
+                    let co = caseStart + ci
+                    let tag = _sDuCase.Tag.[co]
+                    let payCnt = _sDuCase.PayCnt.[co]
                     if payCnt = 0 && nilTag < 0 then
                         nilTag <- tag
-                    elif payCnt = 2 && sym.[co + 6] = duTy && consTag < 0 then
+                    elif payCnt = 2 && _sDuCase.P1.[co] = duTy && consTag < 0 then
                         consTag <- tag
-                        elemTy <- sym.[co + 5]
+                        elemTy <- _sDuCase.P0.[co]
                     ci <- ci + 1
                 if nilTag >= 0 && consTag >= 0 then
                     outLayout.[0] <- nilTag
@@ -872,15 +2993,84 @@ let findListDuLayout (sym: int array) (duTy: int) (outLayout: int array) : bool 
                     true
                 else false
 
-let enumMetaCarrierBits (meta: int) : int = meta &&& 255
-let enumMetaIsUnsigned (meta: int) : bool = ((meta >>> 8) &&& 1) <> 0
-let enumMetaExactBits (meta: int) : int = (meta >>> 9) &&& 127
-let enumMetaIsChar (meta: int) : bool = ((meta >>> 16) &&& 1) <> 0
+let [<Literal>] ENUM_META_FLAGS_BIT = 1073741824
+
+// RFC 0007 Dogfooding: Bit-packed `EnumMetaPacked` (29/32 bits, exact match to `SYM_ENUM_BASE + 6` word layout).
+let [<Literal>] ENUM_OWNER_MOD_MAX = 4095
+let [<Literal>] ENUM_EXACT_BITS_MAX = 127
+let [<Literal>] ENUM_CARRIER_BITS_MAX = 255
+
+require let enumMetaFieldsValid (carrierBits: int) (exactBits: int) (ownerMod: int) : bool =
+    0 <= carrierBits && carrierBits <= ENUM_CARRIER_BITS_MAX
+    && 0 <= exactBits && exactBits <= ENUM_EXACT_BITS_MAX
+    && 0 <= ownerMod && ownerMod <= ENUM_OWNER_MOD_MAX
+
+prove let enumMetaBitWidthTotal : int =
+    12 + 1 + 7 + 1 + 8
+
+prove enum_meta_bitpacked_fits_i32 =
+    ensure (enumMetaBitWidthTotal = 29 && enumMetaBitWidthTotal <= 32)
+
+[<Struct; StructLayout(LayoutKind.BitPacked)>]
+type EnumMetaPacked = {
+    OwnerMod    : int
+    IsChar      : bool
+    ExactBits   : int
+    IsUnsigned  : bool
+    CarrierBits : int
+} invariant (enumMetaFieldsValid CarrierBits ExactBits OwnerMod)
+
+let packEnumMetaRecord (m: EnumMetaPacked) : int =
+    ensure fun r -> (r &&& ENUM_CARRIER_BITS_MAX) = m.CarrierBits && ((r >>> 9) &&& ENUM_EXACT_BITS_MAX) = m.ExactBits && ((r >>> 17) &&& ENUM_OWNER_MOD_MAX) = m.OwnerMod
+    let uBit = if m.IsUnsigned then 1 else 0
+    let cBit = if m.IsChar then 1 else 0
+    m.CarrierBits ||| (uBit <<< 8) ||| (m.ExactBits <<< 9) ||| (cBit <<< 16) ||| (m.OwnerMod <<< 17)
+
+let unpackEnumMeta (meta: int) : EnumMetaPacked =
+    {
+        OwnerMod    = (meta >>> 17) &&& ENUM_OWNER_MOD_MAX
+        IsChar      = ((meta >>> 16) &&& 1) <> 0
+        ExactBits   = (meta >>> 9) &&& ENUM_EXACT_BITS_MAX
+        IsUnsigned  = ((meta >>> 8) &&& 1) <> 0
+        CarrierBits = meta &&& ENUM_CARRIER_BITS_MAX
+    }
+
+let enumMetaCarrierBits (meta: int) : int = (unpackEnumMeta meta).CarrierBits
+let enumMetaIsUnsigned (meta: int) : bool = (unpackEnumMeta meta).IsUnsigned
+let enumMetaExactBits (meta: int) : int = (unpackEnumMeta meta).ExactBits
+let enumMetaIsChar (meta: int) : bool = (unpackEnumMeta meta).IsChar
+let enumMetaIsFlags (meta: int) : bool = (meta &&& ENUM_META_FLAGS_BIT) <> 0
 
 let packEnumMeta (carrierBits: int) (isU: int) (exactBits: int) (isChar: int) (ownerMod: int) : int =
-    require (0 <= carrierBits && carrierBits <= 255 && 0 <= isU && isU <= 1 && 0 <= exactBits && exactBits <= 64 && 0 <= isChar && isChar <= 1 && 0 <= ownerMod && ownerMod <= 4095)
-    ensure fun r -> (r &&& 255) = carrierBits && ((r >>> 8) &&& 1) = isU && ((r >>> 9) &&& 127) = exactBits && ((r >>> 16) &&& 1) = isChar && ((r >>> 17) &&& 4095) = ownerMod
+    require (0 <= carrierBits && carrierBits <= ENUM_CARRIER_BITS_MAX && 0 <= isU && isU <= 1 && 0 <= exactBits && exactBits <= 64 && 0 <= isChar && isChar <= 1 && 0 <= ownerMod && ownerMod <= ENUM_OWNER_MOD_MAX)
+    ensure fun r -> (r &&& ENUM_CARRIER_BITS_MAX) = carrierBits && ((r >>> 8) &&& 1) = isU && ((r >>> 9) &&& ENUM_EXACT_BITS_MAX) = exactBits && ((r >>> 16) &&& 1) = isChar && ((r >>> 17) &&& ENUM_OWNER_MOD_MAX) = ownerMod
     carrierBits ||| (isU <<< 8) ||| (exactBits <<< 9) ||| (isChar <<< 16) ||| (ownerMod <<< 17)
+
+/// Read arbitrary-arity tuple element type `idx` (`0..3` inline in `SymTupSoA`, `>= 4` from `SYM_CS_MONO_ARG_BASE` via `ExOff`).
+let phgTupElemTy (sym: SymStore) (tupId: int) (idx: int) : int =
+    let sTup = sym.Core.Tup
+    if idx < 0 || tupId < 0 || tupId >= sTup.Arity.Length then (int PrimType.Unknown)
+    elif idx = 0 then sTup.E0.[tupId]
+    elif idx = 1 then sTup.E1.[tupId]
+    elif idx = 2 then sTup.E2.[tupId]
+    elif idx = 3 then sTup.E3.[tupId]
+    else
+        let exOff = sTup.ExOff.[tupId]
+        if exOff >= 0 && exOff + (idx - 4) < SYM_CS_MONO_ARG_CAP then sym.Raw.[(symSlot SymRegion.CsMonoArgBase) + exOff + (idx - 4)]
+        else (int PrimType.Unknown)
+
+/// Read arbitrary-arity function parameter type `idx` (`0..3` inline in `SymFnSigSoA`, `>= 4` from `SYM_CS_MONO_ARG_BASE` via `Aux`).
+let phgFnParamTy (sym: SymStore) (sigId: int) (idx: int) : int =
+    let sFs = sym.Core.FnSig
+    if idx < 0 || sigId < 0 || sigId >= sFs.ParamCnt.Length then (int PrimType.Unknown)
+    elif idx = 0 then sFs.P0.[sigId]
+    elif idx = 1 then sFs.P1.[sigId]
+    elif idx = 2 then sFs.P2.[sigId]
+    elif idx = 3 then sFs.P3.[sigId]
+    else
+        let exOff = sFs.Aux.[sigId]
+        if exOff >= 0 && exOff + (idx - 4) < SYM_CS_MONO_ARG_CAP then sym.Raw.[(symSlot SymRegion.CsMonoArgBase) + exOff + (idx - 4)]
+        else (int PrimType.Unknown)
 
 let bytesEq (a: int array) (aOff: int) (aLen: int) (b: int array) (bOff: int) (bLen: int) : bool =
     if aLen <> bLen then false
@@ -903,58 +3093,153 @@ let bytesEqLit (src: int array) (off: int) (len: int) (lit: string) : bool =
             i <- i + 1
         ok
 
-let tokEqLit (src: int array) (tok: int array) (ti: int) (lit: string) : bool =
-    let s = tok.[ti * 4 + 1]
-    let l = tok.[ti * 4 + 2]
+let [<Literal>] AST_COLS = 8
+
+[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
+type AstSoA =
+    { Kind: View<int>
+      F1: View<int>
+      F2: View<int>
+      F3: View<int>
+      F4: View<int>
+      F5: View<int>
+      Ty: View<int>
+      Aux: View<int> }
+
+let astSoaCreate (cap: int) : AstSoA =
+    let n = if cap > 0 then cap else 1
+    let a = Arena.create ((n + 8) * AST_COLS + 16)
+    { Kind = Arena.alloc a n
+      F1 = Arena.alloc a n
+      F2 = Arena.alloc a n
+      F3 = Arena.alloc a n
+      F4 = Arena.alloc a n
+      F5 = Arena.alloc a n
+      Ty = Arena.alloc a n
+      Aux = Arena.alloc a n }
+
+let astSetSlot (ast: AstSoA) (nid: int) (slot: int) (v: int) : unit =
+    if nid >= 0 && nid < ast.Kind.Length then
+        match slot with
+        | 0 -> ast.Kind.[nid] <- v
+        | 1 -> ast.F1.[nid] <- v
+        | 2 -> ast.F2.[nid] <- v
+        | 3 -> ast.F3.[nid] <- v
+        | 4 -> ast.F4.[nid] <- v
+        | 5 -> ast.F5.[nid] <- v
+        | 6 -> ast.Ty.[nid] <- v
+        | 7 -> ast.Aux.[nid] <- v
+        | _ -> ()
+
+[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
+type FileSpanSoA =
+    { Start: View<int>
+      End: View<int> }
+
+let fileSpanSoaCreate (cap: int) : FileSpanSoA =
+    let n = if cap > 0 then cap else 1
+    let a = Arena.create ((n + 8) * 2 + 16)
+    { Start = Arena.alloc a n
+      End = Arena.alloc a n }
+
+[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
+type SegSpanSoA =
+    { Start: View<int>
+      Len: View<int> }
+
+let segSpanSoaCreate (cap: int) : SegSpanSoA =
+    let n = if cap > 0 then cap else 1
+    let a = Arena.create ((n + 8) * 2 + 16)
+    { Start = Arena.alloc a n
+      Len = Arena.alloc a n }
+
+let [<Literal>] TOK_COLS = 4
+let [<Literal>] TOK_COL_MASK = 65535
+let [<Literal>] TOK_LINESTART_SHIFT = 16
+
+[<Struct; StructLayout(LayoutKind.BitPacked)>]
+type TokMetaPacked = {
+    LineStart : bool
+    Col       : int
+} invariant (0 <= Col && Col <= TOK_COL_MASK)
+
+[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
+type TokenSoA =
+    { Kind: View<int>
+      Start: View<int>
+      Len: View<int>
+      Meta: View<int> }
+
+let tokenSoaCreate (cap: int) : TokenSoA =
+    let n = if cap > 0 then cap else 1
+    let a = Arena.create ((n + 8) * TOK_COLS + 16)
+    { Kind = Arena.alloc a n
+      Start = Arena.alloc a n
+      Len = Arena.alloc a n
+      Meta = Arena.alloc a n }
+
+let tokEqLit (src: int array) (tok: TokenSoA) (ti: int) (lit: string) : bool =
+    let s = tok.Start.[ti]
+    let l = tok.Len.[ti]
     bytesEqLit src s l lit
 
-let tokKind (tok: int array) (ti: int) : int = tok.[ti * 4]
-let tokStart (tok: int array) (ti: int) : int = tok.[ti * 4 + 1]
-let tokLen (tok: int array) (ti: int) : int = tok.[ti * 4 + 2]
-let tokCol (tok: int array) (ti: int) : int = tok.[ti * 4 + 3] &&& 65535
-let tokIsLineStart (tok: int array) (ti: int) : bool = ((tok.[ti * 4 + 3] >>> 16) &&& 1) <> 0
+let tokKind (tok: TokenSoA) (ti: int) : int = tok.Kind.[ti]
+let tokStart (tok: TokenSoA) (ti: int) : int = tok.Start.[ti]
+let tokLen (tok: TokenSoA) (ti: int) : int = tok.Len.[ti]
+let tokCol (tok: TokenSoA) (ti: int) : int = tok.Meta.[ti] &&& TOK_COL_MASK
+let tokIsLineStart (tok: TokenSoA) (ti: int) : bool = ((tok.Meta.[ti] >>> TOK_LINESTART_SHIFT) &&& 1) <> 0
 
 let pushStk (stk: int array) (st: int array) (v: int) : unit =
-    let top = st.[ST_STK_TOP]
+    let top = st.[stSlotIdx StateSlot.StkTop]
     stk.[top] <- v
-    st.[ST_STK_TOP] <- top + 1
+    st.[stSlotIdx StateSlot.StkTop] <- top + 1
 
 let decodeEscape (c: int) : int =
-    match c with
-    | 110 -> 10
-    | 114 -> 13
-    | 116 -> 9
-    | 48 -> 0
-    | 92 -> 92
-    | 34 -> 34
-    | 39 -> 39
-    | _ -> c
+    if c = int 'n' then 10
+    elif c = int 'r' then 13
+    elif c = int 't' then 9
+    elif c = int '0' then 0
+    elif c = int '\\' then int '\\'
+    elif c = int '"' then int '"'
+    elif c = int '\'' then int '\''
+    else c
 
-let parseIntVal (src: int array) (tok: int array) (ti: int) : int =
+let hexNibble (c: int) : int =
+    ensure fun r -> 0 <= r && r <= 15
+    if c >= int '0' && c <= int '9' then c - int '0'
+    elif c >= int 'a' && c <= int 'f' then c - int 'a' + 10
+    elif c >= int 'A' && c <= int 'F' then c - int 'A' + 10
+    else 0
+
+let parseIntVal (src: int array) (tok: TokenSoA) (ti: int) : int =
     if ti < 0 then -(ti + 1)
     else
         let s = tokStart tok ti
         let l = tokLen tok ti
         if l <= 0 then 0
-        elif src.[s] = 39 then
-            if l >= 3 && src.[s + 1] = 92 then decodeEscape src.[s + 2]
+        elif src.[s] = int '\'' then
+            if l = 8 && src.[s + 1] = int '\\' && src.[s + 2] = int 'u' then
+                (hexNibble src.[s + 3] <<< 12) ||| (hexNibble src.[s + 4] <<< 8) ||| (hexNibble src.[s + 5] <<< 4) ||| hexNibble src.[s + 6]
+            elif l = 6 && src.[s + 1] = int '\\' && src.[s + 2] >= int '0' && src.[s + 2] <= int '9' then
+                (src.[s + 2] - int '0') * 100 + (src.[s + 3] - int '0') * 10 + (src.[s + 4] - int '0')
+            elif l >= 3 && src.[s + 1] = int '\\' then decodeEscape src.[s + 2]
             elif l >= 2 then src.[s + 1]
             else 0
         else
             let endIdx = s + l
             let mutable i = s
             let mutable rad = 10
-            if endIdx - i >= 2 && src.[i] = 48 && (src.[i + 1] = 120 || src.[i + 1] = 88) then
+            if endIdx - i >= 2 && src.[i] = int '0' && (src.[i + 1] = int 'x' || src.[i + 1] = int 'X') then
                 rad <- 16
                 i <- i + 2
             let mutable acc = 0
             while i < endIdx do
                 let c = src.[i]
-                if c <> 95 then
+                if c <> int '_' then
                     let d =
-                        if c >= 48 && c <= 57 then c - 48
-                        elif c >= 97 && c <= 102 then c - 97 + 10
-                        elif c >= 65 && c <= 70 then c - 65 + 10
+                        if c >= int '0' && c <= int '9' then c - int '0'
+                        elif c >= int 'a' && c <= int 'f' then c - int 'a' + 10
+                        elif c >= int 'A' && c <= int 'F' then c - int 'A' + 10
                         else 0
                     acc <- acc * rad + d
                 i <- i + 1
@@ -968,19 +3253,20 @@ let hashSlice (buf: int array) (off: int) (len: int) (seed: int) : int =
         i <- i + 1
     if h < 0 then 0 - h else h
 
-let findConst (src: int array) (sym: int array) (st: int array) (ns: int) (nl: int) : int =
+let findConst (src: int array) (sym: SymStore) (st: int array) (ns: int) (nl: int) : int =
+    let _sConst = sym.Core.Const
     let mutable slot = (hashSlice src ns nl 1) &&& SYM_HASH_CONST_MASK
     let mutable found = -1
     let mutable probes = 0
     let mutable doneScan = false
     while probes <= SYM_HASH_CONST_MASK && not doneScan do
-        let ent = sym.[SYM_HASH_CONST_BASE + slot]
+        let ent = sym.Raw.[(symSlot SymRegion.HashConstBase) + slot]
         if ent = 0 then
             doneScan <- true
         else
             let i = ent - 1
-            let o = SYM_CONST_BASE + i * 4
-            if bytesEq src sym.[o] sym.[o + 1] src ns nl then
+            let o = i
+            if bytesEq src _sConst.NameOff.[o] _sConst.NameLen.[o] src ns nl then
                 found <- i
                 doneScan <- true
             else
@@ -988,86 +3274,96 @@ let findConst (src: int array) (sym: int array) (st: int array) (ns: int) (nl: i
                 probes <- probes + 1
     found
 
-let findRecField (src: int array) (sym: int array) (recId: int) (ns: int) (nl: int) : int =
-    let ro = SYM_REC_BASE + recId * 6
-    let fStart = sym.[ro + 2]
-    let fCnt = sym.[ro + 3]
+let findRecField (src: int array) (sym: SymStore) (recId: int) (ns: int) (nl: int) : int =
+    let _sRec = sym.Core.Rec
+    let _sRecFld = sym.Core.RecFld
+    let ro = recId
+    let fStart = _sRec.FldStart.[ro]
+    let fCnt = _sRec.FldCnt.[ro]
     let mutable i = 0
     let mutable found = -1
     while i < fCnt && found < 0 do
-        let fo = SYM_REC_FLD_BASE + (fStart + i) * 4
-        if bytesEq src sym.[fo] sym.[fo + 1] src ns nl then found <- i
+        let fo = fStart + i
+        if bytesEq src _sRecFld.NameOff.[fo] _sRecFld.NameLen.[fo] src ns nl then found <- i
         i <- i + 1
     found
 
-let findLocal (src: int array) (sym: int array) (st: int array) (ns: int) (nl: int) : int =
-    let floor = st.[ST_LOC_FLOOR]
-    let mutable i = st.[ST_LOC_CNT] - 1
+let findLocal (src: int array) (sym: SymStore) (st: int array) (ns: int) (nl: int) : int =
+    let _sLoc = sym.Core.Loc
+    let floor = st.[stSlotIdx StateSlot.LocFloor]
+    let mutable i = st.[stSlotIdx StateSlot.LocCnt] - 1
     let mutable found = -1
-    while i >= floor && found < 0 do
-        let o = SYM_LOC_BASE + i * 6
-        if bytesEq src sym.[o] sym.[o + 1] src ns nl then found <- i
-        i <- i - 1
+    if nl = 0 && ns <= -2 then
+        while i >= floor && found < 0 do
+            let o = i
+            if _sLoc.NameLen.[o] = 0 && _sLoc.NameOff.[o] = ns then found <- i
+            i <- i - 1
+    else
+        while i >= floor && found < 0 do
+            let o = i
+            if not (_sLoc.NameLen.[o] = 0 && _sLoc.NameOff.[o] <= -2) && bytesEq src _sLoc.NameOff.[o] _sLoc.NameLen.[o] src ns nl then found <- i
+            i <- i - 1
     found
 
-let pushLocalEx (sym: int array) (st: int array) (ns: int) (nl: int) (ty: int) (slotInfo: int) (cFlags: int) (cVal: int) : unit =
-    let idx = st.[ST_LOC_CNT]
-    st.[ST_LOC_CNT] <- idx + 1
-    let o = SYM_LOC_BASE + idx * 6
-    sym.[o] <- ns
-    sym.[o + 1] <- nl
-    sym.[o + 2] <- ty
-    sym.[o + 3] <- slotInfo
-    sym.[o + 4] <- cFlags
-    sym.[o + 5] <- cVal
+let pushLocalEx (sym: SymStore) (st: int array) (ns: int) (nl: int) (ty: int) (slotInfo: int) (cFlags: int) (cVal: int) : unit =
+    let _sLoc = sym.Core.Loc
+    let idx = st.[stSlotIdx StateSlot.LocCnt]
+    st.[stSlotIdx StateSlot.LocCnt] <- idx + 1
+    let o = idx
+    _sLoc.NameOff.[o] <- ns
+    _sLoc.NameLen.[o] <- nl
+    _sLoc.Ty.[o] <- ty
+    _sLoc.SlotInfo.[o] <- slotInfo
+    _sLoc.Kind.[o] <- cFlags
+    _sLoc.AuxVal.[o] <- cVal
 
-let pushLocal (sym: int array) (st: int array) (ns: int) (nl: int) (ty: int) (slotInfo: int) : unit =
+let pushLocal (sym: SymStore) (st: int array) (ns: int) (nl: int) (ty: int) (slotInfo: int) : unit =
     pushLocalEx sym st ns nl ty slotInfo 0 0
 
 let emitOctet (out: int array) (st: int array) (b: int) : unit =
-    let p = st.[ST_OUT_LEN]
+    let p = st.[stSlotIdx StateSlot.OutLen]
     out.[p] <- b &&& 255
-    st.[ST_OUT_LEN] <- p + 1
+    st.[stSlotIdx StateSlot.OutLen] <- p + 1
 
 let emitStr (out: int array) (st: int array) (s: string) : unit =
     let n = s.Length
-    let p = st.[ST_OUT_LEN]
+    let p = st.[stSlotIdx StateSlot.OutLen]
     let mutable i = 0
     while i < n do
         out.[p + i] <- int s.[i]
         i <- i + 1
-    st.[ST_OUT_LEN] <- p + n
+    st.[stSlotIdx StateSlot.OutLen] <- p + n
 
 let emitSlice (out: int array) (st: int array) (src: int array) (off: int) (len: int) : unit =
-    let p = st.[ST_OUT_LEN]
+    let p = st.[stSlotIdx StateSlot.OutLen]
     if len > 0 then
         Array.blit src off out p len
-        st.[ST_OUT_LEN] <- p + len
+        st.[stSlotIdx StateSlot.OutLen] <- p + len
 
 let emitInt (out: int array) (st: int array) (v: int) : unit =
     if v = 0 then
-        emitOctet out st 48
+        emitOctet out st (int '0')
     elif v > 0 && v < 10 then
-        emitOctet out st (48 + v)
+        emitOctet out st (int '0' + v)
     else
         let mutable cur = v
         let isNeg = v < 0
         if isNeg then
-            emitOctet out st 45
-        let startP = st.[ST_OUT_LEN]
+            emitOctet out st (int '-')
+        let startP = st.[stSlotIdx StateSlot.OutLen]
         let mutable p = startP
         if isNeg then
             let q = cur / 10
             let r = -(cur % 10)
-            out.[p] <- 48 + (r &&& 15)
+            out.[p] <- int '0' + (r &&& 15)
             p <- p + 1
             cur <- -q
         while cur > 0 do
             let d = cur % 10
-            out.[p] <- 48 + (d &&& 15)
+            out.[p] <- int '0' + (d &&& 15)
             p <- p + 1
             cur <- cur / 10
-        st.[ST_OUT_LEN] <- p
+        st.[stSlotIdx StateSlot.OutLen] <- p
         let mutable lo = startP
         let mutable hi = p - 1
         while lo < hi do
@@ -1079,49 +3375,37 @@ let emitInt (out: int array) (st: int array) (v: int) : unit =
 
 let emitIndent (out: int array) (st: int array) (indent: int) : unit =
     let n = indent * 2
-    let p = st.[ST_OUT_LEN]
+    let p = st.[stSlotIdx StateSlot.OutLen]
     let mutable i = 0
     while i < n do
-        out.[p + i] <- 32
+        out.[p + i] <- int ' '
         i <- i + 1
-    st.[ST_OUT_LEN] <- p + n
+    st.[stSlotIdx StateSlot.OutLen] <- p + n
 
 let freshSsa (st: int array) : int =
-    let id = st.[ST_SSA]
-    st.[ST_SSA] <- id + 1
+    let id = st.[stSlotIdx StateSlot.Ssa]
+    st.[stSlotIdx StateSlot.Ssa] <- id + 1
     id
 
 let emitSsa (out: int array) (st: int array) (ssa: int) : unit =
-    let p = st.[ST_OUT_LEN]
-    out.[p] <- 37
-    out.[p + 1] <- 118
-    st.[ST_OUT_LEN] <- p + 2
+    let p = st.[stSlotIdx StateSlot.OutLen]
+    out.[p] <- int '%'
+    out.[p + 1] <- int 'v'
+    st.[stSlotIdx StateSlot.OutLen] <- p + 2
     emitInt out st ssa
 
 // Function symbol flag bits (`sym.[SYM_FN_BASE + fi * 8 + 6]`, bits 0..15; bits 16+ = ownerTag)
-let [<Literal>] FN_FLAG_EXTERN = 1
-let [<Literal>] FN_FLAG_ENTRY = 2
-let [<Literal>] FN_FLAG_REC = 4
-let [<Literal>] FN_FLAG_LAMBDA = 8
-let [<Literal>] FN_FLAG_HIDDEN = 16
-let [<Literal>] FN_FLAG_ERASED = 32
-let [<Literal>] FN_FLAG_UNREACHABLE = 64
-let [<Literal>] FN_FLAG_READONLY = 128
-let [<Literal>] FN_FLAG_GRADE_ZERO = 4096
-let [<Literal>] FN_FLAG_JS_EXTERN = 8192
-let [<Literal>] FN_FLAG_JS_TIER0 = 16384
-let [<Literal>] FN_FLAG_JS_GLOBAL = 32768
 
 // Live Clef proof guard: function flag bits (including ABI bits 8..11 and ownerTag bits 16+) are mutually disjoint
 prove fn_flag_bits_disjoint =
     ensure (
-        (FN_FLAG_UNREACHABLE &&& FN_FLAG_ERASED) = 0
-        && (FN_FLAG_GRADE_ZERO &&& FN_FLAG_JS_EXTERN) = 0
-        && (FN_FLAG_JS_EXTERN &&& FN_FLAG_JS_TIER0) = 0
-        && (FN_FLAG_JS_TIER0 &&& FN_FLAG_JS_GLOBAL) = 0
-        && ((FN_FLAG_GRADE_ZERO ||| FN_FLAG_JS_EXTERN ||| FN_FLAG_JS_TIER0 ||| FN_FLAG_JS_GLOBAL) &&& 4095) = 0
-        && ((FN_FLAG_GRADE_ZERO ||| FN_FLAG_JS_EXTERN ||| FN_FLAG_JS_TIER0 ||| FN_FLAG_JS_GLOBAL) &&& 65535)
-            = (FN_FLAG_GRADE_ZERO ||| FN_FLAG_JS_EXTERN ||| FN_FLAG_JS_TIER0 ||| FN_FLAG_JS_GLOBAL)
+        ((int FnFlag.Unreachable) &&& (int FnFlag.Erased)) = 0
+        && ((int FnFlag.GradeZero) &&& (int FnFlag.JsExtern)) = 0
+        && ((int FnFlag.JsExtern) &&& (int FnFlag.JsTier0)) = 0
+        && ((int FnFlag.JsTier0) &&& (int FnFlag.JsGlobal)) = 0
+        && (((int FnFlag.GradeZero) ||| (int FnFlag.JsExtern) ||| (int FnFlag.JsTier0) ||| (int FnFlag.JsGlobal)) &&& 4095) = 0
+        && (((int FnFlag.GradeZero) ||| (int FnFlag.JsExtern) ||| (int FnFlag.JsTier0) ||| (int FnFlag.JsGlobal)) &&& 65535)
+            = ((int FnFlag.GradeZero) ||| (int FnFlag.JsExtern) ||| (int FnFlag.JsTier0) ||| (int FnFlag.JsGlobal))
     )
 
 // =========================================================================
@@ -1129,11 +3413,20 @@ prove fn_flag_bits_disjoint =
 // Decidable Octagon/Affine Slice fragment (`Width Inference §2.1, §2.3, §6`;
 // `Conformance §6.1` mode-shift composition L : forall p. P(p) -> Q(p)).
 // =========================================================================
-let [<Literal>] CP_NONE       = 0
-let [<Literal>] CP_GE_ZERO    = 1  // pA + c >= 0                (arrP=-1, pA, pB=-1, c)
-let [<Literal>] CP_LT_LEN     = 2  // pA + c < arrP.Length       (arrP,    pA, pB=-1, c)
-let [<Literal>] CP_SUM_LE_LEN = 3  // pA + pB + c <= arrP.Length (arrP,    pA, pB,    c)
-let [<Literal>] CP_LE_LEN     = 4  // pA + c <= arrP.Length      (arrP,    pA, pB=-1, c)
+let toCondPremKind (raw: int) : CondPremKind =
+    match raw with
+    | 1 -> CondPremKind.GeZero
+    | 2 -> CondPremKind.LtLen
+    | 3 -> CondPremKind.SumLeLen
+    | 4 -> CondPremKind.LeLen
+    | _ -> CondPremKind.None
+
+let toModeShiftState (raw: int) : ModeShiftState =
+    match raw with
+    | 1 -> ModeShiftState.OpenPending
+    | 2 -> ModeShiftState.ClosedDischarged
+    | 3 -> ModeShiftState.ClosedBlocked
+    | _ -> ModeShiftState.None
 
 let [<Literal>] COND_PREM_PER_FN    = 4
 let [<Literal>] COND_PREM_STRIDE    = 5  // [kind, arrParamIdx, pAIdx, pBIdx, constOff]
@@ -1141,68 +3434,85 @@ let [<Literal>] COND_FN_META_STRIDE = 8
 // fnCondMeta[fi * 8 + ...]:
 //   +0 = premCount (0..4; -1 = poisoned/out-of-fragment, fail-closed)
 //   +1 = coveredLeafCount (count of OB_ARR_BOUNDS sites covered modulo P)
-//   +2 = modeShiftState (MS_NONE=0, MS_OPEN_PENDING=1, MS_CLOSED_DISCHARGED=2, MS_CLOSED_BLOCKED=3)
+//   +2 = modeShiftState (ModeShiftState: None=0, OpenPending=1, ClosedDischarged=2, ClosedBlocked=3)
 //   +3 = closedCallSiteCount (observed direct calls to fi)
 //   +4 = dischargedCallSiteCount (direct calls to fi that discharged 100% of P)
 //   +5 = firstBlockerSiteNid (AST nid + 1 of first failing call site, else -1)
 //   +6 = firstBlockerPremIdx (premise index 0..3 that failed at blocker, else -1)
 //   +7 = flags (bit 0 = isClosedEligible)
 
-let [<Literal>] MS_NONE              = 0
-let [<Literal>] MS_OPEN_PENDING      = 1
-let [<Literal>] MS_CLOSED_DISCHARGED = 2
-let [<Literal>] MS_CLOSED_BLOCKED    = 3
-
 let [<Literal>] COND_FN_CAP = 4096
 let [<Literal>] COND_OB_CAP = 65536
 
 prove cond_premise_layout_sound =
     ensure (
-        CP_NONE = 0 && CP_GE_ZERO = 1 && CP_LT_LEN = 2 && CP_SUM_LE_LEN = 3 && CP_LE_LEN = 4
+        int CondPremKind.None = 0 && int CondPremKind.GeZero = 1 && int CondPremKind.LtLen = 2 && int CondPremKind.SumLeLen = 3 && int CondPremKind.LeLen = 4
         && COND_PREM_PER_FN = 4 && COND_PREM_STRIDE = 5 && COND_FN_META_STRIDE = 8
-        && MS_NONE = 0 && MS_OPEN_PENDING = 1 && MS_CLOSED_DISCHARGED = 2 && MS_CLOSED_BLOCKED = 3
+        && int ModeShiftState.None = 0 && int ModeShiftState.OpenPending = 1 && int ModeShiftState.ClosedDischarged = 2 && int ModeShiftState.ClosedBlocked = 3
         && COND_FN_CAP = 4096 && COND_OB_CAP = 65536
     )
 
 /// Pure initialization constant predicate for module-level 0-param bindings (`spec/program-structure-and-execution.md`).
 /// Returns `true` iff `nid` is guaranteed effect-free, allocation-free, and constant-time so no call-by-need memo cell is needed.
-let rec isTrivialGlobalConst (nid: int) (ast: int array) (depth: int) : bool =
+let rec isTrivialGlobalConst (nid: int) (ast: AstSoA) (depth: int) : bool =
     if nid < 0 || depth > 16 then false
     else
-        let o = nid * 8
-        let k = ast.[o]
-        match k with
-        | NK_INT | NK_FLOAT | NK_BOOL | NK_UNIT | NK_STR -> true
-        | NK_FIELD -> ast.[o + 4] = 5
-        | NK_UNARY ->
-            let op = ast.[o + 1]
-            (op = TK_MINUS || op = TK_NOT || op = TK_BNOT) && isTrivialGlobalConst ast.[o + 2] ast (depth + 1)
-        | NK_BINOP ->
-            let op = ast.[o + 1]
-            let rty = ast.[o + 6]
-            let isScalar = rty = TY_INT || rty = TY_BOOL || rty = TY_CHAR || isFloatTy rty
-            let isPureOp = op <> TK_SLASH && op <> TK_MOD
-            isScalar && isPureOp && isTrivialGlobalConst ast.[o + 2] ast (depth + 1) && isTrivialGlobalConst ast.[o + 3] ast (depth + 1)
+        let o = nid
+        let k = ast.Kind.[o]
+        match toNodeKind (k) with
+        | NodeKind.Int | NodeKind.Float | NodeKind.Bool | NodeKind.Unit | NodeKind.Str -> true
+        | NodeKind.ArrLit -> hasArrFlag ast.Aux.[nid] ArrFlag.ConstFlash
+        | NodeKind.Var -> toVarKind ast.F4.[nid] = VarKind.ListEmpty
+        | NodeKind.Field -> toFieldKind ast.F4.[nid] = FieldKind.EnumMember
+        | NodeKind.Unary ->
+            let op = ast.F1.[o]
+            (op = (int TokenKind.Minus) || op = (int TokenKind.Not) || op = (int TokenKind.Bnot)) && isTrivialGlobalConst ast.F2.[o] ast (depth + 1)
+        | NodeKind.Binop ->
+            let op = ast.F1.[o]
+            let rty = ast.Ty.[o]
+            let isScalar = rty = (int PrimType.Int) || rty = (int PrimType.Bool) || rty = (int PrimType.Char) || isFloatTy rty
+            let isPureOp = op <> (int TokenKind.Slash) && op <> (int TokenKind.Mod)
+            isScalar && isPureOp && isTrivialGlobalConst ast.F2.[o] ast (depth + 1) && isTrivialGlobalConst ast.F3.[o] ast (depth + 1)
         | _ -> false
 
+/// Read arbitrary-arity DU case payload type `idx` (`0..2` inline in `SymDuCaseSoA` when `pc <= 3`;
+/// when `pc > 3`, `0..1` inline and `2..pc-1` stored in `SYM_CS_MONO_ARG_BASE` via `P2`).
+let phgDuCasePayloadTy (sym: SymStore) (caseId: int) (idx: int) : int =
+    let sDc = sym.Core.DuCase
+    if caseId < 0 || caseId >= sDc.PayCnt.Length then (int PrimType.Unknown)
+    else
+        let pc = sDc.PayCnt.[caseId]
+        if idx < 0 || idx >= pc then (int PrimType.Unknown)
+        elif idx = 0 then sDc.P0.[caseId]
+        elif idx = 1 then sDc.P1.[caseId]
+        elif pc <= 3 then sDc.P2.[caseId]
+        else
+            let exOff = sDc.P2.[caseId]
+            if exOff >= 0 && exOff + (idx - 2) < SYM_CS_MONO_ARG_CAP then
+                sym.Raw.[(symSlot SymRegion.CsMonoArgBase) + exOff + (idx - 2)]
+            else (int PrimType.Unknown)
+
 /// Returns `true` iff function symbol `fi` is a non-trivial 0-parameter module-level binding requiring call-by-need memoization.
-let fnNeedsGlobalMemo (fi: int) (ast: int array) (sym: int array) (st: int array) : bool =
-    let fo = SYM_FN_BASE + fi * 8
-    let pCnt = sym.[fo + 4]
-    let flags = sym.[fo + 6]
-    let dn = sym.[fo + 2]
-    let nonMemoBits = FN_FLAG_EXTERN ||| FN_FLAG_ENTRY ||| FN_FLAG_LAMBDA ||| FN_FLAG_ERASED ||| FN_FLAG_UNREACHABLE ||| FN_FLAG_GENERIC_TMPL ||| FN_FLAG_JS_EXTERN
-    pCnt = 0 && fi <> st.[ST_ENTRY_FN] && (flags &&& nonMemoBits) = 0 && dn >= 0 && not (isTrivialGlobalConst ast.[dn * 8 + 5] ast 0)
+let fnNeedsGlobalMemo (fi: int) (ast: AstSoA) (sym: SymStore) (st: int array) : bool =
+    let sFn = sym.Core.Fn
+    if fi < 0 || fi >= sFn.ParamCnt.Length then false
+    else
+        let pCnt = sFn.ParamCnt.[fi]
+        let flags = sFn.Flags.[fi]
+        let dn = sFn.DeclNode.[fi]
+        let nonMemoBits = (int FnFlag.Extern) ||| (int FnFlag.Entry) ||| (int FnFlag.Lambda) ||| (int FnFlag.Erased) ||| (int FnFlag.Unreachable) ||| (int FnFlag.GenericTmpl) ||| (int FnFlag.JsExtern)
+        pCnt = 0 && fi <> st.[stSlotIdx StateSlot.EntryFn] && (flags &&& nonMemoBits) = 0 && dn >= 0 && not (isTrivialGlobalConst ast.F5.[dn] ast 0)
 
 /// Insert an eager global function index into `outFns.[0 .. cnt]` ordered by source byte offset `off`.
-let insertEagerSorted (sym: int array) (outFns: int array) (cnt: int) (fi: int) (off: int) : unit =
+let insertEagerSorted (sym: SymStore) (outFns: int array) (cnt: int) (fi: int) (off: int) : unit =
     require (0 <= cnt && cnt < outFns.Length)
+    let sFn = sym.Core.Fn
     let mutable j = cnt
     let mutable shifting = true
     while j > 0 && shifting do
         invariant (0 <= j && j <= cnt)
         let prevFi = outFns.[j - 1]
-        if sym.[SYM_FN_BASE + prevFi * 8] > off then
+        if prevFi >= 0 && prevFi < sFn.NameOff.Length && sFn.NameOff.[prevFi] > off then
             outFns.[j] <- prevFi
             j <- j - 1
         else
@@ -1210,21 +3520,85 @@ let insertEagerSorted (sym: int array) (outFns: int array) (cnt: int) (fi: int) 
     outFns.[j] <- fi
 
 /// Collect active explicit `let x = eager expr` module-level bindings sorted by source/compilation byte offset.
-let collectEagerGlobalsSorted (sym: int array) (st: int array) (outFns: int array) : int =
+let collectEagerGlobalsSorted (sym: SymStore) (st: int array) (outFns: int array) : int =
     ensure fun r -> 0 <= r && r <= outFns.Length
-    let fnCnt = st.[ST_FN_CNT]
+    let _sFn = sym.Core.Fn
+    let fnCnt = st.[stSlotIdx StateSlot.FnCnt]
     let outCap = outFns.Length
     if outCap <= 0 then 0
     else
-        let skipBits = FN_FLAG_EXTERN ||| FN_FLAG_LAMBDA ||| FN_FLAG_ERASED ||| FN_FLAG_UNREACHABLE ||| FN_FLAG_GENERIC_TMPL ||| FN_FLAG_JS_EXTERN
+        let skipBits = (int FnFlag.Extern) ||| (int FnFlag.Lambda) ||| (int FnFlag.Erased) ||| (int FnFlag.Unreachable) ||| (int FnFlag.GenericTmpl) ||| (int FnFlag.JsExtern)
         let mutable cnt = 0
         let mutable fi = 0
         while fi < fnCnt && cnt < outCap do
             invariant (0 <= fi && 0 <= cnt && cnt <= outCap)
-            let fo = SYM_FN_BASE + fi * 8
-            let fl = sym.[fo + 6]
-            if (fl &&& FN_FLAG_EAGER) <> 0 && sym.[fo + 4] = 0 && (fl &&& skipBits) = 0 then
-                insertEagerSorted sym outFns cnt fi sym.[fo]
+            let fo = fi
+            let fl = _sFn.Flags.[fo]
+            if (fl &&& (int FnFlag.Eager)) <> 0 && _sFn.ParamCnt.[fo] = 0 && (fl &&& skipBits) = 0 then
+                insertEagerSorted sym outFns cnt fi _sFn.NameOff.[fo]
                 cnt <- cnt + 1
             fi <- fi + 1
         cnt
+
+// =========================================================================
+// Inlined Rocq Proofs: Semantics.ContiguousViewPatterns (10/10 theorems)
+// =========================================================================
+
+// Rocq: Semantics.ContiguousViewPatterns.ro_bracket_write_rejected [DIRECT]
+prove rocq_cvp_ro_bracket_write_rejected =
+    let accReadOnly = 1
+    let accWriteOnly = 2
+    let accReadWrite = 3
+    let proj = accReadOnly &&& accReadWrite
+    ensure (proj = 1 && (proj &&& accWriteOnly) <> accWriteOnly)
+
+// Rocq: Semantics.ContiguousViewPatterns.mutable_bracket_write_allowed [DIRECT]
+prove rocq_cvp_mutable_bracket_write_allowed =
+    let accWriteOnly = 2
+    let accReadWrite = 3
+    let proj = accReadWrite &&& accReadWrite
+    ensure (proj = 3 && (proj &&& accWriteOnly) = accWriteOnly)
+
+// Rocq: Semantics.ContiguousViewPatterns.cons_subview_bounds_safe [DIRECT]
+prove rocq_cvp_cons_subview_bounds_safe (dim: int) (k: int) =
+    require (0 <= k && k <= dim)
+    ensure (0 <= k && 0 <= dim - k && k + (dim - k) <= dim)
+
+// Rocq: Semantics.ContiguousViewPatterns.cons_subview_decreases [DIRECT]
+prove rocq_cvp_cons_subview_decreases (dim: int) (k: int) =
+    require (1 <= k && k <= dim)
+    ensure (0 <= dim - k && dim - k < dim)
+
+// Rocq: Semantics.ContiguousViewPatterns.cons_exhaustiveness_qflia [DIRECT]
+prove rocq_cvp_cons_exhaustiveness_qflia (dim: int) =
+    require (0 <= dim)
+    ensure (dim = 0 || 1 <= dim)
+
+// Rocq: Semantics.ContiguousViewPatterns.cons_exhaustiveness_qflia_k [DIRECT]
+prove rocq_cvp_cons_exhaustiveness_qflia_k (dim: int) (k: int) =
+    require (0 <= dim && 0 <= k)
+    ensure ((0 <= dim && dim < k) || k <= dim)
+
+// Rocq: Semantics.ContiguousViewPatterns.slice_bounds_safe [DIRECT]
+prove rocq_cvp_slice_bounds_safe (dim: int) (lo: int) (hi: int) =
+    require (0 <= lo && lo <= hi + 1 && hi + 1 <= dim)
+    ensure (0 <= lo && 0 <= hi - lo + 1 && lo + (hi - lo + 1) <= dim)
+
+// Rocq: Semantics.ContiguousViewPatterns.stepped_range_bounds_safe [DIRECT]
+prove rocq_cvp_stepped_range_bounds_safe (lo: int) (hi: int) (offset: int) =
+    require (lo <= hi && 0 <= offset && offset <= hi - lo)
+    ensure (lo <= lo + offset && lo + offset <= hi)
+
+// Rocq: Semantics.ContiguousViewPatterns.stepped_range_neg_bounds_safe [DIRECT]
+prove rocq_cvp_stepped_range_neg_bounds_safe (lo: int) (hi: int) (negOffset: int) =
+    require (hi <= lo && 0 <= negOffset && negOffset <= lo - hi)
+    ensure (hi <= lo - negOffset && lo - negOffset <= lo)
+
+// Rocq: Semantics.ContiguousViewPatterns.ro_subview_blocks_write [DIRECT]
+prove rocq_cvp_ro_subview_blocks_write (dim: int) (k: int) =
+    require (0 <= k && k <= dim)
+    let accReadOnly = 1
+    let accWriteOnly = 2
+    let accReadWrite = 3
+    let proj = accReadOnly &&& accReadWrite
+    ensure (0 <= dim - k && (proj &&& accWriteOnly) <> accWriteOnly)
