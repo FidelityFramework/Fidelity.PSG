@@ -3248,20 +3248,38 @@ let bytesEqLit (src: int array) (off: int) (len: int) (lit: string) : bool =
 
 let [<Literal>] AST_COLS = 8
 
+[<Struct>]
+type SourceOffset = { Pos: int } invariant (-1 <= Pos && Pos <= 2147483647)
+
+[<Struct>]
+type NodeIndex = { Idx: int } invariant (-2147483648 <= Idx && Idx <= 2147483647)
+
+[<Struct>]
+type SmallCount = { N: int } invariant (-32768 <= N && N <= 32767)
+
+let sourceOffset (x: int) : SourceOffset =
+    if x >= -1 && x <= 2147483647 then { Pos = x } else { Pos = -1 }
+
+let nodeIndex (x: int) : NodeIndex =
+    if x >= -2147483648 && x <= 2147483647 then { Idx = x } else { Idx = -1 }
+
+let smallCount (x: int) : SmallCount =
+    if x >= -32768 && x <= 32767 then { N = x } else { N = 0 }
+
 [<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
 type AstSoA =
-    { Kind: View<int>
-      F1: View<int>
-      F2: View<int>
-      F3: View<int>
-      F4: View<int>
+    { Kind: View<NodeKind>
+      F1: View<NodeIndex>
+      F2: View<NodeIndex>
+      F3: View<NodeIndex>
+      F4: View<NodeIndex>
       F5: View<int>
-      Ty: View<int>
+      Ty: View<NodeIndex>
       Aux: View<int> }
 
 let astSoaCreate (cap: int) : AstSoA =
     let n = if cap > 0 then cap else 1
-    let a = Arena.create ((n + 8) * AST_COLS + 16)
+    let a = Arena.create ((n + 8) * 5 + 32)
     { Kind = Arena.alloc a n
       F1 = Arena.alloc a n
       F2 = Arena.alloc a n
@@ -3274,35 +3292,35 @@ let astSoaCreate (cap: int) : AstSoA =
 let astSetSlot (ast: AstSoA) (nid: int) (slot: int) (v: int) : unit =
     if nid >= 0 && nid < ast.Kind.Length then
         match slot with
-        | 0 -> ast.Kind.[nid] <- v
-        | 1 -> ast.F1.[nid] <- v
-        | 2 -> ast.F2.[nid] <- v
-        | 3 -> ast.F3.[nid] <- v
-        | 4 -> ast.F4.[nid] <- v
+        | 0 -> ast.Kind.[nid] <- toNodeKind (v)
+        | 1 -> ast.F1.[nid] <- nodeIndex (v)
+        | 2 -> ast.F2.[nid] <- nodeIndex (v)
+        | 3 -> ast.F3.[nid] <- nodeIndex (v)
+        | 4 -> ast.F4.[nid] <- nodeIndex (v)
         | 5 -> ast.F5.[nid] <- v
-        | 6 -> ast.Ty.[nid] <- v
+        | 6 -> ast.Ty.[nid] <- nodeIndex (v)
         | 7 -> ast.Aux.[nid] <- v
         | _ -> ()
 
 [<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
 type FileSpanSoA =
-    { Start: View<int>
-      End: View<int> }
+    { Start: View<SourceOffset>
+      End: View<SourceOffset> }
 
 let fileSpanSoaCreate (cap: int) : FileSpanSoA =
     let n = if cap > 0 then cap else 1
-    let a = Arena.create ((n + 8) * 2 + 16)
+    let a = Arena.create (n + 24)
     { Start = Arena.alloc a n
       End = Arena.alloc a n }
 
 [<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
 type SegSpanSoA =
-    { Start: View<int>
-      Len: View<int> }
+    { Start: View<SourceOffset>
+      Len: View<SourceOffset> }
 
 let segSpanSoaCreate (cap: int) : SegSpanSoA =
     let n = if cap > 0 then cap else 1
-    let a = Arena.create ((n + 8) * 2 + 16)
+    let a = Arena.create (n + 24)
     { Start = Arena.alloc a n
       Len = Arena.alloc a n }
 
@@ -3319,26 +3337,26 @@ type TokMetaPacked = {
 [<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
 type TokenSoA =
     { Kind: View<TokenKind>
-      Start: View<int>
-      Len: View<int>
+      Start: View<SourceOffset>
+      Len: View<SourceOffset>
       Meta: View<TokMetaPacked> }
 
 let tokenSoaCreate (cap: int) : TokenSoA =
     let n = if cap > 0 then cap else 1
-    let a = Arena.create ((n + 8) * TOK_COLS + 32)
+    let a = Arena.create ((n + 8) * 2 + 32)
     { Kind = Arena.alloc a n
       Start = Arena.alloc a n
       Len = Arena.alloc a n
       Meta = Arena.alloc a n }
 
 let tokEqLit (src: int array) (tok: TokenSoA) (ti: int) (lit: string) : bool =
-    let s = tok.Start.[ti]
-    let l = tok.Len.[ti]
+    let s = tok.Start.[ti].Pos
+    let l = tok.Len.[ti].Pos
     bytesEqLit src s l lit
 
 let tokKind (tok: TokenSoA) (ti: int) : int = int tok.Kind.[ti]
-let tokStart (tok: TokenSoA) (ti: int) : int = tok.Start.[ti]
-let tokLen (tok: TokenSoA) (ti: int) : int = tok.Len.[ti]
+let tokStart (tok: TokenSoA) (ti: int) : int = tok.Start.[ti].Pos
+let tokLen (tok: TokenSoA) (ti: int) : int = tok.Len.[ti].Pos
 let tokCol (tok: TokenSoA) (ti: int) : int = tok.Meta.[ti].Col
 let tokIsLineStart (tok: TokenSoA) (ti: int) : bool = tok.Meta.[ti].LineStart
 
@@ -3611,21 +3629,21 @@ let rec isTrivialGlobalConst (nid: int) (ast: AstSoA) (depth: int) : bool =
     if nid < 0 || depth > 16 then false
     else
         let o = nid
-        let k = ast.Kind.[o]
+        let k = (int ast.Kind.[o])
         match toNodeKind (k) with
         | NodeKind.Int | NodeKind.Float | NodeKind.Bool | NodeKind.Unit | NodeKind.Str -> true
         | NodeKind.ArrLit -> hasArrFlag ast.Aux.[nid] ArrFlag.ConstFlash
-        | NodeKind.Var -> toVarKind ast.F4.[nid] = VarKind.ListEmpty
-        | NodeKind.Field -> toFieldKind ast.F4.[nid] = FieldKind.EnumMember
+        | NodeKind.Var -> toVarKind ast.F4.[nid].Idx = VarKind.ListEmpty
+        | NodeKind.Field -> toFieldKind ast.F4.[nid].Idx = FieldKind.EnumMember
         | NodeKind.Unary ->
-            let op = ast.F1.[o]
-            (op = (int TokenKind.Minus) || op = (int TokenKind.Not) || op = (int TokenKind.Bnot)) && isTrivialGlobalConst ast.F2.[o] ast (depth + 1)
+            let op = ast.F1.[o].Idx
+            (op = (int TokenKind.Minus) || op = (int TokenKind.Not) || op = (int TokenKind.Bnot)) && isTrivialGlobalConst ast.F2.[o].Idx ast (depth + 1)
         | NodeKind.Binop ->
-            let op = ast.F1.[o]
-            let rty = ast.Ty.[o]
+            let op = ast.F1.[o].Idx
+            let rty = ast.Ty.[o].Idx
             let isScalar = rty = (int PrimType.Int) || rty = (int PrimType.Bool) || rty = (int PrimType.Char) || isFloatTy rty
             let isPureOp = op <> (int TokenKind.Slash) && op <> (int TokenKind.Mod)
-            isScalar && isPureOp && isTrivialGlobalConst ast.F2.[o] ast (depth + 1) && isTrivialGlobalConst ast.F3.[o] ast (depth + 1)
+            isScalar && isPureOp && isTrivialGlobalConst ast.F2.[o].Idx ast (depth + 1) && isTrivialGlobalConst ast.F3.[o].Idx ast (depth + 1)
         | _ -> false
 
 /// Read arbitrary-arity DU case payload type `idx` (`0..2` inline in `SymDuCaseSoA` when `pc <= 3`;

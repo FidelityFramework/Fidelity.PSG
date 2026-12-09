@@ -307,11 +307,11 @@ let phgPackSelwDispatch (wWord: int) (dp: int) (rsn: int) (meta: int) (planIdx1:
 /// both allocated from one contiguous `Arena` in `phgNodesSoaCreate`.
 [<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
 type PhgNodesCoreSoA = {
-    Kind   : View<int>
-    Parent : View<int>
-    Scope  : View<int>
-    RefTgt : View<int>
-    Type   : View<int>
+    Kind   : View<NodeKind>
+    Parent : View<NodeIndex>
+    Scope  : View<NodeIndex>
+    RefTgt : View<NodeIndex>
+    Type   : View<NodeIndex>
     Selw   : View<int>
 } invariant (
     Parent.Length = Kind.Length && Scope.Length = Kind.Length && RefTgt.Length = Kind.Length &&
@@ -325,10 +325,10 @@ type PhgNodesCoreSoA = {
 
 [<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
 type PhgNodesAnaSoA = {
-    Esc    : View<int>
-    Plc    : View<int>
-    Reach  : View<int>
-    RValid : View<int>
+    Esc    : View<EscapeKind>
+    Plc    : View<PlacementKind>
+    Reach  : View<bool>
+    RValid : View<bool>
     RMin   : View<int>
     RMax   : View<int>
 } invariant (
@@ -352,17 +352,17 @@ require let phgNodeSlotValid (ns: PhgNodesSoA) (nid: int) : bool =
 
 let phgNodesSoaCreate (cap: int) : PhgNodesSoA =
     let n = if cap > 0 then cap else 1
-    let ar = Arena.create ((n + 8) * PN_STRIDE + 16)
-    let c0 : View<int> = Arena.alloc ar n
-    let c1 : View<int> = Arena.alloc ar n
-    let c2 : View<int> = Arena.alloc ar n
-    let c3 : View<int> = Arena.alloc ar n
-    let c4 : View<int> = Arena.alloc ar n
+    let ar = Arena.create ((n + 8) * 6 + 32)
+    let c0 : View<NodeKind> = Arena.alloc ar n
+    let c1 : View<NodeIndex> = Arena.alloc ar n
+    let c2 : View<NodeIndex> = Arena.alloc ar n
+    let c3 : View<NodeIndex> = Arena.alloc ar n
+    let c4 : View<NodeIndex> = Arena.alloc ar n
     let c5 : View<int> = Arena.alloc ar n
-    let a0 : View<int> = Arena.alloc ar n
-    let a1 : View<int> = Arena.alloc ar n
-    let a2 : View<int> = Arena.alloc ar n
-    let a3 : View<int> = Arena.alloc ar n
+    let a0 : View<EscapeKind> = Arena.alloc ar n
+    let a1 : View<PlacementKind> = Arena.alloc ar n
+    let a2 : View<bool> = Arena.alloc ar n
+    let a3 : View<bool> = Arena.alloc ar n
     let a4 : View<int> = Arena.alloc ar n
     let a5 : View<int> = Arena.alloc ar n
     {
@@ -867,10 +867,10 @@ let phg4Fnv1a64 (data: int array) (off: int) (len: int) : int =
 /// RFC 0007 Dogfooding (T05): Tier-2 Inferred `StructOfArrays` (`DisjointColumns`, `CacheLine`-aligned) for PHG hyperedges.
 [<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
 type PhgEdgesSoA = {
-    Cro      : View<int>
-    Target   : View<int>
-    SrcStart : View<int>
-    SrcCount : View<int>
+    Cro      : View<NodeIndex>
+    Target   : View<NodeIndex>
+    SrcStart : View<NodeIndex>
+    SrcCount : View<NodeIndex>
 } invariant (
     Target.Length = Cro.Length && SrcStart.Length = Cro.Length && SrcCount.Length = Cro.Length &&
     View.disjoint Cro Target && View.disjoint Cro SrcStart && View.disjoint Cro SrcCount &&
@@ -882,20 +882,20 @@ require let phgEdgeSlotValid (e: PhgEdgesSoA) (idx: int) : bool =
 
 let phgEdgesSoaCreate (cap: int) : PhgEdgesSoA =
     let n = if cap > 0 then cap else 1
-    let ar = Arena.create ((n + 8) * 4 + 16)
-    let c0 : View<int> = Arena.alloc ar n
-    let c1 : View<int> = Arena.alloc ar n
-    let c2 : View<int> = Arena.alloc ar n
-    let c3 : View<int> = Arena.alloc ar n
+    let ar = Arena.create ((n + 8) * 2 + 32)
+    let c0 : View<NodeIndex> = Arena.alloc ar n
+    let c1 : View<NodeIndex> = Arena.alloc ar n
+    let c2 : View<NodeIndex> = Arena.alloc ar n
+    let c3 : View<NodeIndex> = Arena.alloc ar n
     { Cro = c0; Target = c1; SrcStart = c2; SrcCount = c3 }
 
 let phgAddEdge (phgHdr: int array) (phgEdges: PhgEdgesSoA) (cro: int) (target: int) (srcStart: int) (srcCount: int) : int =
     let idx = phgHdr.[(phgHdrSlot PhgHdrSlot.EdgeCnt)]
     check (phgEdgeSlotValid phgEdges idx) then
-        phgEdges.Cro.[idx] <- cro
-        phgEdges.Target.[idx] <- target
-        phgEdges.SrcStart.[idx] <- srcStart
-        phgEdges.SrcCount.[idx] <- srcCount
+        phgEdges.Cro.[idx] <- nodeIndex cro
+        phgEdges.Target.[idx] <- nodeIndex target
+        phgEdges.SrcStart.[idx] <- nodeIndex srcStart
+        phgEdges.SrcCount.[idx] <- nodeIndex srcCount
         phgHdr.[(phgHdrSlot PhgHdrSlot.EdgeCnt)] <- idx + 1
         idx
     else -1
@@ -936,12 +936,12 @@ prove rocq_phg_monotone_baker_append_wf (sn: int) (k: int) (j: int) (origJ: int)
 /// RFC 0007 Dogfooding (T03): Tier-2 Inferred `StructOfArrays` (`DisjointColumns`, `CacheLine`-aligned) for PHG obligations.
 [<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
 type PhgObsSoA = {
-    Site   : View<int>
-    Kind   : View<int>
-    Status : View<int>
+    Site   : View<NodeIndex>
+    Kind   : View<ObligationKind>
+    Status : View<ObligationStatus>
     Lo     : View<int>
     Hi     : View<int>
-    Aux    : View<int>
+    Aux    : View<NodeIndex>
 } invariant (
     Kind.Length = Site.Length && Status.Length = Site.Length && Lo.Length = Site.Length &&
     Hi.Length = Site.Length && Aux.Length = Site.Length &&
@@ -957,24 +957,24 @@ require let phgObsSlotValid (o: PhgObsSoA) (idx: int) : bool =
 
 let phgObsSoaCreate (cap: int) : PhgObsSoA =
     let n = if cap > 0 then cap else 1
-    let ar = Arena.create ((n + 8) * 6 + 16)
-    let c0 : View<int> = Arena.alloc ar n
-    let c1 : View<int> = Arena.alloc ar n
-    let c2 : View<int> = Arena.alloc ar n
+    let ar = Arena.create ((n + 8) * 4 + 32)
+    let c0 : View<NodeIndex> = Arena.alloc ar n
+    let c1 : View<ObligationKind> = Arena.alloc ar n
+    let c2 : View<ObligationStatus> = Arena.alloc ar n
     let c3 : View<int> = Arena.alloc ar n
     let c4 : View<int> = Arena.alloc ar n
-    let c5 : View<int> = Arena.alloc ar n
+    let c5 : View<NodeIndex> = Arena.alloc ar n
     { Site = c0; Kind = c1; Status = c2; Lo = c3; Hi = c4; Aux = c5 }
 
 /// RFC 0007 Dogfooding (T04): Tier-2 Inferred `StructOfArrays` (`DisjointColumns`, `CacheLine`-aligned) for PHG contracts.
 [<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
 type PhgCtsSoA = {
-    Owner  : View<int>
-    Clause : View<int>
-    Pred   : View<int>
-    Else   : View<int>
-    Packed : View<int>
-    Aux    : View<int>
+    Owner  : View<NodeIndex>
+    Clause : View<NodeIndex>
+    Pred   : View<NodeIndex>
+    Else   : View<NodeIndex>
+    Packed : View<NodeIndex>
+    Aux    : View<NodeIndex>
 } invariant (
     Clause.Length = Owner.Length && Pred.Length = Owner.Length && Else.Length = Owner.Length &&
     Packed.Length = Owner.Length && Aux.Length = Owner.Length &&
@@ -990,51 +990,51 @@ require let phgCtsSlotValid (c: PhgCtsSoA) (idx: int) : bool =
 
 let phgCtsSoaCreate (cap: int) : PhgCtsSoA =
     let n = if cap > 0 then cap else 1
-    let ar = Arena.create ((n + 8) * 6 + 16)
-    let c0 : View<int> = Arena.alloc ar n
-    let c1 : View<int> = Arena.alloc ar n
-    let c2 : View<int> = Arena.alloc ar n
-    let c3 : View<int> = Arena.alloc ar n
-    let c4 : View<int> = Arena.alloc ar n
-    let c5 : View<int> = Arena.alloc ar n
+    let ar = Arena.create ((n + 8) * 3 + 32)
+    let c0 : View<NodeIndex> = Arena.alloc ar n
+    let c1 : View<NodeIndex> = Arena.alloc ar n
+    let c2 : View<NodeIndex> = Arena.alloc ar n
+    let c3 : View<NodeIndex> = Arena.alloc ar n
+    let c4 : View<NodeIndex> = Arena.alloc ar n
+    let c5 : View<NodeIndex> = Arena.alloc ar n
     { Owner = c0; Clause = c1; Pred = c2; Else = c3; Packed = c4; Aux = c5 }
 
 let phgAddObligation (phgHdr: int array) (phgObs: PhgObsSoA) (siteNodeId: int) (kind: int) (status: int) (lo: int) (hi: int) (auxBits: int) : int =
     let idx = phgHdr.[(phgHdrSlot PhgHdrSlot.ObCnt)]
     check (phgObsSlotValid phgObs idx) then
-        phgObs.Site.[idx] <- siteNodeId
-        phgObs.Kind.[idx] <- kind
-        phgObs.Status.[idx] <- status
+        phgObs.Site.[idx] <- nodeIndex siteNodeId
+        phgObs.Kind.[idx] <- toObligationKind kind
+        phgObs.Status.[idx] <- toObligationStatus status
         phgObs.Lo.[idx] <- lo
         phgObs.Hi.[idx] <- hi
-        phgObs.Aux.[idx] <- auxBits
+        phgObs.Aux.[idx] <- nodeIndex auxBits
         phgHdr.[(phgHdrSlot PhgHdrSlot.ObCnt)] <- idx + 1
         idx
     else -1
 
 let phgSetObligationStatus (phgHdr: int array) (phgObs: PhgObsSoA) (idx: int) (newStatus: int) : unit =
     if idx >= 0 && idx < phgHdr.[(phgHdrSlot PhgHdrSlot.ObCnt)] && idx < phgObs.Status.Length then
-        phgObs.Status.[idx] <- newStatus
+        phgObs.Status.[idx] <- toObligationStatus newStatus
 
 let [<Literal>] CT_STRIDE = 6
 
 let phgAddContract (phgHdr: int array) (phgCts: PhgCtsSoA) (ownerId: int) (clauseId: int) (predId: int) (elseId: int) (clauseKind: int) (discharge: int) (flags: int) (auxId: int) : int =
     let idx = phgHdr.[(phgHdrSlot PhgHdrSlot.CtCnt)]
     check (phgCtsSlotValid phgCts idx) then
-        phgCts.Owner.[idx] <- ownerId
-        phgCts.Clause.[idx] <- clauseId
-        phgCts.Pred.[idx] <- predId
-        phgCts.Else.[idx] <- elseId
-        phgCts.Packed.[idx] <- (clauseKind &&& 255) ||| ((discharge &&& 255) <<< 8) ||| ((flags &&& 255) <<< 16)
-        phgCts.Aux.[idx] <- auxId
+        phgCts.Owner.[idx] <- nodeIndex ownerId
+        phgCts.Clause.[idx] <- nodeIndex clauseId
+        phgCts.Pred.[idx] <- nodeIndex predId
+        phgCts.Else.[idx] <- nodeIndex elseId
+        phgCts.Packed.[idx] <- nodeIndex ((clauseKind &&& 255) ||| ((discharge &&& 255) <<< 8) ||| ((flags &&& 255) <<< 16))
+        phgCts.Aux.[idx] <- nodeIndex auxId
         phgHdr.[(phgHdrSlot PhgHdrSlot.CtCnt)] <- idx + 1
         idx
     else -1
 
-let phgContractOwner (phgCts: PhgCtsSoA) (idx: int) : int = phgCts.Owner.[idx]
-let phgContractSite (phgCts: PhgCtsSoA) (idx: int) : int = phgCts.Clause.[idx]
-let phgContractKind (phgCts: PhgCtsSoA) (idx: int) : int = phgCts.Packed.[idx] &&& 255
-let phgContractDischarge (phgCts: PhgCtsSoA) (idx: int) : int = (phgCts.Packed.[idx] >>> 8) &&& 255
+let phgContractOwner (phgCts: PhgCtsSoA) (idx: int) : int = phgCts.Owner.[idx].Idx
+let phgContractSite (phgCts: PhgCtsSoA) (idx: int) : int = phgCts.Clause.[idx].Idx
+let phgContractKind (phgCts: PhgCtsSoA) (idx: int) : int = phgCts.Packed.[idx].Idx &&& 255
+let phgContractDischarge (phgCts: PhgCtsSoA) (idx: int) : int = (phgCts.Packed.[idx].Idx >>> 8) &&& 255
 
 // Compile-time theorem directly beside contract bit-packing (inlined from Rocq `PhgRevisionBinary.v`; zero runtime MLIR ops).
 prove phgContractPackRoundtrip (clauseKind: int) (discharge: int) (flags: int) =
@@ -1389,7 +1389,7 @@ let phgRecountObligations (phgHdr: int array) (phgObs: PhgObsSoA) : unit =
     while i < cnt do
         invariant (0 <= i && i <= cnt)
         decreases (cnt - i)
-        match toObligationStatus phgObs.Status.[i] with
+        match phgObs.Status.[i] with
         | ObligationStatus.Static -> s0 <- s0 + 1
         | ObligationStatus.Pending -> s1 <- s1 + 1
         | ObligationStatus.Solver -> s2 <- s2 + 1
@@ -1445,42 +1445,42 @@ let encodeFphgIdx4 (phgHdr: int array) (phgNodes: PhgNodesSoA) (phgEdges: PhgEdg
     // 1. NodeKind (n bytes, aligned 8)
     let mutable i = 0
     while i < nCore do
-        dest.[off + i] <- phgNodes.Core.Kind.[i] &&& 255
+        dest.[off + i] <- (int phgNodes.Core.Kind.[i]) &&& 255
         i <- i + 1
     off <- off + phg4Align8 n
 
     // 2. Parent (n * 4)
     i <- 0
     while i < nCore do
-        phg4WriteI32LE dest (off + i * 4) phgNodes.Core.Parent.[i]
+        phg4WriteI32LE dest (off + i * 4) phgNodes.Core.Parent.[i].Idx
         i <- i + 1
     off <- off + phg4Align8 (n * 4)
 
     // 3. ScopeOwner (n * 4)
     i <- 0
     while i < nCore do
-        phg4WriteI32LE dest (off + i * 4) phgNodes.Core.Scope.[i]
+        phg4WriteI32LE dest (off + i * 4) phgNodes.Core.Scope.[i].Idx
         i <- i + 1
     off <- off + phg4Align8 (n * 4)
 
     // 4. RefTarget (n * 4)
     i <- 0
     while i < nCore do
-        phg4WriteI32LE dest (off + i * 4) phgNodes.Core.RefTgt.[i]
+        phg4WriteI32LE dest (off + i * 4) phgNodes.Core.RefTgt.[i].Idx
         i <- i + 1
     off <- off + phg4Align8 (n * 4)
 
     // 5. NodeType (n * 4)
     i <- 0
     while i < nCore do
-        phg4WriteI32LE dest (off + i * 4) phgNodes.Core.Type.[i]
+        phg4WriteI32LE dest (off + i * 4) phgNodes.Core.Type.[i].Idx
         i <- i + 1
     off <- off + phg4Align8 (n * 4)
 
     // 6. EscapeClass (n bytes)
     i <- 0
     while i < nAna do
-        dest.[off + i] <- phgNodes.Ana.Esc.[i] &&& 255
+        dest.[off + i] <- (int phgNodes.Ana.Esc.[i]) &&& 255
         i <- i + 1
     off <- off + phg4Align8 n
 
@@ -1490,7 +1490,7 @@ let encodeFphgIdx4 (phgHdr: int array) (phgNodes: PhgNodesSoA) (phgEdges: PhgEdg
     // 8. Placement (n bytes)
     i <- 0
     while i < nAna do
-        dest.[off + i] <- phgNodes.Ana.Plc.[i] &&& 255
+        dest.[off + i] <- (int phgNodes.Ana.Plc.[i]) &&& 255
         i <- i + 1
     off <- off + phg4Align8 n
 
@@ -1504,7 +1504,7 @@ let encodeFphgIdx4 (phgHdr: int array) (phgNodes: PhgNodesSoA) (phgEdges: PhgEdg
         let mutable bit = 0
         while bit < 64 do
             let ni = wIdx * 64 + bit
-            if ni < nAna && phgNodes.Ana.Reach.[ni] <> 0 then
+            if ni < nAna && phgNodes.Ana.Reach.[ni] then
                 word <- word ||| (1 <<< bit)
             bit <- bit + 1
         phg4WriteI64LE dest (off + wIdx * 8) word
@@ -1518,7 +1518,7 @@ let encodeFphgIdx4 (phgHdr: int array) (phgNodes: PhgNodesSoA) (phgEdges: PhgEdg
         let mutable bit = 0
         while bit < 64 do
             let ni = wIdx * 64 + bit
-            if ni < nAna && phgNodes.Ana.RValid.[ni] <> 0 then
+            if ni < nAna && phgNodes.Ana.RValid.[ni] then
                 word <- word ||| (1 <<< bit)
             bit <- bit + 1
         phg4WriteI64LE dest (off + wIdx * 8) word
@@ -1545,10 +1545,10 @@ let encodeFphgIdx4 (phgHdr: int array) (phgNodes: PhgNodesSoA) (phgEdges: PhgEdg
         invariant (0 <= i && i <= ecSafe)
         decreases (ecSafe - i)
         let bo = off + i * 16
-        phg4WriteI32LE dest bo phgEdges.Cro.[i]
-        phg4WriteI32LE dest (bo + 4) phgEdges.Target.[i]
-        phg4WriteI32LE dest (bo + 8) phgEdges.SrcStart.[i]
-        phg4WriteI32LE dest (bo + 12) phgEdges.SrcCount.[i]
+        phg4WriteI32LE dest bo phgEdges.Cro.[i].Idx
+        phg4WriteI32LE dest (bo + 4) phgEdges.Target.[i].Idx
+        phg4WriteI32LE dest (bo + 8) phgEdges.SrcStart.[i].Idx
+        phg4WriteI32LE dest (bo + 12) phgEdges.SrcCount.[i].Idx
         i <- i + 1
     off <- off + ec * 16
 
@@ -1571,10 +1571,10 @@ let encodeFphgIdx4 (phgHdr: int array) (phgNodes: PhgNodesSoA) (phgEdges: PhgEdg
         phg4WriteI64LE dest bo phgObs.Lo.[i]
         phg4WriteI64LE dest (bo + 8) phgObs.Hi.[i]
         phg4WriteI32LE dest (bo + 16) i
-        phg4WriteI32LE dest (bo + 20) phgObs.Site.[i]
-        let ks = (phgObs.Kind.[i] &&& 255) ||| ((phgObs.Status.[i] &&& 255) <<< 8)
+        phg4WriteI32LE dest (bo + 20) phgObs.Site.[i].Idx
+        let ks = ((int phgObs.Kind.[i]) &&& 255) ||| (((int phgObs.Status.[i]) &&& 255) <<< 8)
         phg4WriteI32LE dest (bo + 24) ks
-        phg4WriteI32LE dest (bo + 28) phgObs.Aux.[i]
+        phg4WriteI32LE dest (bo + 28) phgObs.Aux.[i].Idx
         i <- i + 1
     off <- off + phg4Align8 (obc * 32)
 
@@ -1585,12 +1585,12 @@ let encodeFphgIdx4 (phgHdr: int array) (phgNodes: PhgNodesSoA) (phgEdges: PhgEdg
         invariant (0 <= i && i <= ctcSafe)
         decreases (ctcSafe - i)
         let bo = off + i * 24
-        phg4WriteI32LE dest bo phgCts.Owner.[i]
-        phg4WriteI32LE dest (bo + 4) phgCts.Clause.[i]
-        phg4WriteI32LE dest (bo + 8) phgCts.Pred.[i]
-        phg4WriteI32LE dest (bo + 12) phgCts.Else.[i]
-        phg4WriteI32LE dest (bo + 16) phgCts.Packed.[i]
-        phg4WriteI32LE dest (bo + 20) phgCts.Aux.[i]
+        phg4WriteI32LE dest bo phgCts.Owner.[i].Idx
+        phg4WriteI32LE dest (bo + 4) phgCts.Clause.[i].Idx
+        phg4WriteI32LE dest (bo + 8) phgCts.Pred.[i].Idx
+        phg4WriteI32LE dest (bo + 12) phgCts.Else.[i].Idx
+        phg4WriteI32LE dest (bo + 16) phgCts.Packed.[i].Idx
+        phg4WriteI32LE dest (bo + 20) phgCts.Aux.[i].Idx
         i <- i + 1
     off <- off + phg4Align8 (ctc * 24)
 
@@ -1696,12 +1696,12 @@ let decodeFphgIdx4 (data: int array) (dataLen: int) (expectedFp: int) (phgHdr: i
                     let site = phg4ReadI32LE data (bo + 20)
                     let ks = phg4ReadI32LE data (bo + 24)
                     let aux = phg4ReadI32LE data (bo + 28)
-                    phgObs.Site.[i] <- site
-                    phgObs.Kind.[i] <- ks &&& 255
-                    phgObs.Status.[i] <- (ks >>> 8) &&& 255
+                    phgObs.Site.[i] <- nodeIndex site
+                    phgObs.Kind.[i] <- toObligationKind (ks &&& 255)
+                    phgObs.Status.[i] <- toObligationStatus ((ks >>> 8) &&& 255)
                     phgObs.Lo.[i] <- lo
                     phgObs.Hi.[i] <- hi
-                    phgObs.Aux.[i] <- aux
+                    phgObs.Aux.[i] <- nodeIndex aux
                     i <- i + 1
                 off <- off + obsBytes
                 i <- 0
@@ -1709,12 +1709,12 @@ let decodeFphgIdx4 (data: int array) (dataLen: int) (expectedFp: int) (phgHdr: i
                     invariant (0 <= i && i <= ctc)
                     decreases (ctc - i)
                     let bo = off + i * 24
-                    phgCts.Owner.[i] <- phg4ReadI32LE data bo
-                    phgCts.Clause.[i] <- phg4ReadI32LE data (bo + 4)
-                    phgCts.Pred.[i] <- phg4ReadI32LE data (bo + 8)
-                    phgCts.Else.[i] <- phg4ReadI32LE data (bo + 12)
-                    phgCts.Packed.[i] <- phg4ReadI32LE data (bo + 16)
-                    phgCts.Aux.[i] <- phg4ReadI32LE data (bo + 20)
+                    phgCts.Owner.[i] <- nodeIndex (phg4ReadI32LE data bo)
+                    phgCts.Clause.[i] <- nodeIndex (phg4ReadI32LE data (bo + 4))
+                    phgCts.Pred.[i] <- nodeIndex (phg4ReadI32LE data (bo + 8))
+                    phgCts.Else.[i] <- nodeIndex (phg4ReadI32LE data (bo + 12))
+                    phgCts.Packed.[i] <- nodeIndex (phg4ReadI32LE data (bo + 16))
+                    phgCts.Aux.[i] <- nodeIndex (phg4ReadI32LE data (bo + 20))
                     i <- i + 1
                 let featureFlags = phg4ReadU16LE data 94
                 phgHdr.[(phgHdrSlot PhgHdrSlot.RevId)] <- revId
