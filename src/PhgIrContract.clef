@@ -432,6 +432,7 @@ type DiagKind =
     | LexUntermStr = 90
     | LexUntermComment = 91
     | SyntaxOffside = 92
+    | LexInvalidEscape = 93
 
 type AbiRetKind =
     | None = 0
@@ -445,7 +446,7 @@ type ProofOutcome =
     | Refuted = 2
 
 let toDiagKind (raw: int) : DiagKind =
-    if raw >= 0 && raw <= 92 then enum<DiagKind>(raw)
+    if raw >= 0 && raw <= 93 then enum<DiagKind>(raw)
     else DiagKind.Unknown
 
 // Pure-NTU unboxed closed-set, CE specificity, parser, signature, and generic-type enums
