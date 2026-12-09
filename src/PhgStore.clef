@@ -1806,47 +1806,62 @@ let phgThmSoaWriteRow (t: PhgTheoremSoA) (slot: int) (thmId: int) (premiseFp: in
     t.Hits.[slot] <- 0
 
 /// Lookup a cached T3/T4 theorem verdict keyed by `(thmId, premiseFp, bodyFp)` (`lookup_thm_cache`).
-/// Uses 4-wide `Simd.matchEq4` directly over `soa.Id` (`View<int>`) + `Bits.ctz`.
+/// O(1) 4-way SIMD SwissTable (1024 buckets x 4 slots) probing up to 16 buckets (64 slots) via `Simd.matchEq4` + `Bits.ctz`.
 let phgThmLookup (phgHdr: int array) (soa: PhgTheoremSoA) (thmId: int) (premiseFp: int) (bodyFp: int) : int =
-    require (phgHdr.Length >= 32)
-    let rawCnt = phgHdr.[(phgHdrSlot PhgHdrSlot.ThmCnt)]
-    let cnt = if rawCnt < 0 then 0 elif rawCnt <= soa.Id.Length then rawCnt else soa.Id.Length
-    let mutable i = 0
-    let mutable found = -1
-    while i + 4 <= cnt && found < 0 do
-        invariant (0 <= i && i <= cnt)
-        decreases (cnt - i)
-        let mutable m = Simd.matchEq4 soa.Id i thmId
-        while m <> 0 && found < 0 do
-            let lane = Bits.ctz m
-            if lane >= 0 && lane < 4 then
-                let idx = i + lane
-                if soa.PremiseFp.[idx] = premiseFp && soa.BodyFp.[idx] = bodyFp then
-                    soa.Hits.[idx] <- soa.Hits.[idx] + 1
-                    phgHdr.[(phgHdrSlot PhgHdrSlot.T3CacheHits)] <- phgHdr.[(phgHdrSlot PhgHdrSlot.T3CacheHits)] + 1
-                    found <- soa.Verdict.[idx]
-            m <- m &&& (m - 1)
-        i <- i + 4
-    while i < cnt && found < 0 do
-        invariant (0 <= i && i <= cnt)
-        decreases (cnt - i)
-        if soa.Id.[i] = thmId && soa.PremiseFp.[i] = premiseFp && soa.BodyFp.[i] = bodyFp then
-            soa.Hits.[i] <- soa.Hits.[i] + 1
-            phgHdr.[(phgHdrSlot PhgHdrSlot.T3CacheHits)] <- phgHdr.[(phgHdrSlot PhgHdrSlot.T3CacheHits)] + 1
-            found <- soa.Verdict.[i]
-        i <- i + 1
-    found
-
-/// Insert a T3/T4 theorem verdict entry directly into the Tier-2 `PhgTheoremSoA`.
-let phgThmInsert (phgHdr: int array) (soa: PhgTheoremSoA) (thmId: int) (premiseFp: int) (bodyFp: int) (verdict: int) (kind: int) (owner: int) (flags: int) : unit =
-    require (phgHdr.Length >= 32)
-    let cnt = phgHdr.[(phgHdrSlot PhgHdrSlot.ThmCnt)]
-    check (thmSoaSlotValid soa cnt) then
-        phgThmSoaWriteRow soa cnt thmId premiseFp bodyFp verdict kind owner flags
-        phgHdr.[(phgHdrSlot PhgHdrSlot.ThmCnt)] <- cnt + 1
+    require (phgHdr.Length >= 32 && soa.Id.Length >= THM_CAP)
+    ensure fun r -> r >= -1 && r <= (int ProofOutcome.Refuted)
+    if thmId = 0 || phgHdr.[(phgHdrSlot PhgHdrSlot.ThmCnt)] <= 0 then -1
     else
-        phgHdr.[(phgHdrSlot PhgHdrSlot.SatCnt)] <- phgHdr.[(phgHdrSlot PhgHdrSlot.SatCnt)] + 1
-        phgHdr.[(phgHdrSlot PhgHdrSlot.SatMask)] <- phgHdr.[(phgHdrSlot PhgHdrSlot.SatMask)] ||| (int SatMaskBit.Thm)
+        let hMix = thmId ^^^ (premiseFp * 1099511628211)
+        let b0 = ((hMix ^^^ (Bits.shrUnsigned hMix 17) ^^^ (Bits.shrUnsigned hMix 33)) &&& 1023) * 4
+        let mutable found = -1
+        let mutable p = 0
+        while p < 16 && found < 0 do
+            invariant (0 <= p && p <= 16 && found >= -1 && found <= (int ProofOutcome.Refuted))
+            decreases (16 - p)
+            let b = (b0 + p * 4) &&& 4095
+            let mutable m = Simd.matchEq4 soa.Id b thmId
+            while m <> 0 && found < 0 do
+                invariant (found >= -1 && found <= (int ProofOutcome.Refuted))
+                let lane = Bits.ctz m
+                if lane >= 0 && lane < 4 then
+                    let idx = b + lane
+                    if idx < soa.Id.Length && soa.PremiseFp.[idx] = premiseFp && soa.BodyFp.[idx] = bodyFp then
+                        let v = soa.Verdict.[idx]
+                        if v >= 0 && v <= (int ProofOutcome.Refuted) then
+                            soa.Hits.[idx] <- soa.Hits.[idx] + 1
+                            phgHdr.[(phgHdrSlot PhgHdrSlot.T3CacheHits)] <- phgHdr.[(phgHdrSlot PhgHdrSlot.T3CacheHits)] + 1
+                            found <- v
+                m <- m &&& (m - 1)
+            p <- p + 1
+        found
+
+/// Insert a T3/T4 theorem verdict entry into the Tier-2 4-way SIMD SwissTable `PhgTheoremSoA`.
+let phgThmInsert (phgHdr: int array) (soa: PhgTheoremSoA) (thmId: int) (premiseFp: int) (bodyFp: int) (verdict: int) (kind: int) (owner: int) (flags: int) : unit =
+    require (phgHdr.Length >= 32 && soa.Id.Length >= THM_CAP)
+    if thmId <> 0 then
+        let hMix = thmId ^^^ (premiseFp * 1099511628211)
+        let b0 = ((hMix ^^^ (Bits.shrUnsigned hMix 17) ^^^ (Bits.shrUnsigned hMix 33)) &&& 1023) * 4
+        let mutable slot = -1
+        let mutable p = 0
+        while p < 16 && slot < 0 do
+            invariant (0 <= p && p <= 16)
+            decreases (16 - p)
+            let bp = (b0 + p * 4) &&& 4095
+            let mp = Simd.matchEq4 soa.Id bp 0
+            if mp <> 0 then
+                let lp = Bits.ctz mp
+                if lp >= 0 && lp < 4 then slot <- bp + lp
+            p <- p + 1
+        let isNew = slot >= 0
+        if not isNew then
+            phgHdr.[(phgHdrSlot PhgHdrSlot.SatCnt)] <- phgHdr.[(phgHdrSlot PhgHdrSlot.SatCnt)] + 1
+            phgHdr.[(phgHdrSlot PhgHdrSlot.SatMask)] <- phgHdr.[(phgHdrSlot PhgHdrSlot.SatMask)] ||| (int SatMaskBit.Thm)
+            slot <- b0 + (phgHdr.[(phgHdrSlot PhgHdrSlot.ThmCnt)] &&& 3)
+        check (thmSoaSlotValid soa slot) then
+            phgThmSoaWriteRow soa slot thmId premiseFp bodyFp verdict kind owner flags
+            if isNew then phgHdr.[(phgHdrSlot PhgHdrSlot.ThmCnt)] <- phgHdr.[(phgHdrSlot PhgHdrSlot.ThmCnt)] + 1
+        else ()
 
 /// Stamp a T4 lowering-preservation flag (`PHG_T4_NO_FASTMATH` or `PHG_T4_BRANCHLESS`) onto the settled PHG header.
 let phgSetT4Flag (phgHdr: int array) (flag: int) : unit =

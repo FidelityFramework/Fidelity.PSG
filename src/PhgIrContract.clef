@@ -116,6 +116,8 @@ type SymRegion =
     | ArenaAlignMaskBase = 545724
     | PhgLenClassBase = 546236
     | PhgRootIdBase = 579004
+    | HashEnumBase = 620000
+    | HashModBase = 622000
 
 let symSlot (r: SymRegion) : int =
     require (int r >= 0 && int r < SYM_CAP)
@@ -129,6 +131,13 @@ let [<Literal>] SYM_HASH_STR_MASK = 32767
 let [<Literal>] SYM_HASH_REC_MASK = 4095
 let [<Literal>] SYM_HASH_DU_MASK = 4095
 let [<Literal>] SYM_HASH_CASE_MASK = 8191
+let [<Literal>] SYM_HASH_ENUM_MASK = 1023
+let [<Literal>] SYM_HASH_MOD_MASK = 1023
+
+prove sym_enum_mod_hash_regions_disjoint =
+    ensure ((int SymRegion.PhgRootIdBase) + 32768 < (int SymRegion.HashEnumBase)
+            && (int SymRegion.HashEnumBase) + SYM_HASH_ENUM_MASK + 1 < (int SymRegion.HashModBase)
+            && (int SymRegion.HashModBase) + SYM_HASH_MOD_MASK + 1 < SYM_CAP)
 // Structured diagnostics table inside `sym` (stride 4: off, len, codeId, aux; cap 256 -> 340000..341023)
 let [<Literal>] SYM_DIAG_CAP = 256
 // Units-of-Measure & Dimension Vector tables inside `sym`
@@ -175,6 +184,7 @@ type DuFlag =
 type RecFlag =
     | None = 0
     | Struct = 1
+    | Mono = 2
 
 type RecFldFlag =
     | Mutable = 1073741824
@@ -659,10 +669,16 @@ type MlirFlagSlot =
     | UseEmptyI8Global = 3
     | UseEmptyListGlobal = 4
     | PhgNodeCnt = 5
+    | UseEmptyI16Global = 6
+    | UseEmptyI32Global = 7
+    | UseBoxView16 = 8
+    | UseBoxView32 = 9
     | CompBufSlot = 10
     | CompCntSlot = 11
     | CompCapSlot = 12
     | CompArrTy = 13
+    | UseBoxI16Ref = 14
+    | UseBoxI32Ref = 15
 
 type TcFlagSlot =
     | InEnsure = 0
@@ -672,6 +688,7 @@ type TcFlagSlot =
     | InAsync = 4
     | CeSiteOff = 5
     | TargetIsFpga = 6
+    | EmergencySkipProofs = 7
 
 type AstSlot =
     | Kind = 0
@@ -984,7 +1001,7 @@ let mlirFlagIdx (slot: MlirFlagSlot) : int =
     int SymRegion.MlirFlags + int slot
 
 let tcFlagIdx (slot: TcFlagSlot) : int =
-    require (int slot >= 0 && int slot <= 6)
+    require (int slot >= 0 && int slot < 16)
     ensure fun r -> r >= int SymRegion.TcFlags && r < int SymRegion.TcFlags + 16
     int SymRegion.TcFlags + int slot
 
@@ -2332,6 +2349,50 @@ let isBitPackedRec (sym: SymStore) (ri: int) : bool =
 let isBitPackedTy (sym: SymStore) (ty: int) : bool =
     ty >= (int TypeRange.RecBase) && ty < (int TypeRange.DuBase) && isBitPackedRec sym (ty - (int TypeRange.RecBase))
 
+/// Pure-NTU native carrier width & unsignedness from an interval `[lo, hi]` (`spec/width-inference.md` §3).
+/// Returns `bits ||| (if lo >= 0 then 256 else 0)` where `bits in {8, 16, 32, 64}`.
+let phgSelectNtuCarrierBits (lo: int) (hi: int) : int =
+    ensure fun r ->
+        ((r &&& 255) = 8 || (r &&& 255) = 16 || (r &&& 255) = 32 || (r &&& 255) = 64)
+        && ((r &&& 256) = 0 || lo >= 0)
+        && (lo < 0 || (r &&& 256) = 256)
+    if lo >= 0 then
+        if hi <= 255 then 8 ||| 256
+        elif hi <= 65535 then 16 ||| 256
+        elif hi <= 4294967295 then 32 ||| 256
+        else 64 ||| 256
+    else
+        if lo >= -128 && hi <= 127 then 8
+        elif lo >= -32768 && hi <= 32767 then 16
+        elif lo >= -2147483648 && hi <= 2147483647 then 32
+        else 64
+
+/// True iff `[<Struct>]` record `ri` is a single-field immutable `int` wrapper with an NTU invariant-settled carrier width.
+/// `RecLayout.TotalBits.[ri]` encodes signedness (`1` = signed `lo < 0`, `2` = unsigned `lo >= 0`).
+let isBoundedSingleIntStructRec (sym: SymStore) (ri: int) : bool =
+    ri >= 0 && ri < SYM_REC_FLAGS_CAP && recLayoutKindOf sym ri <> LayoutKind.BitPacked && recLayoutCarrierBits sym ri > 0 && (recLayoutTotalBits sym ri = 1 || recLayoutTotalBits sym ri = 2)
+
+let isBoundedSingleIntStructTy (sym: SymStore) (ty: int) : bool =
+    ty >= (int TypeRange.RecBase) && ty < (int TypeRange.DuBase) && isBoundedSingleIntStructRec sym (ty - (int TypeRange.RecBase))
+
+let isBoundedSingleIntStructSigned (sym: SymStore) (ri: int) : bool =
+    isBoundedSingleIntStructRec sym ri && recLayoutTotalBits sym ri = 1
+
+let phgClampCarrierBits (cb: int) : int =
+    ensure fun r -> r = 8 || r = 16 || r = 32 || r = 64
+    if cb = 8 || cb = 16 || cb = 32 || cb = 64 then cb else 64
+
+prove ntu_carrier_bits_and_stride_exact =
+    ensure (
+        phgSelectNtuCarrierBits 0 255 = (8 ||| 256)
+        && phgSelectNtuCarrierBits (-128) 127 = 8
+        && phgSelectNtuCarrierBits 1 4095 = (16 ||| 256)
+        && phgSelectNtuCarrierBits (-30000) 30000 = 16
+        && phgSelectNtuCarrierBits 0 4294967295 = (32 ||| 256)
+        && phgSelectNtuCarrierBits (-2147483648) 2147483647 = 32
+        && (8 >>> 3) * 8 = 8 && (16 >>> 3) * 8 = 16 && (32 >>> 3) * 8 = 32 && (64 >>> 3) * 8 = 64
+    )
+
 /// Target-legal byte-aligned carrier width in `{8, 16, 32, 64}` for bit-width `w` (`0..64`); returns `0` if `w > 64`.
 let bitPackedCarrierForBits (w: int) : int =
     require (w >= 0)
@@ -3041,6 +3102,98 @@ let enumMetaExactBits (meta: int) : int = (unpackEnumMeta meta).ExactBits
 let enumMetaIsChar (meta: int) : bool = (unpackEnumMeta meta).IsChar
 let enumMetaIsFlags (meta: int) : bool = (meta &&& ENUM_META_FLAGS_BIT) <> 0
 
+let phgRepTy (sym: SymStore) (ty: int) : int =
+    let _sRec = sym.Core.Rec
+    let mutable cur = ty
+    let mutable steps = 0
+    let mutable keep = true
+    while keep && steps < 16 do
+        invariant (0 <= steps && steps <= 16)
+        decreases (16 - steps)
+        if cur >= (int TypeRange.RecBase) && cur < (int TypeRange.DuBase) then
+            let ro = cur - (int TypeRange.RecBase)
+            if ro < _sRec.NameOff.Length && _sRec.OwnerMod.[ro] >= 2 then
+                cur <- _sRec.OwnerMod.[ro] - 2
+            else keep <- false
+        else keep <- false
+        steps <- steps + 1
+    cur
+
+/// Pure-NTU settled element storage carrier width in `{8, 16, 32, 64}` bits for any element type in a contiguous container.
+/// Witnessed passively by Alex (`MlirEmitter`) to emit `memref<?xi{8|16|32|64}>` and byte-strided `Arena` sub-allocations.
+let elemStorageBits (sym: SymStore) (elemTy: int) : int =
+    ensure fun r -> r = 8 || r = 16 || r = 32 || r = 64
+    let rty = phgRepTy sym elemTy
+    let raw =
+        if rty = (int PrimType.Bool) then 8
+        elif rty = (int PrimType.Char) || rty = (int PrimType.Unit) then 32
+        elif isEnumTy rty then
+            let ei = rty - (int TypeRange.EnumBase)
+            let _sEnum = sym.Ext.Enum
+            if ei >= 0 && ei < sym.Raw.[(symSlot SymRegion.EnumCnt)] && ei < SYM_ENUM_CAP && ei < _sEnum.MetaWord.Length then
+                enumMetaCarrierBits _sEnum.MetaWord.[ei]
+            else 64
+        elif isTagOnlyDuTy sym rty then
+            let di = rty - (int TypeRange.DuBase)
+            let _sDu = sym.Core.Du
+            if di >= 0 && di < _sDu.CaseCnt.Length then
+                let cc = _sDu.CaseCnt.[di]
+                if cc <= 256 then 8
+                elif cc <= 65536 then 16
+                else 32
+            else 8
+        elif isBitPackedTy sym rty then
+            recLayoutCarrierBits sym (rty - (int TypeRange.RecBase))
+        elif isBoundedSingleIntStructTy sym rty then
+            recLayoutCarrierBits sym (rty - (int TypeRange.RecBase))
+        else 64
+    if raw = 8 then 8
+    elif raw = 16 then 16
+    elif raw = 32 then 32
+    else 64
+
+/// True iff narrow storage element loads must sign-extend (`arith.extsi`) rather than zero-extend (`arith.extui`).
+let elemStorageSigned (sym: SymStore) (elemTy: int) : bool =
+    let rty = phgRepTy sym elemTy
+    if isEnumTy rty then
+        let ei = rty - (int TypeRange.EnumBase)
+        let _sEnum = sym.Ext.Enum
+        ei >= 0 && ei < sym.Raw.[(symSlot SymRegion.EnumCnt)] && ei < SYM_ENUM_CAP && ei < _sEnum.MetaWord.Length && not (enumMetaIsUnsigned _sEnum.MetaWord.[ei])
+    elif isBoundedSingleIntStructTy sym rty then
+        isBoundedSingleIntStructSigned sym (rty - (int TypeRange.RecBase))
+    else false
+
+/// Pure-NTU settled storage carrier width in `{8, 16, 32, 64}` bits for any contiguous container (`array<'T>`, `View<'T>`, `ReadOnlyView<'T>`, `string`).
+let containerStorageBits (sym: SymStore) (ty: int) : int =
+    ensure fun r -> r = 8 || r = 16 || r = 32 || r = 64
+    let rty = phgRepTy sym ty
+    let raw =
+        if rty = (int PrimType.Str) || rty = (int PrimType.OctetArr) || isOctetViewTy rty then 8
+        elif rty = (int PrimType.IntArr) || rty = (int PrimType.StrArr) then 64
+        elif (rty >= (int TypeRange.ArrBase) && rty <= (int TypeRangeMax.ArrMax)) || isStridedI64ViewTy rty then
+            elemStorageBits sym (contiguousElemTy sym rty)
+        else 64
+    if raw = 8 then 8
+    elif raw = 16 then 16
+    elif raw = 32 then 32
+    else 64
+
+let containerStorageSigned (sym: SymStore) (ty: int) : bool =
+    let rty = phgRepTy sym ty
+    if rty = (int PrimType.Str) || rty = (int PrimType.OctetArr) || isOctetViewTy rty || rty = (int PrimType.IntArr) || rty = (int PrimType.StrArr) then false
+    elif (rty >= (int TypeRange.ArrBase) && rty <= (int TypeRangeMax.ArrMax)) || isStridedI64ViewTy rty then
+        elemStorageSigned sym (contiguousElemTy sym rty)
+    else false
+
+/// Byte stride `stride(T) in {1, 2, 4, 8}` of a contiguous container (`spec/memory-regions.md` §Arena).
+let containerStrideBytes (sym: SymStore) (ty: int) : int =
+    ensure fun r -> r = 1 || r = 2 || r = 4 || r = 8
+    let b = containerStorageBits sym ty
+    if b = 8 then 1
+    elif b = 16 then 2
+    elif b = 32 then 4
+    else 8
+
 let packEnumMeta (carrierBits: int) (isU: int) (exactBits: int) (isChar: int) (ownerMod: int) : int =
     require (0 <= carrierBits && carrierBits <= ENUM_CARRIER_BITS_MAX && 0 <= isU && isU <= 1 && 0 <= exactBits && exactBits <= 64 && 0 <= isChar && isChar <= 1 && 0 <= ownerMod && ownerMod <= ENUM_OWNER_MOD_MAX)
     ensure fun r -> (r &&& ENUM_CARRIER_BITS_MAX) = carrierBits && ((r >>> 8) &&& 1) = isU && ((r >>> 9) &&& ENUM_EXACT_BITS_MAX) = exactBits && ((r >>> 16) &&& 1) = isChar && ((r >>> 17) &&& ENUM_OWNER_MOD_MAX) = ownerMod
@@ -3165,14 +3318,14 @@ type TokMetaPacked = {
 
 [<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
 type TokenSoA =
-    { Kind: View<int>
+    { Kind: View<TokenKind>
       Start: View<int>
       Len: View<int>
-      Meta: View<int> }
+      Meta: View<TokMetaPacked> }
 
 let tokenSoaCreate (cap: int) : TokenSoA =
     let n = if cap > 0 then cap else 1
-    let a = Arena.create ((n + 8) * TOK_COLS + 16)
+    let a = Arena.create ((n + 8) * TOK_COLS + 32)
     { Kind = Arena.alloc a n
       Start = Arena.alloc a n
       Len = Arena.alloc a n
@@ -3183,11 +3336,11 @@ let tokEqLit (src: int array) (tok: TokenSoA) (ti: int) (lit: string) : bool =
     let l = tok.Len.[ti]
     bytesEqLit src s l lit
 
-let tokKind (tok: TokenSoA) (ti: int) : int = tok.Kind.[ti]
+let tokKind (tok: TokenSoA) (ti: int) : int = int tok.Kind.[ti]
 let tokStart (tok: TokenSoA) (ti: int) : int = tok.Start.[ti]
 let tokLen (tok: TokenSoA) (ti: int) : int = tok.Len.[ti]
-let tokCol (tok: TokenSoA) (ti: int) : int = tok.Meta.[ti] &&& TOK_COL_MASK
-let tokIsLineStart (tok: TokenSoA) (ti: int) : bool = ((tok.Meta.[ti] >>> TOK_LINESTART_SHIFT) &&& 1) <> 0
+let tokCol (tok: TokenSoA) (ti: int) : int = tok.Meta.[ti].Col
+let tokIsLineStart (tok: TokenSoA) (ti: int) : bool = tok.Meta.[ti].LineStart
 
 let pushStk (stk: int array) (st: int array) (v: int) : unit =
     let top = st.[stSlotIdx StateSlot.StkTop]
