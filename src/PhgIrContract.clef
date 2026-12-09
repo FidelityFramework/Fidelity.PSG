@@ -421,6 +421,17 @@ type DiagKind =
     | BitPackedInvalidTarget = 79
     | ArenaAlignmentInsufficient = 80
     | StructLayoutInvalidArg = 81
+    | NonUnitDiscarded = 82
+    | UnknownAttr = 83
+    | ForbiddenAttr = 84
+    | WrongArity = 85
+    | MissingRecField = 86
+    | DuplicateDecl = 87
+    | ImmutBinding = 88
+    | NonUnitIf = 89
+    | LexUntermStr = 90
+    | LexUntermComment = 91
+    | SyntaxOffside = 92
 
 type AbiRetKind =
     | None = 0
@@ -434,7 +445,7 @@ type ProofOutcome =
     | Refuted = 2
 
 let toDiagKind (raw: int) : DiagKind =
-    if raw >= 0 && raw <= 81 then enum<DiagKind>(raw)
+    if raw >= 0 && raw <= 92 then enum<DiagKind>(raw)
     else DiagKind.Unknown
 
 // Pure-NTU unboxed closed-set, CE specificity, parser, signature, and generic-type enums
@@ -2559,9 +2570,10 @@ type TokenKind =
     | Amp = 100
     | Typar = 101
     | Coloncolon = 102
+    | LexErr = 103
 
 let toTokenKind (raw: int) : TokenKind =
-    if raw >= 0 && raw <= 102 then enum<TokenKind>(raw)
+    if raw >= 0 && raw <= 103 then enum<TokenKind>(raw)
     else TokenKind.Eof
 
 // Type tags (pure NTU)
@@ -2734,6 +2746,8 @@ type NodeKind =
     | RequireLet = 113
     | RequireLetTup = 114
     | ProveLetTup = 115
+    | ParseErr = 116
+    | DeclDo = 117
     | SigElem = 40
     | TyNamed = 41
     | TyArr = 42
@@ -2752,7 +2766,7 @@ type NodeKind =
     | PatQual = 58
 
 let toNodeKind (raw: int) : NodeKind =
-    if raw >= 1 && raw <= 115 then enum<NodeKind>(raw)
+    if raw >= 1 && raw <= 117 then enum<NodeKind>(raw)
     else NodeKind.None
 
 prove phg_rfc0006_phase2_node_kinds =
@@ -3654,7 +3668,7 @@ let fnNeedsGlobalMemo (fi: int) (ast: AstSoA) (sym: SymStore) (st: int array) : 
         let flags = sFn.Flags.[fi]
         let dn = sFn.DeclNode.[fi]
         let nonMemoBits = (int FnFlag.Extern) ||| (int FnFlag.Entry) ||| (int FnFlag.Lambda) ||| (int FnFlag.Erased) ||| (int FnFlag.Unreachable) ||| (int FnFlag.GenericTmpl) ||| (int FnFlag.JsExtern)
-        pCnt = 0 && fi <> st.[stSlotIdx StateSlot.EntryFn] && (flags &&& nonMemoBits) = 0 && dn >= 0 && not (isTrivialGlobalConst ast.F5.[dn] ast 0)
+        pCnt = 0 && fi <> st.[stSlotIdx StateSlot.EntryFn] && (flags &&& nonMemoBits) = 0 && dn >= 0 && ast.Kind.[dn] <> (int NodeKind.DeclDo) && not (isTrivialGlobalConst ast.F5.[dn] ast 0)
 
 /// Insert an eager global function index into `outFns.[0 .. cnt]` ordered by source byte offset `off`.
 let insertEagerSorted (sym: SymStore) (outFns: int array) (cnt: int) (fi: int) (off: int) : unit =
