@@ -1667,13 +1667,14 @@ require let enumMetaFieldsValid (carrierBits: int) (exactBits: int) (ownerMod: i
     && 0 <= ownerMod && ownerMod <= ENUM_OWNER_MOD_MAX
 
 prove let enumMetaBitWidthTotal : int =
-    12 + 1 + 7 + 1 + 8
+    1 + 12 + 1 + 7 + 1 + 8
 
 prove enum_meta_bitpacked_fits_i32 =
-    ensure (enumMetaBitWidthTotal = 29 && enumMetaBitWidthTotal <= 32)
+    ensure (enumMetaBitWidthTotal = 30 && enumMetaBitWidthTotal <= 32)
 
 [<Struct; StructLayout(LayoutKind.BitPacked)>]
 type EnumMetaPacked = {
+    IsFlags     : bool
     OwnerMod    : int
     IsChar      : bool
     ExactBits   : int
@@ -1685,10 +1686,12 @@ let packEnumMetaRecord (m: EnumMetaPacked) : int =
     ensure fun r -> (r &&& ENUM_CARRIER_BITS_MAX) = m.CarrierBits && ((r >>> 9) &&& ENUM_EXACT_BITS_MAX) = m.ExactBits && ((r >>> 17) &&& ENUM_OWNER_MOD_MAX) = m.OwnerMod
     let uBit = if m.IsUnsigned then 1 else 0
     let cBit = if m.IsChar then 1 else 0
-    m.CarrierBits ||| (uBit <<< 8) ||| (m.ExactBits <<< 9) ||| (cBit <<< 16) ||| (m.OwnerMod <<< 17)
+    let fBit = if m.IsFlags then 1 else 0
+    m.CarrierBits ||| (uBit <<< 8) ||| (m.ExactBits <<< 9) ||| (cBit <<< 16) ||| (m.OwnerMod <<< 17) ||| (fBit <<< 29)
 
 let unpackEnumMeta (meta: int) : EnumMetaPacked =
     {
+        IsFlags     = (meta &&& ENUM_META_FLAGS_BIT) <> 0
         OwnerMod    = (meta >>> 17) &&& ENUM_OWNER_MOD_MAX
         IsChar      = ((meta >>> 16) &&& 1) <> 0
         ExactBits   = (meta >>> 9) &&& ENUM_EXACT_BITS_MAX
@@ -1700,7 +1703,7 @@ let enumMetaCarrierBits (meta: int) : int = (unpackEnumMeta meta).CarrierBits
 let enumMetaIsUnsigned (meta: int) : bool = (unpackEnumMeta meta).IsUnsigned
 let enumMetaExactBits (meta: int) : int = (unpackEnumMeta meta).ExactBits
 let enumMetaIsChar (meta: int) : bool = (unpackEnumMeta meta).IsChar
-let enumMetaIsFlags (meta: int) : bool = (meta &&& ENUM_META_FLAGS_BIT) <> 0
+let enumMetaIsFlags (meta: int) : bool = (unpackEnumMeta meta).IsFlags
 
 let packEnumMeta (carrierBits: int) (isU: int) (exactBits: int) (isChar: int) (ownerMod: int) : int =
     require (0 <= carrierBits && carrierBits <= ENUM_CARRIER_BITS_MAX && 0 <= isU && isU <= 1 && 0 <= exactBits && exactBits <= 64 && 0 <= isChar && isChar <= 1 && 0 <= ownerMod && ownerMod <= ENUM_OWNER_MOD_MAX)
@@ -1997,6 +2000,65 @@ let unpackPhgSelwMeta (word: int) : PhgSelwMeta =
         Reserved  = (word >>> 9) &&& SELW_RESERVED_MAX
         WidthWord = word &&& SELW_WIDTH_WORD_MAX
     }
+
+prove let phgSelwPackedBitWidthTotal : int =
+    7 + 16 + 8 + 4 + 4 + 1 + 1 + 8
+
+prove phg_selw_packed_fits_i64 =
+    ensure (phgSelwPackedBitWidthTotal = 49 && phgSelwPackedBitWidthTotal <= 64)
+
+/// RFC 0007 BitPacked column element for `PhgNodesCoreSoA.Selw` (49 bits in `i64`).
+/// Eliminates all manual bit shifts/masks on settled NTU width, unsignedness, loop nesting,
+/// dispatch plan/reason/meta/slot, and exact minimal bit-width.
+[<Struct; StructLayout(LayoutKind.BitPacked)>]
+type PhgSelwPacked = {
+    ExactBits  : int
+    PlanIdx1   : int
+    Meta       : int
+    Reason     : int
+    Plan       : int
+    InLoop     : bool
+    IsUnsigned : bool
+    WidthBits  : int
+} invariant (
+    0 <= WidthBits && WidthBits <= SELW_META_MAX
+    && 0 <= Plan && Plan <= SELW_NIBBLE_MAX
+    && 0 <= Reason && Reason <= SELW_NIBBLE_MAX
+    && 0 <= Meta && Meta <= SELW_META_MAX
+    && 0 <= PlanIdx1 && PlanIdx1 <= SELW_PLAN_IDX_MAX
+    && 0 <= ExactBits && ExactBits <= 127
+)
+
+let phgSelwOfWidth (wBits: int) (isUnsigned: bool) : PhgSelwPacked =
+    let wb = if wBits >= 0 && wBits <= SELW_META_MAX then wBits else 0
+    { ExactBits = 0; PlanIdx1 = 0; Meta = 0; Reason = 0; Plan = 0; InLoop = false; IsUnsigned = isUnsigned; WidthBits = wb }
+
+prove let phgCtPackedBitWidthTotal : int =
+    8 + 8 + 8
+
+prove phg_ct_packed_fits_i32 =
+    ensure (phgCtPackedBitWidthTotal = 24 && phgCtPackedBitWidthTotal <= 32)
+
+/// RFC 0007 BitPacked column element for `PhgCtsSoA.Packed` and `IncCacheCtsSoA.Packed` (24 bits in `i32`).
+[<Struct; StructLayout(LayoutKind.BitPacked)>]
+type PhgCtPacked = {
+    Flags     : int
+    Discharge : int
+    Kind      : int
+} invariant (
+    0 <= Kind && Kind <= 255
+    && 0 <= Discharge && Discharge <= 255
+    && 0 <= Flags && Flags <= 255
+)
+
+let phgCtPacked (clauseKind: int) (discharge: int) (flags: int) : PhgCtPacked =
+    { Flags = flags &&& 255; Discharge = discharge &&& 255; Kind = clauseKind &&& 255 }
+
+let phgCtPackI32 (p: PhgCtPacked) : int =
+    p.Kind ||| (p.Discharge <<< 8) ||| (p.Flags <<< 16)
+
+let phgCtUnpackI32 (raw: int) : PhgCtPacked =
+    { Flags = (raw >>> 16) &&& 255; Discharge = (raw >>> 8) &&& 255; Kind = raw &&& 255 }
 
 /// Pure contracted packer for PN_SELW combining existing NTU width word (bits 0..8) with settled dispatch plan (bits 12..43).
 let phgPackSelwDispatch (wWord: int) (dp: int) (rsn: int) (meta: int) (planIdx1: int) : int =

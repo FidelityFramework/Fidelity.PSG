@@ -918,7 +918,7 @@ type PhgNodesCoreSoA = {
     Scope  : View<NodeIndex>
     RefTgt : View<NodeIndex>
     Type   : View<NodeIndex>
-    Selw   : View<int>
+    Selw   : View<PhgSelwPacked>
 } invariant (
     Parent.Length = Kind.Length && Scope.Length = Kind.Length && RefTgt.Length = Kind.Length &&
     Type.Length = Kind.Length && Selw.Length = Kind.Length &&
@@ -964,7 +964,7 @@ let phgNodesSoaCreate (cap: int) : PhgNodesSoA =
     let c2 : View<NodeIndex> = Arena.alloc ar n
     let c3 : View<NodeIndex> = Arena.alloc ar n
     let c4 : View<NodeIndex> = Arena.alloc ar n
-    let c5 : View<int> = Arena.alloc ar n
+    let c5 : View<PhgSelwPacked> = Arena.alloc ar n
     let a0 : View<EscapeKind> = Arena.alloc ar n
     let a1 : View<PlacementKind> = Arena.alloc ar n
     let a2 : View<bool> = Arena.alloc ar n
@@ -1041,7 +1041,7 @@ type PhgCtsSoA = {
     Clause : View<NodeIndex>
     Pred   : View<NodeIndex>
     Else   : View<NodeIndex>
-    Packed : View<NodeIndex>
+    Packed : View<PhgCtPacked>
     Aux    : View<NodeIndex>
 } invariant (
     Clause.Length = Owner.Length && Pred.Length = Owner.Length && Else.Length = Owner.Length &&
@@ -1063,7 +1063,7 @@ let phgCtsSoaCreate (cap: int) : PhgCtsSoA =
     let c1 : View<NodeIndex> = Arena.alloc ar n
     let c2 : View<NodeIndex> = Arena.alloc ar n
     let c3 : View<NodeIndex> = Arena.alloc ar n
-    let c4 : View<NodeIndex> = Arena.alloc ar n
+    let c4 : View<PhgCtPacked> = Arena.alloc ar n
     let c5 : View<NodeIndex> = Arena.alloc ar n
     { Owner = c0; Clause = c1; Pred = c2; Else = c3; Packed = c4; Aux = c5 }
 

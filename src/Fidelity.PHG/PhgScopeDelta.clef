@@ -245,7 +245,7 @@ let encodeFphgIdx4 (phgHdr: int array) (phgNodes: PhgNodesSoA) (phgEdges: PhgEdg
         phg4WriteI32LE dest (bo + 4) phgCts.Clause.[i].Idx
         phg4WriteI32LE dest (bo + 8) phgCts.Pred.[i].Idx
         phg4WriteI32LE dest (bo + 12) phgCts.Else.[i].Idx
-        phg4WriteI32LE dest (bo + 16) phgCts.Packed.[i].Idx
+        phg4WriteI32LE dest (bo + 16) (phgCtPackI32 phgCts.Packed.[i])
         phg4WriteI32LE dest (bo + 20) phgCts.Aux.[i].Idx
         i <- i + 1
     off <- off + phg4Align8 (ctc * 24)
@@ -369,7 +369,7 @@ let decodeFphgIdx4 (data: int array) (dataLen: int) (expectedFp: int) (phgHdr: i
                     phgCts.Clause.[i] <- nodeIndex (phg4ReadI32LE data (bo + 4))
                     phgCts.Pred.[i] <- nodeIndex (phg4ReadI32LE data (bo + 8))
                     phgCts.Else.[i] <- nodeIndex (phg4ReadI32LE data (bo + 12))
-                    phgCts.Packed.[i] <- nodeIndex (phg4ReadI32LE data (bo + 16))
+                    phgCts.Packed.[i] <- phgCtUnpackI32 (phg4ReadI32LE data (bo + 16))
                     phgCts.Aux.[i] <- nodeIndex (phg4ReadI32LE data (bo + 20))
                     i <- i + 1
                 let featureFlags = phg4ReadU16LE data 94

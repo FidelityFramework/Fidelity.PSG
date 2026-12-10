@@ -557,77 +557,80 @@ let collectEagerGlobalsSorted (sym: SymStore) (st: int array) (outFns: int array
                 cnt <- cnt + 1
             fi <- fi + 1
         cnt
-/// Pure contracted reader for NTU width bits (bits 0..7) on a PHG node.
+/// Pure contracted reader for NTU width bits on a PHG node (`PhgSelwPacked.WidthBits`).
 let phgGetWidthBits (phgNodes: PhgNodesSoA) (nid: int) : int =
     ensure fun r -> 0 <= r && r <= SELW_META_MAX
     if nid >= 0 && nid < phgNodes.Core.Selw.Length then
-        (unpackPhgSelwMeta phgNodes.Core.Selw.[nid]).WidthWord &&& SELW_META_MAX
+        phgNodes.Core.Selw.[nid].WidthBits
     else 0
 
-/// Pure contracted reader for full NTU width word (bits 0..8: widthBits | isUnsigned) on a PHG node.
+/// Pure contracted reader for full NTU width word (`widthBits | isUnsigned`) on a PHG node.
 let phgGetWidthWord (phgNodes: PhgNodesSoA) (nid: int) : int =
     ensure fun r -> 0 <= r && r <= SELW_WIDTH_WORD_MAX
     if nid >= 0 && nid < phgNodes.Core.Selw.Length then
-        (unpackPhgSelwMeta phgNodes.Core.Selw.[nid]).WidthWord
+        let sw = phgNodes.Core.Selw.[nid]
+        let wb = sw.WidthBits
+        if sw.IsUnsigned then wb + 256 else wb
     else 0
 
-/// Pure contracted reader for settled MatchDispatch / Loop plan (bits 12..15) on a PHG node.
+/// Pure contracted reader for settled MatchDispatch / Loop plan (`PhgSelwPacked.Plan`).
 let phgGetDispatchPlan (phgNodes: PhgNodesSoA) (nid: int) : int =
     ensure fun r -> 0 <= r && r <= 15
     if nid >= 0 && nid < phgNodes.Core.Selw.Length then
-        (phgNodes.Core.Selw.[nid] >>> 12) &&& 15
+        phgNodes.Core.Selw.[nid].Plan
     else (int DispatchPlanKind.None)
 
-/// Pure contracted reader for settled MatchDispatch / Loop fallback reason (bits 16..19) on a PHG node.
+/// Pure contracted reader for settled MatchDispatch / Loop fallback reason (`PhgSelwPacked.Reason`).
 let phgGetFallbackReason (phgNodes: PhgNodesSoA) (nid: int) : int =
     ensure fun r -> 0 <= r && r <= 15
     if nid >= 0 && nid < phgNodes.Core.Selw.Length then
-        (phgNodes.Core.Selw.[nid] >>> 16) &&& 15
+        phgNodes.Core.Selw.[nid].Reason
     else (int DispatchFallbackReason.None)
 
-/// Pure contracted reader for settled MatchDispatch metadata byte (bits 20..27) on a PHG node.
+/// Pure contracted reader for settled MatchDispatch metadata byte (`PhgSelwPacked.Meta`).
 let phgGetDispatchMeta (phgNodes: PhgNodesSoA) (nid: int) : int =
     ensure fun r -> 0 <= r && r <= 255
     if nid >= 0 && nid < phgNodes.Core.Selw.Length then
-        (phgNodes.Core.Selw.[nid] >>> 20) &&& 255
+        phgNodes.Core.Selw.[nid].Meta
     else 0
 
 /// Pure contracted reader for 0-based side-table plan slot (`-1` if none or out of range).
 let phgGetPlanSlot (phgNodes: PhgNodesSoA) (nid: int) : int =
     ensure fun r -> -1 <= r && r < 65535
     if nid >= 0 && nid < phgNodes.Core.Selw.Length then
-        ((phgNodes.Core.Selw.[nid] >>> 28) &&& 65535) - 1
+        phgNodes.Core.Selw.[nid].PlanIdx1 - 1
     else -1
 
-/// Stamp bit 10 (`1024`, disjoint from width `0..8` and dispatch `12..43`) when a node is nested inside a loop.
+/// Stamp `InLoop = true` on a PHG node nested inside a loop.
 let phgMarkInLoop (phgNodes: PhgNodesSoA) (nid: int) : unit =
     if nid >= 0 && nid < phgNodes.Core.Selw.Length then
-        phgNodes.Core.Selw.[nid] <- phgNodes.Core.Selw.[nid] ||| 1024
+        let prev = phgNodes.Core.Selw.[nid]
+        phgNodes.Core.Selw.[nid] <- { prev with InLoop = true }
 
-/// Pure reader for bit 10 (`inLoop`) on a PHG node.
+/// Pure reader for `InLoop` on a PHG node.
 let phgIsInLoop (phgNodes: PhgNodesSoA) (nid: int) : bool =
     if nid >= 0 && nid < phgNodes.Core.Selw.Length then
-        ((phgNodes.Core.Selw.[nid] >>> 10) &&& 1) <> 0
+        phgNodes.Core.Selw.[nid].InLoop
     else false
 
-/// Pack `exactBits` (`0..64`) into `PN_SELW` bits `44..50` while preserving bits `0..43`.
+/// Set `ExactBits` (`0..64`) on a PHG node while preserving all other `PhgSelwPacked` fields.
 let phgSetExactBits (phgNodes: PhgNodesSoA) (nid: int) (exactBits: int) : unit =
     require (0 <= exactBits && exactBits <= 64)
     if nid >= 0 && nid < phgNodes.Core.Selw.Length then
-        let clearMask = ~~~(127 <<< 44)
-        phgNodes.Core.Selw.[nid] <- (phgNodes.Core.Selw.[nid] &&& clearMask) ||| (exactBits <<< 44)
+        let prev = phgNodes.Core.Selw.[nid]
+        phgNodes.Core.Selw.[nid] <- { prev with ExactBits = exactBits }
 
-/// Pure contracted reader for `exactBits` (`0..64`, bits `44..50`) on a PHG node.
+/// Pure contracted reader for `ExactBits` (`0..127`) on a PHG node.
 let phgGetExactBits (phgNodes: PhgNodesSoA) (nid: int) : int =
     ensure fun r -> 0 <= r && r <= 127
     if nid >= 0 && nid < phgNodes.Core.Selw.Length then
-        (phgNodes.Core.Selw.[nid] >>> 44) &&& 127
+        phgNodes.Core.Selw.[nid].ExactBits
     else 0
 
-/// Pure reader for `isUnsigned` (bit 8) on a PHG node.
+/// Pure reader for `IsUnsigned` on a PHG node.
 let phgIsUnsigned (phgNodes: PhgNodesSoA) (nid: int) : bool =
     if nid >= 0 && nid < phgNodes.Core.Selw.Length then
-        ((phgNodes.Core.Selw.[nid] >>> 8) &&& 1) <> 0
+        phgNodes.Core.Selw.[nid].IsUnsigned
     else false
 
 /// 4-wide SIMD lookup of a member by `(canonHash, resolvedTy)` in `PhgCsUnivSoA`; returns index or -1.

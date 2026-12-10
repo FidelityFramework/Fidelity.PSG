@@ -64,7 +64,7 @@ let phgAddContract (phgHdr: int array) (phgCts: PhgCtsSoA) (ownerId: int) (claus
         phgCts.Clause.[idx] <- nodeIndex clauseId
         phgCts.Pred.[idx] <- nodeIndex predId
         phgCts.Else.[idx] <- nodeIndex elseId
-        phgCts.Packed.[idx] <- nodeIndex ((clauseKind &&& 255) ||| ((discharge &&& 255) <<< 8) ||| ((flags &&& 255) <<< 16))
+        phgCts.Packed.[idx] <- phgCtPacked clauseKind discharge flags
         phgCts.Aux.[idx] <- nodeIndex auxId
         phgHdr.[(phgHdrSlot PhgHdrSlot.CtCnt)] <- idx + 1
         idx
@@ -72,8 +72,8 @@ let phgAddContract (phgHdr: int array) (phgCts: PhgCtsSoA) (ownerId: int) (claus
 
 let phgContractOwner (phgCts: PhgCtsSoA) (idx: int) : int = phgCts.Owner.[idx].Idx
 let phgContractSite (phgCts: PhgCtsSoA) (idx: int) : int = phgCts.Clause.[idx].Idx
-let phgContractKind (phgCts: PhgCtsSoA) (idx: int) : int = phgCts.Packed.[idx].Idx &&& 255
-let phgContractDischarge (phgCts: PhgCtsSoA) (idx: int) : int = (phgCts.Packed.[idx].Idx >>> 8) &&& 255
+let phgContractKind (phgCts: PhgCtsSoA) (idx: int) : int = phgCts.Packed.[idx].Kind
+let phgContractDischarge (phgCts: PhgCtsSoA) (idx: int) : int = phgCts.Packed.[idx].Discharge
 
 // =========================================================================
 // Vectorized PhgBitset & PhgSimdScan Primitives (64-bit word-packed, 4-wide SIMD)
