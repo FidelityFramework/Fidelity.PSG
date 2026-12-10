@@ -1319,14 +1319,15 @@ prove sym_core_soa_regions_in_bounds =
         && (int SymRegion.SigElemBase) + SYM_SIG_ELEM_CAP * 4 <= (int SymRegion.HashConstBase)
     )
 
-[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
 type SymConstSoA =
     { NameOff: View<int>
       NameLen: View<int>
       Val: View<int>
       Ty: View<int> }
+    invariant (NameLen.Length = NameOff.Length && Val.Length = NameOff.Length && Ty.Length = NameOff.Length && View.disjoint NameOff NameLen && View.disjoint NameOff Val && View.disjoint NameOff Ty && View.disjoint NameLen Val && View.disjoint NameLen Ty && View.disjoint Val Ty)
 
-[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
 type SymFnSoA =
     { NameOff: View<int>
       NameLen: View<int>
@@ -1336,8 +1337,9 @@ type SymFnSoA =
       RetTy: View<int>
       Flags: View<int>
       Aux: View<int> }
+    invariant (NameLen.Length = NameOff.Length && DeclNode.Length = NameOff.Length && ParamStart.Length = NameOff.Length && ParamCnt.Length = NameOff.Length && RetTy.Length = NameOff.Length && Flags.Length = NameOff.Length && Aux.Length = NameOff.Length)
 
-[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
 type SymLocSoA =
     { NameOff: View<int>
       NameLen: View<int>
@@ -1345,13 +1347,15 @@ type SymLocSoA =
       SlotInfo: View<int>
       Kind: View<int>
       AuxVal: View<int> }
+    invariant (NameLen.Length = NameOff.Length && Ty.Length = NameOff.Length && SlotInfo.Length = NameOff.Length && Kind.Length = NameOff.Length && AuxVal.Length = NameOff.Length)
 
-[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
 type SymStrSoA =
     { Off: View<int>
       Len: View<int> }
+    invariant (Len.Length = Off.Length && View.disjoint Off Len)
 
-[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
 type SymRecSoA =
     { NameOff: View<int>
       NameLen: View<int>
@@ -1359,15 +1363,17 @@ type SymRecSoA =
       FldCnt: View<int>
       DeclNode: View<int>
       OwnerMod: View<int> }
+    invariant (NameLen.Length = NameOff.Length && FldStart.Length = NameOff.Length && FldCnt.Length = NameOff.Length && DeclNode.Length = NameOff.Length && OwnerMod.Length = NameOff.Length)
 
-[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
 type SymRecFldSoA =
     { NameOff: View<int>
       NameLen: View<int>
       Ty: View<int>
       Flags: View<int> }
+    invariant (NameLen.Length = NameOff.Length && Ty.Length = NameOff.Length && Flags.Length = NameOff.Length && View.disjoint NameOff NameLen && View.disjoint NameOff Ty && View.disjoint NameOff Flags && View.disjoint NameLen Ty && View.disjoint NameLen Flags && View.disjoint Ty Flags)
 
-[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
 type SymDuSoA =
     { NameOff: View<int>
       NameLen: View<int>
@@ -1375,8 +1381,9 @@ type SymDuSoA =
       CaseCnt: View<int>
       DeclNode: View<int>
       OwnerMod: View<int> }
+    invariant (NameLen.Length = NameOff.Length && CaseStart.Length = NameOff.Length && CaseCnt.Length = NameOff.Length && DeclNode.Length = NameOff.Length && OwnerMod.Length = NameOff.Length)
 
-[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
 type SymDuCaseSoA =
     { NameOff: View<int>
       NameLen: View<int>
@@ -1386,8 +1393,9 @@ type SymDuCaseSoA =
       P0: View<int>
       P1: View<int>
       P2: View<int> }
+    invariant (NameLen.Length = NameOff.Length && DuId.Length = NameOff.Length && Tag.Length = NameOff.Length && PayCnt.Length = NameOff.Length && P0.Length = NameOff.Length && P1.Length = NameOff.Length && P2.Length = NameOff.Length)
 
-[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
 type SymTupSoA =
     { Arity: View<int>
       E0: View<int>
@@ -1397,13 +1405,15 @@ type SymTupSoA =
       ExOff: View<int>
       Aux0: View<int>
       Kind: View<int> }
+    invariant (E0.Length = Arity.Length && E1.Length = Arity.Length && E2.Length = Arity.Length && E3.Length = Arity.Length && ExOff.Length = Arity.Length && Aux0.Length = Arity.Length && Kind.Length = Arity.Length)
 
-[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
 type SymResSoA =
     { OkTy: View<int>
       ErrTy: View<int> }
+    invariant (ErrTy.Length = OkTy.Length && View.disjoint OkTy ErrTy)
 
-[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
 type SymFnSigSoA =
     { ParamCnt: View<int>
       RetTy: View<int>
@@ -1413,8 +1423,9 @@ type SymFnSigSoA =
       P2: View<int>
       P3: View<int>
       Aux: View<int> }
+    invariant (RetTy.Length = ParamCnt.Length && Flags.Length = ParamCnt.Length && P0.Length = ParamCnt.Length && P1.Length = ParamCnt.Length && P2.Length = ParamCnt.Length && P3.Length = ParamCnt.Length && Aux.Length = ParamCnt.Length)
 
-[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
 type SymModSoA =
     { NameOff: View<int>
       NameLen: View<int>
@@ -1422,13 +1433,15 @@ type SymModSoA =
       C3: View<int>
       C4: View<int>
       C5: View<int> }
+    invariant (NameLen.Length = NameOff.Length && C2.Length = NameOff.Length && C3.Length = NameOff.Length && C4.Length = NameOff.Length && C5.Length = NameOff.Length)
 
-[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
 type SymSigElemSoA =
     { SigIdx: View<int>
       C1: View<int>
       C2: View<int>
       C3: View<int> }
+    invariant (C1.Length = SigIdx.Length && C2.Length = SigIdx.Length && C3.Length = SigIdx.Length && View.disjoint SigIdx C1 && View.disjoint SigIdx C2 && View.disjoint SigIdx C3 && View.disjoint C1 C2 && View.disjoint C1 C3 && View.disjoint C2 C3)
 
 let symConstSoaOfSym (sym: int array) : SymConstSoA =
     if sym.Length >= SYM_CAP then
@@ -1601,96 +1614,141 @@ let symSigElemSoaOfSym (sym: int array) : SymSigElemSoA =
         let a = Arena.create (4 * 8 + 16)
         { SigIdx = Arena.alloc a 1; C1 = Arena.alloc a 1; C2 = Arena.alloc a 1; C3 = Arena.alloc a 1 }
 
-[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
-type SymDiagSoA = { Off: View<int>; Len: View<int>; CodeId: View<int>; Aux: View<int> }
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
+type SymDiagSoA =
+    { Off: View<int>; Len: View<int>; CodeId: View<int>; Aux: View<int> }
+    invariant (Len.Length = Off.Length && CodeId.Length = Off.Length && Aux.Length = Off.Length && View.disjoint Off Len && View.disjoint Off CodeId && View.disjoint Off Aux && View.disjoint Len CodeId && View.disjoint Len Aux && View.disjoint CodeId Aux)
 
-[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
-type SymCapSoA = { Off: View<int>; Len: View<int>; Ty: View<int>; Flags: View<int> }
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
+type SymCapSoA =
+    { Off: View<int>; Len: View<int>; Ty: View<int>; Flags: View<int> }
+    invariant (Len.Length = Off.Length && Ty.Length = Off.Length && Flags.Length = Off.Length && View.disjoint Off Len && View.disjoint Off Ty && View.disjoint Off Flags && View.disjoint Len Ty && View.disjoint Len Flags && View.disjoint Ty Flags)
 
-[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
-type SymLamMetaSoA = { CapStart: View<int>; CapCnt: View<int>; Flags: View<int>; OwnerLetN: View<int> }
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
+type SymLamMetaSoA =
+    { CapStart: View<int>; CapCnt: View<int>; Flags: View<int>; OwnerLetN: View<int> }
+    invariant (CapCnt.Length = CapStart.Length && Flags.Length = CapStart.Length && OwnerLetN.Length = CapStart.Length && View.disjoint CapStart CapCnt && View.disjoint CapStart Flags && View.disjoint CapStart OwnerLetN && View.disjoint CapCnt Flags && View.disjoint CapCnt OwnerLetN && View.disjoint Flags OwnerLetN)
 
-[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
 type SymGTypeSoA =
     { NameOff: View<int>; NameLen: View<int>; Kind: View<int>; DeclNode: View<int>
       TpStart: View<int>; TpCnt: View<int>; OwnerMod: View<int>; NameHash: View<int> }
+    invariant (NameLen.Length = NameOff.Length && Kind.Length = NameOff.Length && DeclNode.Length = NameOff.Length && TpStart.Length = NameOff.Length && TpCnt.Length = NameOff.Length && OwnerMod.Length = NameOff.Length && NameHash.Length = NameOff.Length)
 
-[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
-type SymTParamSoA = { Off: View<int>; Len: View<int> }
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
+type SymTParamSoA =
+    { Off: View<int>; Len: View<int> }
+    invariant (Len.Length = Off.Length && View.disjoint Off Len)
 
-[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
 type SymMonoTypeSoA =
     { KindAndTid: View<int>; ArgCnt: View<int>; A0: View<int>; A1: View<int>; A2: View<int>; ConcreteId: View<int> }
+    invariant (ArgCnt.Length = KindAndTid.Length && A0.Length = KindAndTid.Length && A1.Length = KindAndTid.Length && A2.Length = KindAndTid.Length && ConcreteId.Length = KindAndTid.Length)
 
-[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
-type SymTSubSoA = { Off: View<int>; Len: View<int>; ConcreteTy: View<int> }
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
+type SymTSubSoA =
+    { Off: View<int>; Len: View<int>; ConcreteTy: View<int> }
+    invariant (Len.Length = Off.Length && ConcreteTy.Length = Off.Length && View.disjoint Off Len && View.disjoint Off ConcreteTy && View.disjoint Len ConcreteTy)
 
-[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
 type SymMonoFnSoA =
     { TemplateFi: View<int>; ArgCnt: View<int>; A0: View<int>; A1: View<int>
       A2: View<int>; A3: View<int>; ConcreteFi: View<int>; Flags: View<int> }
+    invariant (ArgCnt.Length = TemplateFi.Length && A0.Length = TemplateFi.Length && A1.Length = TemplateFi.Length && A2.Length = TemplateFi.Length && A3.Length = TemplateFi.Length && ConcreteFi.Length = TemplateFi.Length && Flags.Length = TemplateFi.Length)
 
-[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
-type SymMatchPlanSoA = { Kind: View<int>; MinTag: View<int>; Mask: View<int>; Aux: View<int> }
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
+type SymMatchPlanSoA =
+    { Kind: View<int>; MinTag: View<int>; Mask: View<int>; Aux: View<int> }
+    invariant (MinTag.Length = Kind.Length && Mask.Length = Kind.Length && Aux.Length = Kind.Length && View.disjoint Kind MinTag && View.disjoint Kind Mask && View.disjoint Kind Aux && View.disjoint MinTag Mask && View.disjoint MinTag Aux && View.disjoint Mask Aux)
 
-[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
 type SymEnumSoA =
     { NameOff: View<int>; NameLen: View<int>; CaseStart: View<int>; CaseCnt: View<int>
       MinVal: View<int>; MaxVal: View<int>; MetaWord: View<int>; DeclNode: View<int> }
+    invariant (NameLen.Length = NameOff.Length && CaseStart.Length = NameOff.Length && CaseCnt.Length = NameOff.Length && MinVal.Length = NameOff.Length && MaxVal.Length = NameOff.Length && MetaWord.Length = NameOff.Length && DeclNode.Length = NameOff.Length)
 
-[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
-type SymEnumCaseSoA = { NameOff: View<int>; NameLen: View<int>; EnumId: View<int>; ConstVal: View<int> }
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
+type SymEnumCaseSoA =
+    { NameOff: View<int>; NameLen: View<int>; EnumId: View<int>; ConstVal: View<int> }
+    invariant (NameLen.Length = NameOff.Length && EnumId.Length = NameOff.Length && ConstVal.Length = NameOff.Length && View.disjoint NameOff NameLen && View.disjoint NameOff EnumId && View.disjoint NameOff ConstVal && View.disjoint NameLen EnumId && View.disjoint NameLen ConstVal && View.disjoint EnumId ConstVal)
 
-[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
 type SymRfnSoA =
     { FnTyId: View<int>; PNameTok0: View<int>; PNameTok1: View<int>; ReqPredN: View<int>
       EnsPredN: View<int>; EnsRetTok: View<int>; RfnNode: View<int>; Flags: View<int> }
+    invariant (PNameTok0.Length = FnTyId.Length && PNameTok1.Length = FnTyId.Length && ReqPredN.Length = FnTyId.Length && EnsPredN.Length = FnTyId.Length && EnsRetTok.Length = FnTyId.Length && RfnNode.Length = FnTyId.Length && Flags.Length = FnTyId.Length)
 
-[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
-type SymCeOpSoA = { OwnerModId: View<int>; OpKind: View<int>; FnId: View<int>; CustomNameTok: View<int> }
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
+type SymCeOpSoA =
+    { OwnerModId: View<int>; OpKind: View<int>; FnId: View<int>; CustomNameTok: View<int> }
+    invariant (OpKind.Length = OwnerModId.Length && FnId.Length = OwnerModId.Length && CustomNameTok.Length = OwnerModId.Length && View.disjoint OwnerModId OpKind && View.disjoint OwnerModId FnId && View.disjoint OwnerModId CustomNameTok && View.disjoint OpKind FnId && View.disjoint OpKind CustomNameTok && View.disjoint FnId CustomNameTok)
 
-[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
 type SymCeSeqSoA =
     { VarTok: View<int>; LoN: View<int>; HiN: View<int>; CondN: View<int>
       YieldN: View<int>; C5: View<int>; C6: View<int>; C7: View<int> }
+    invariant (LoN.Length = VarTok.Length && HiN.Length = VarTok.Length && CondN.Length = VarTok.Length && YieldN.Length = VarTok.Length && C5.Length = VarTok.Length && C6.Length = VarTok.Length && C7.Length = VarTok.Length)
 
-[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
-type SymCeExtSoA = { ExtModId: View<int>; TargetModId: View<int> }
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
+type SymCeExtSoA =
+    { ExtModId: View<int>; TargetModId: View<int> }
+    invariant (TargetModId.Length = ExtModId.Length && View.disjoint ExtModId TargetModId)
 
-[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
-type SymCeOpenSoA = { ModId: View<int>; OpenOff: View<int>; ScopeEndOff: View<int>; Aux: View<int> }
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
+type SymCeOpenSoA =
+    { ModId: View<int>; OpenOff: View<int>; ScopeEndOff: View<int>; Aux: View<int> }
+    invariant (OpenOff.Length = ModId.Length && ScopeEndOff.Length = ModId.Length && Aux.Length = ModId.Length && View.disjoint ModId OpenOff && View.disjoint ModId ScopeEndOff && View.disjoint ModId Aux && View.disjoint OpenOff ScopeEndOff && View.disjoint OpenOff Aux && View.disjoint ScopeEndOff Aux)
 
-[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
 type SymDocAttrSoA =
     { ItemKind: View<int>; ItemId: View<int>; DocFlags: View<int>
       DocGroupTok: View<int>; LifeMsgTok: View<int>; MustUseMsgTok: View<int> }
+    invariant (ItemId.Length = ItemKind.Length && DocFlags.Length = ItemKind.Length && DocGroupTok.Length = ItemKind.Length && LifeMsgTok.Length = ItemKind.Length && MustUseMsgTok.Length = ItemKind.Length)
 
-[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
-type SymRecLayoutSoA = { LayoutKind: View<int>; AlignAndMeta: View<int>; TotalBits: View<int>; CarrierBits: View<int> }
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
+type SymRecLayoutSoA =
+    { LayoutKind: View<int>; AlignAndMeta: View<int>; TotalBits: View<int>; CarrierBits: View<int> }
+    invariant (AlignAndMeta.Length = LayoutKind.Length && TotalBits.Length = LayoutKind.Length && CarrierBits.Length = LayoutKind.Length && View.disjoint LayoutKind AlignAndMeta && View.disjoint LayoutKind TotalBits && View.disjoint LayoutKind CarrierBits && View.disjoint AlignAndMeta TotalBits && View.disjoint AlignAndMeta CarrierBits && View.disjoint TotalBits CarrierBits)
 
-[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
-type SymRecBitFldSoA = { BitOff: View<int>; BitWidth: View<int>; Bias: View<int>; Flags: View<int> }
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
+type SymRecBitFldSoA =
+    { BitOff: View<int>; BitWidth: View<int>; Bias: View<int>; Flags: View<int> }
+    invariant (BitWidth.Length = BitOff.Length && Bias.Length = BitOff.Length && Flags.Length = BitOff.Length && View.disjoint BitOff BitWidth && View.disjoint BitOff Bias && View.disjoint BitOff Flags && View.disjoint BitWidth Bias && View.disjoint BitWidth Flags && View.disjoint Bias Flags)
 
-[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
-type SymAbbrevSoA = { C0: View<int>; C1: View<int>; C2: View<int>; C3: View<int>; C4: View<int>; C5: View<int>; C6: View<int>; C7: View<int> }
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
+type SymAbbrevSoA =
+    { C0: View<int>; C1: View<int>; C2: View<int>; C3: View<int>; C4: View<int>; C5: View<int>; C6: View<int>; C7: View<int> }
+    invariant (C1.Length = C0.Length && C2.Length = C0.Length && C3.Length = C0.Length && C4.Length = C0.Length && C5.Length = C0.Length && C6.Length = C0.Length && C7.Length = C0.Length)
 
-[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
-type SymCsConstrSoA = { C0: View<int>; C1: View<int>; C2: View<int>; C3: View<int>; C4: View<int>; C5: View<int>; C6: View<int>; C7: View<int> }
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
+type SymCsConstrSoA =
+    { C0: View<int>; C1: View<int>; C2: View<int>; C3: View<int>; C4: View<int>; C5: View<int>; C6: View<int>; C7: View<int> }
+    invariant (C1.Length = C0.Length && C2.Length = C0.Length && C3.Length = C0.Length && C4.Length = C0.Length && C5.Length = C0.Length && C6.Length = C0.Length && C7.Length = C0.Length)
 
-[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
-type SymCsMemSoA = { C0: View<int>; C1: View<int>; C2: View<int>; C3: View<int> }
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
+type SymCsMemSoA =
+    { C0: View<int>; C1: View<int>; C2: View<int>; C3: View<int> }
+    invariant (C1.Length = C0.Length && C2.Length = C0.Length && C3.Length = C0.Length && View.disjoint C0 C1 && View.disjoint C0 C2 && View.disjoint C0 C3 && View.disjoint C1 C2 && View.disjoint C1 C3 && View.disjoint C2 C3)
 
-[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
-type SymCsLawSoA = { C0: View<int>; C1: View<int>; C2: View<int>; C3: View<int> }
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
+type SymCsLawSoA =
+    { C0: View<int>; C1: View<int>; C2: View<int>; C3: View<int> }
+    invariant (C1.Length = C0.Length && C2.Length = C0.Length && C3.Length = C0.Length && View.disjoint C0 C1 && View.disjoint C0 C2 && View.disjoint C0 C3 && View.disjoint C1 C2 && View.disjoint C1 C3 && View.disjoint C2 C3)
 
-[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
-type SymFnCsMapSoA = { C0: View<int>; C1: View<int> }
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
+type SymFnCsMapSoA =
+    { C0: View<int>; C1: View<int> }
+    invariant (C1.Length = C0.Length && View.disjoint C0 C1)
 
-[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
-type SymCsAblawHeadSoA = { C0: View<int>; C1: View<int>; C2: View<int>; C3: View<int>; C4: View<int>; C5: View<int> }
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
+type SymCsAblawHeadSoA =
+    { C0: View<int>; C1: View<int>; C2: View<int>; C3: View<int>; C4: View<int>; C5: View<int> }
+    invariant (C1.Length = C0.Length && C2.Length = C0.Length && C3.Length = C0.Length && C4.Length = C0.Length && C5.Length = C0.Length)
 
-[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
-type SymCsAblawTailSoA = { C6: View<int>; C7: View<int>; C8: View<int>; C9: View<int> }
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
+type SymCsAblawTailSoA =
+    { C6: View<int>; C7: View<int>; C8: View<int>; C9: View<int> }
+    invariant (C7.Length = C6.Length && C8.Length = C6.Length && C9.Length = C6.Length && View.disjoint C6 C7 && View.disjoint C6 C8 && View.disjoint C6 C9 && View.disjoint C7 C8 && View.disjoint C7 C9 && View.disjoint C8 C9)
 
 [<Struct>]
 type SymCsAblawSoA = { Head: SymCsAblawHeadSoA; Tail: SymCsAblawTailSoA }
@@ -3281,7 +3339,7 @@ let nodeIndex (x: int) : NodeIndex =
 let smallCount (x: int) : SmallCount =
     if x >= -32768 && x <= 32767 then { N = x } else { N = 0 }
 
-[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
 type AstSoA =
     { Kind: View<NodeKind>
       F1: View<NodeIndex>
@@ -3291,18 +3349,20 @@ type AstSoA =
       F5: View<int>
       Ty: View<NodeIndex>
       Aux: View<int> }
+    invariant (F1.Length = Kind.Length && F2.Length = Kind.Length && F3.Length = Kind.Length && F4.Length = Kind.Length && F5.Length = Kind.Length && Ty.Length = Kind.Length && Aux.Length = Kind.Length)
 
 let astSoaCreate (cap: int) : AstSoA =
     let n = if cap > 0 then cap else 1
     let a = Arena.create ((n + 8) * 5 + 32)
-    { Kind = Arena.alloc a n
-      F1 = Arena.alloc a n
-      F2 = Arena.alloc a n
-      F3 = Arena.alloc a n
-      F4 = Arena.alloc a n
-      F5 = Arena.alloc a n
-      Ty = Arena.alloc a n
-      Aux = Arena.alloc a n }
+    let c0 : View<NodeKind> = Arena.alloc a n
+    let c1 : View<NodeIndex> = Arena.alloc a n
+    let c2 : View<NodeIndex> = Arena.alloc a n
+    let c3 : View<NodeIndex> = Arena.alloc a n
+    let c4 : View<NodeIndex> = Arena.alloc a n
+    let c5 : View<int> = Arena.alloc a n
+    let c6 : View<NodeIndex> = Arena.alloc a n
+    let c7 : View<int> = Arena.alloc a n
+    { Kind = c0; F1 = c1; F2 = c2; F3 = c3; F4 = c4; F5 = c5; Ty = c6; Aux = c7 }
 
 let astSetSlot (ast: AstSoA) (nid: int) (slot: int) (v: int) : unit =
     if nid >= 0 && nid < ast.Kind.Length then
@@ -3317,27 +3377,31 @@ let astSetSlot (ast: AstSoA) (nid: int) (slot: int) (v: int) : unit =
         | 7 -> ast.Aux.[nid] <- v
         | _ -> ()
 
-[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
 type FileSpanSoA =
     { Start: View<SourceOffset>
       End: View<SourceOffset> }
+    invariant (End.Length = Start.Length && View.disjoint Start End)
 
 let fileSpanSoaCreate (cap: int) : FileSpanSoA =
     let n = if cap > 0 then cap else 1
     let a = Arena.create (n + 24)
-    { Start = Arena.alloc a n
-      End = Arena.alloc a n }
+    let c0 : View<SourceOffset> = Arena.alloc a n
+    let c1 : View<SourceOffset> = Arena.alloc a n
+    { Start = c0; End = c1 }
 
-[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
 type SegSpanSoA =
     { Start: View<SourceOffset>
       Len: View<SourceOffset> }
+    invariant (Len.Length = Start.Length && View.disjoint Start Len)
 
 let segSpanSoaCreate (cap: int) : SegSpanSoA =
     let n = if cap > 0 then cap else 1
     let a = Arena.create (n + 24)
-    { Start = Arena.alloc a n
-      Len = Arena.alloc a n }
+    let c0 : View<SourceOffset> = Arena.alloc a n
+    let c1 : View<SourceOffset> = Arena.alloc a n
+    { Start = c0; Len = c1 }
 
 let [<Literal>] TOK_COLS = 4
 let [<Literal>] TOK_COL_MASK = 65535
@@ -3349,20 +3413,22 @@ type TokMetaPacked = {
     Col       : int
 } invariant (0 <= Col && Col <= TOK_COL_MASK)
 
-[<Struct; StructOfArrays(Layout = SoALayout.CacheLine)>]
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
 type TokenSoA =
     { Kind: View<TokenKind>
       Start: View<SourceOffset>
       Len: View<SourceOffset>
       Meta: View<TokMetaPacked> }
+    invariant (Start.Length = Kind.Length && Len.Length = Kind.Length && Meta.Length = Kind.Length && View.disjoint Kind Start && View.disjoint Kind Len && View.disjoint Kind Meta && View.disjoint Start Len && View.disjoint Start Meta && View.disjoint Len Meta)
 
 let tokenSoaCreate (cap: int) : TokenSoA =
     let n = if cap > 0 then cap else 1
     let a = Arena.create ((n + 8) * 2 + 32)
-    { Kind = Arena.alloc a n
-      Start = Arena.alloc a n
-      Len = Arena.alloc a n
-      Meta = Arena.alloc a n }
+    let c0 : View<TokenKind> = Arena.alloc a n
+    let c1 : View<SourceOffset> = Arena.alloc a n
+    let c2 : View<SourceOffset> = Arena.alloc a n
+    let c3 : View<TokMetaPacked> = Arena.alloc a n
+    { Kind = c0; Start = c1; Len = c2; Meta = c3 }
 
 let tokEqLit (src: int array) (tok: TokenSoA) (ti: int) (lit: string) : bool =
     let s = tok.Start.[ti].Pos
