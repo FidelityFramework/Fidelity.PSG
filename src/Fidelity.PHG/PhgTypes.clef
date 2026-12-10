@@ -494,6 +494,10 @@ type TcFlagSlot =
     | CeSiteOff = 5
     | TargetIsFpga = 6
     | EmergencySkipProofs = 7
+    | AuditProofs = 8
+    | AuditPassed = 9
+    | AuditFailed = 10
+    | FoldMask = 11
 
 type AstSlot =
     | Kind = 0
