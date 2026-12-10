@@ -3466,11 +3466,15 @@ let findRecField (src: int array) (sym: SymStore) (recId: int) (ns: int) (nl: in
     let ro = recId
     let fStart = _sRec.FldStart.[ro]
     let fCnt = _sRec.FldCnt.[ro]
+    let firstB = if nl > 0 && ns >= 0 && ns < src.Length then src.[ns] else -1
     let mutable i = 0
     let mutable found = -1
     while i < fCnt && found < 0 do
         let fo = fStart + i
-        if bytesEq src _sRecFld.NameOff.[fo] _sRecFld.NameLen.[fo] src ns nl then found <- i
+        if _sRecFld.NameLen.[fo] = nl then
+            let fOff = _sRecFld.NameOff.[fo]
+            if nl = 0 || (fOff >= 0 && fOff < src.Length && src.[fOff] = firstB && bytesEq src fOff nl src ns nl) then
+                found <- i
         i <- i + 1
     found
 
@@ -3485,9 +3489,13 @@ let findLocal (src: int array) (sym: SymStore) (st: int array) (ns: int) (nl: in
             if _sLoc.NameLen.[o] = 0 && _sLoc.NameOff.[o] = ns then found <- i
             i <- i - 1
     else
+        let firstB = if nl > 0 && ns >= 0 && ns < src.Length then src.[ns] else -1
         while i >= floor && found < 0 do
             let o = i
-            if not (_sLoc.NameLen.[o] = 0 && _sLoc.NameOff.[o] <= -2) && bytesEq src _sLoc.NameOff.[o] _sLoc.NameLen.[o] src ns nl then found <- i
+            if _sLoc.NameLen.[o] = nl then
+                let lOff = _sLoc.NameOff.[o]
+                if not (nl = 0 && lOff <= -2) && (nl = 0 || (lOff >= 0 && lOff < src.Length && src.[lOff] = firstB && bytesEq src lOff nl src ns nl)) then
+                    found <- i
             i <- i - 1
     found
 
