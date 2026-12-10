@@ -1,4 +1,4 @@
-module ClefCompiler.PhgStore
+module Fidelity.PHG.PhgStore
 
 // =========================================================================
 // Pure-NTU SoA PHG Revision, Obligations, Contracts & FPHGIDX4 v2 Codec

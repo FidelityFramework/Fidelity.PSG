@@ -11,7 +11,7 @@ Immutable published Program HyperGraph (Fidelity.PHG) data contract, Struct-of-A
 ## Build & Verify
 
 ```powershell
-dotnet build src/Fidelity.PHG/Fidelity.PHG.fsproj
+clef compile src/Fidelity.PHG/Fidelity.PHG.fidproj --check-only
 & ..\clef-lang-spec\build.ps1 runners run --name extraction-drift-gate
-& ..\clef-lang-spec\build.ps1 runners run --name clef-arena-diff-fuzzer
+& ..\clef-lang-spec\build.ps1 runners run --name alex-boundary-gate
 ```

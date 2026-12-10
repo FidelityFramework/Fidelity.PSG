@@ -1,10 +1,10 @@
-module ClefCompiler.PhgIrContract
+module Fidelity.PHG.PhgIrContract
 
 // =========================================================================
 // Immutable PHG Settled SoA IR Contract (`PHG001`-`PHG003`, `ALEX001`-`ALEX003`)
 // Pure read-only SoA constants, type/node/call/symbol table layout, and
-// zero-dependency byte-buffer emitters shared between producers (ClefArena,
-// ClefCompilerService) and consumers (Alex / Fidelity.PHG.Mlir).
+// zero-dependency byte-buffer emitters shared between producers (`Clef.Arena`,
+// `Clef.Compiler.Service`) and consumers (`Alex`).
 // =========================================================================
 
 // State vector slots (`st: int array`, length 64) are strongly typed via `enum StateSlot` + proved `stSlotIdx`.
