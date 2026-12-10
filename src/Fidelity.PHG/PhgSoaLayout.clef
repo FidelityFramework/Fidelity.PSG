@@ -1,0 +1,1147 @@
+module Fidelity.PHG.PhgSoaLayout
+open Fidelity.PHG.PhgTypes
+open Fidelity.PHG.PhgCompilerSlots
+
+// =========================================================================
+// Struct-of-Arrays (SoA) PHG, Symbol, Token, AST & Side-Store Layouts
+// (StructOfArrays, View.disjoint invariants & Arena constructors)
+// =========================================================================
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
+type SymConstSoA =
+    { NameOff: View<int>
+      NameLen: View<int>
+      Val: View<int>
+      Ty: View<int> }
+    invariant (NameLen.Length = NameOff.Length && Val.Length = NameOff.Length && Ty.Length = NameOff.Length && View.disjoint NameOff NameLen && View.disjoint NameOff Val && View.disjoint NameOff Ty && View.disjoint NameLen Val && View.disjoint NameLen Ty && View.disjoint Val Ty)
+
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
+type SymFnSoA =
+    { NameOff: View<int>
+      NameLen: View<int>
+      DeclNode: View<int>
+      ParamStart: View<int>
+      ParamCnt: View<int>
+      RetTy: View<int>
+      Flags: View<int>
+      Aux: View<int> }
+    invariant (NameLen.Length = NameOff.Length && DeclNode.Length = NameOff.Length && ParamStart.Length = NameOff.Length && ParamCnt.Length = NameOff.Length && RetTy.Length = NameOff.Length && Flags.Length = NameOff.Length && Aux.Length = NameOff.Length)
+
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
+type SymLocSoA =
+    { NameOff: View<int>
+      NameLen: View<int>
+      Ty: View<int>
+      SlotInfo: View<int>
+      Kind: View<int>
+      AuxVal: View<int> }
+    invariant (NameLen.Length = NameOff.Length && Ty.Length = NameOff.Length && SlotInfo.Length = NameOff.Length && Kind.Length = NameOff.Length && AuxVal.Length = NameOff.Length)
+
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
+type SymStrSoA =
+    { Off: View<int>
+      Len: View<int> }
+    invariant (Len.Length = Off.Length && View.disjoint Off Len)
+
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
+type SymRecSoA =
+    { NameOff: View<int>
+      NameLen: View<int>
+      FldStart: View<int>
+      FldCnt: View<int>
+      DeclNode: View<int>
+      OwnerMod: View<int> }
+    invariant (NameLen.Length = NameOff.Length && FldStart.Length = NameOff.Length && FldCnt.Length = NameOff.Length && DeclNode.Length = NameOff.Length && OwnerMod.Length = NameOff.Length)
+
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
+type SymRecFldSoA =
+    { NameOff: View<int>
+      NameLen: View<int>
+      Ty: View<int>
+      Flags: View<int> }
+    invariant (NameLen.Length = NameOff.Length && Ty.Length = NameOff.Length && Flags.Length = NameOff.Length && View.disjoint NameOff NameLen && View.disjoint NameOff Ty && View.disjoint NameOff Flags && View.disjoint NameLen Ty && View.disjoint NameLen Flags && View.disjoint Ty Flags)
+
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
+type SymDuSoA =
+    { NameOff: View<int>
+      NameLen: View<int>
+      CaseStart: View<int>
+      CaseCnt: View<int>
+      DeclNode: View<int>
+      OwnerMod: View<int> }
+    invariant (NameLen.Length = NameOff.Length && CaseStart.Length = NameOff.Length && CaseCnt.Length = NameOff.Length && DeclNode.Length = NameOff.Length && OwnerMod.Length = NameOff.Length)
+
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
+type SymDuCaseSoA =
+    { NameOff: View<int>
+      NameLen: View<int>
+      DuId: View<int>
+      Tag: View<int>
+      PayCnt: View<int>
+      P0: View<int>
+      P1: View<int>
+      P2: View<int> }
+    invariant (NameLen.Length = NameOff.Length && DuId.Length = NameOff.Length && Tag.Length = NameOff.Length && PayCnt.Length = NameOff.Length && P0.Length = NameOff.Length && P1.Length = NameOff.Length && P2.Length = NameOff.Length)
+
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
+type SymTupSoA =
+    { Arity: View<int>
+      E0: View<int>
+      E1: View<int>
+      E2: View<int>
+      E3: View<int>
+      ExOff: View<int>
+      Aux0: View<int>
+      Kind: View<int> }
+    invariant (E0.Length = Arity.Length && E1.Length = Arity.Length && E2.Length = Arity.Length && E3.Length = Arity.Length && ExOff.Length = Arity.Length && Aux0.Length = Arity.Length && Kind.Length = Arity.Length)
+
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
+type SymResSoA =
+    { OkTy: View<int>
+      ErrTy: View<int> }
+    invariant (ErrTy.Length = OkTy.Length && View.disjoint OkTy ErrTy)
+
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
+type SymFnSigSoA =
+    { ParamCnt: View<int>
+      RetTy: View<int>
+      Flags: View<int>
+      P0: View<int>
+      P1: View<int>
+      P2: View<int>
+      P3: View<int>
+      Aux: View<int> }
+    invariant (RetTy.Length = ParamCnt.Length && Flags.Length = ParamCnt.Length && P0.Length = ParamCnt.Length && P1.Length = ParamCnt.Length && P2.Length = ParamCnt.Length && P3.Length = ParamCnt.Length && Aux.Length = ParamCnt.Length)
+
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
+type SymModSoA =
+    { NameOff: View<int>
+      NameLen: View<int>
+      C2: View<int>
+      C3: View<int>
+      C4: View<int>
+      C5: View<int> }
+    invariant (NameLen.Length = NameOff.Length && C2.Length = NameOff.Length && C3.Length = NameOff.Length && C4.Length = NameOff.Length && C5.Length = NameOff.Length)
+
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
+type SymSigElemSoA =
+    { SigIdx: View<int>
+      C1: View<int>
+      C2: View<int>
+      C3: View<int> }
+    invariant (C1.Length = SigIdx.Length && C2.Length = SigIdx.Length && C3.Length = SigIdx.Length && View.disjoint SigIdx C1 && View.disjoint SigIdx C2 && View.disjoint SigIdx C3 && View.disjoint C1 C2 && View.disjoint C1 C3 && View.disjoint C2 C3)
+
+let symConstSoaOfSym (sym: int array) : SymConstSoA =
+    if sym.Length >= SYM_CAP then
+        let b = symSlot SymRegion.ConstBase
+        { NameOff = View.slice (b + 0 * SYM_CONST_CAP) (b + 1 * SYM_CONST_CAP - 1) sym
+          NameLen = View.slice (b + 1 * SYM_CONST_CAP) (b + 2 * SYM_CONST_CAP - 1) sym
+          Val     = View.slice (b + 2 * SYM_CONST_CAP) (b + 3 * SYM_CONST_CAP - 1) sym
+          Ty      = View.slice (b + 3 * SYM_CONST_CAP) (b + 4 * SYM_CONST_CAP - 1) sym }
+    else
+        let a = Arena.create (4 * 8 + 16)
+        { NameOff = Arena.alloc a 1; NameLen = Arena.alloc a 1; Val = Arena.alloc a 1; Ty = Arena.alloc a 1 }
+
+let symFnSoaOfSym (sym: int array) : SymFnSoA =
+    if sym.Length >= SYM_CAP then
+        let b = symSlot SymRegion.FnBase
+        { NameOff    = View.slice (b + 0 * SYM_FN_CAP) (b + 1 * SYM_FN_CAP - 1) sym
+          NameLen    = View.slice (b + 1 * SYM_FN_CAP) (b + 2 * SYM_FN_CAP - 1) sym
+          DeclNode   = View.slice (b + 2 * SYM_FN_CAP) (b + 3 * SYM_FN_CAP - 1) sym
+          ParamStart = View.slice (b + 3 * SYM_FN_CAP) (b + 4 * SYM_FN_CAP - 1) sym
+          ParamCnt   = View.slice (b + 4 * SYM_FN_CAP) (b + 5 * SYM_FN_CAP - 1) sym
+          RetTy      = View.slice (b + 5 * SYM_FN_CAP) (b + 6 * SYM_FN_CAP - 1) sym
+          Flags      = View.slice (b + 6 * SYM_FN_CAP) (b + 7 * SYM_FN_CAP - 1) sym
+          Aux        = View.slice (b + 7 * SYM_FN_CAP) (b + 8 * SYM_FN_CAP - 1) sym }
+    else
+        let a = Arena.create (8 * 8 + 16)
+        { NameOff = Arena.alloc a 1; NameLen = Arena.alloc a 1; DeclNode = Arena.alloc a 1; ParamStart = Arena.alloc a 1
+          ParamCnt = Arena.alloc a 1; RetTy = Arena.alloc a 1; Flags = Arena.alloc a 1; Aux = Arena.alloc a 1 }
+
+let symLocSoaOfSym (sym: int array) : SymLocSoA =
+    if sym.Length >= SYM_CAP then
+        let b = symSlot SymRegion.LocBase
+        { NameOff  = View.slice (b + 0 * SYM_LOC_CAP) (b + 1 * SYM_LOC_CAP - 1) sym
+          NameLen  = View.slice (b + 1 * SYM_LOC_CAP) (b + 2 * SYM_LOC_CAP - 1) sym
+          Ty       = View.slice (b + 2 * SYM_LOC_CAP) (b + 3 * SYM_LOC_CAP - 1) sym
+          SlotInfo = View.slice (b + 3 * SYM_LOC_CAP) (b + 4 * SYM_LOC_CAP - 1) sym
+          Kind     = View.slice (b + 4 * SYM_LOC_CAP) (b + 5 * SYM_LOC_CAP - 1) sym
+          AuxVal   = View.slice (b + 5 * SYM_LOC_CAP) (b + 6 * SYM_LOC_CAP - 1) sym }
+    else
+        let a = Arena.create (6 * 8 + 16)
+        { NameOff = Arena.alloc a 1; NameLen = Arena.alloc a 1; Ty = Arena.alloc a 1
+          SlotInfo = Arena.alloc a 1; Kind = Arena.alloc a 1; AuxVal = Arena.alloc a 1 }
+
+let symStrSoaOfSym (sym: int array) : SymStrSoA =
+    if sym.Length >= SYM_CAP then
+        let b = symSlot SymRegion.StrBase
+        { Off = View.slice (b + 0 * SYM_STR_CAP) (b + 1 * SYM_STR_CAP - 1) sym
+          Len = View.slice (b + 1 * SYM_STR_CAP) (b + 2 * SYM_STR_CAP - 1) sym }
+    else
+        let a = Arena.create (2 * 8 + 16)
+        { Off = Arena.alloc a 1; Len = Arena.alloc a 1 }
+
+let symRecSoaOfSym (sym: int array) : SymRecSoA =
+    if sym.Length >= SYM_CAP then
+        let b = symSlot SymRegion.RecBase
+        { NameOff  = View.slice (b + 0 * SYM_REC_CAP) (b + 1 * SYM_REC_CAP - 1) sym
+          NameLen  = View.slice (b + 1 * SYM_REC_CAP) (b + 2 * SYM_REC_CAP - 1) sym
+          FldStart = View.slice (b + 2 * SYM_REC_CAP) (b + 3 * SYM_REC_CAP - 1) sym
+          FldCnt   = View.slice (b + 3 * SYM_REC_CAP) (b + 4 * SYM_REC_CAP - 1) sym
+          DeclNode = View.slice (b + 4 * SYM_REC_CAP) (b + 5 * SYM_REC_CAP - 1) sym
+          OwnerMod = View.slice (b + 5 * SYM_REC_CAP) (b + 6 * SYM_REC_CAP - 1) sym }
+    else
+        let a = Arena.create (6 * 8 + 16)
+        { NameOff = Arena.alloc a 1; NameLen = Arena.alloc a 1; FldStart = Arena.alloc a 1
+          FldCnt = Arena.alloc a 1; DeclNode = Arena.alloc a 1; OwnerMod = Arena.alloc a 1 }
+
+let symRecFldSoaOfSym (sym: int array) : SymRecFldSoA =
+    if sym.Length >= SYM_CAP then
+        let b = symSlot SymRegion.RecFldBase
+        { NameOff = View.slice (b + 0 * SYM_REC_FLD_CAP) (b + 1 * SYM_REC_FLD_CAP - 1) sym
+          NameLen = View.slice (b + 1 * SYM_REC_FLD_CAP) (b + 2 * SYM_REC_FLD_CAP - 1) sym
+          Ty      = View.slice (b + 2 * SYM_REC_FLD_CAP) (b + 3 * SYM_REC_FLD_CAP - 1) sym
+          Flags   = View.slice (b + 3 * SYM_REC_FLD_CAP) (b + 4 * SYM_REC_FLD_CAP - 1) sym }
+    else
+        let a = Arena.create (4 * 8 + 16)
+        { NameOff = Arena.alloc a 1; NameLen = Arena.alloc a 1; Ty = Arena.alloc a 1; Flags = Arena.alloc a 1 }
+
+let symDuSoaOfSym (sym: int array) : SymDuSoA =
+    if sym.Length >= SYM_CAP then
+        let b = symSlot SymRegion.DuBase
+        { NameOff   = View.slice (b + 0 * SYM_DU_CAP) (b + 1 * SYM_DU_CAP - 1) sym
+          NameLen   = View.slice (b + 1 * SYM_DU_CAP) (b + 2 * SYM_DU_CAP - 1) sym
+          CaseStart = View.slice (b + 2 * SYM_DU_CAP) (b + 3 * SYM_DU_CAP - 1) sym
+          CaseCnt   = View.slice (b + 3 * SYM_DU_CAP) (b + 4 * SYM_DU_CAP - 1) sym
+          DeclNode  = View.slice (b + 4 * SYM_DU_CAP) (b + 5 * SYM_DU_CAP - 1) sym
+          OwnerMod  = View.slice (b + 5 * SYM_DU_CAP) (b + 6 * SYM_DU_CAP - 1) sym }
+    else
+        let a = Arena.create (6 * 8 + 16)
+        { NameOff = Arena.alloc a 1; NameLen = Arena.alloc a 1; CaseStart = Arena.alloc a 1
+          CaseCnt = Arena.alloc a 1; DeclNode = Arena.alloc a 1; OwnerMod = Arena.alloc a 1 }
+
+let symDuCaseSoaOfSym (sym: int array) : SymDuCaseSoA =
+    if sym.Length >= SYM_CAP then
+        let b = symSlot SymRegion.DuCaseBase
+        { NameOff = View.slice (b + 0 * SYM_DU_CASE_CAP) (b + 1 * SYM_DU_CASE_CAP - 1) sym
+          NameLen = View.slice (b + 1 * SYM_DU_CASE_CAP) (b + 2 * SYM_DU_CASE_CAP - 1) sym
+          DuId    = View.slice (b + 2 * SYM_DU_CASE_CAP) (b + 3 * SYM_DU_CASE_CAP - 1) sym
+          Tag     = View.slice (b + 3 * SYM_DU_CASE_CAP) (b + 4 * SYM_DU_CASE_CAP - 1) sym
+          PayCnt  = View.slice (b + 4 * SYM_DU_CASE_CAP) (b + 5 * SYM_DU_CASE_CAP - 1) sym
+          P0      = View.slice (b + 5 * SYM_DU_CASE_CAP) (b + 6 * SYM_DU_CASE_CAP - 1) sym
+          P1      = View.slice (b + 6 * SYM_DU_CASE_CAP) (b + 7 * SYM_DU_CASE_CAP - 1) sym
+          P2      = View.slice (b + 7 * SYM_DU_CASE_CAP) (b + 8 * SYM_DU_CASE_CAP - 1) sym }
+    else
+        let a = Arena.create (8 * 8 + 16)
+        { NameOff = Arena.alloc a 1; NameLen = Arena.alloc a 1; DuId = Arena.alloc a 1; Tag = Arena.alloc a 1
+          PayCnt = Arena.alloc a 1; P0 = Arena.alloc a 1; P1 = Arena.alloc a 1; P2 = Arena.alloc a 1 }
+
+let symTupSoaOfSym (sym: int array) : SymTupSoA =
+    if sym.Length >= SYM_CAP then
+        let b = symSlot SymRegion.TupBase
+        { Arity = View.slice (b + 0 * SYM_TUP_CAP) (b + 1 * SYM_TUP_CAP - 1) sym
+          E0    = View.slice (b + 1 * SYM_TUP_CAP) (b + 2 * SYM_TUP_CAP - 1) sym
+          E1    = View.slice (b + 2 * SYM_TUP_CAP) (b + 3 * SYM_TUP_CAP - 1) sym
+          E2    = View.slice (b + 3 * SYM_TUP_CAP) (b + 4 * SYM_TUP_CAP - 1) sym
+          E3    = View.slice (b + 4 * SYM_TUP_CAP) (b + 5 * SYM_TUP_CAP - 1) sym
+          ExOff = View.slice (b + 5 * SYM_TUP_CAP) (b + 6 * SYM_TUP_CAP - 1) sym
+          Aux0  = View.slice (b + 6 * SYM_TUP_CAP) (b + 7 * SYM_TUP_CAP - 1) sym
+          Kind  = View.slice (b + 7 * SYM_TUP_CAP) (b + 8 * SYM_TUP_CAP - 1) sym }
+    else
+        let a = Arena.create (8 * 8 + 16)
+        { Arity = Arena.alloc a 1; E0 = Arena.alloc a 1; E1 = Arena.alloc a 1; E2 = Arena.alloc a 1
+          E3 = Arena.alloc a 1; ExOff = Arena.alloc a 1; Aux0 = Arena.alloc a 1; Kind = Arena.alloc a 1 }
+
+let symResSoaOfSym (sym: int array) : SymResSoA =
+    if sym.Length >= SYM_CAP then
+        let b = symSlot SymRegion.ResBase
+        { OkTy  = View.slice (b + 0 * SYM_RES_CAP) (b + 1 * SYM_RES_CAP - 1) sym
+          ErrTy = View.slice (b + 1 * SYM_RES_CAP) (b + 2 * SYM_RES_CAP - 1) sym }
+    else
+        let a = Arena.create (2 * 8 + 16)
+        { OkTy = Arena.alloc a 1; ErrTy = Arena.alloc a 1 }
+
+let symFnSigSoaOfSym (sym: int array) : SymFnSigSoA =
+    if sym.Length >= SYM_CAP then
+        let b = symSlot SymRegion.FnSigBase
+        { ParamCnt = View.slice (b + 0 * SYM_FNSIG_CAP) (b + 1 * SYM_FNSIG_CAP - 1) sym
+          RetTy    = View.slice (b + 1 * SYM_FNSIG_CAP) (b + 2 * SYM_FNSIG_CAP - 1) sym
+          Flags    = View.slice (b + 2 * SYM_FNSIG_CAP) (b + 3 * SYM_FNSIG_CAP - 1) sym
+          P0       = View.slice (b + 3 * SYM_FNSIG_CAP) (b + 4 * SYM_FNSIG_CAP - 1) sym
+          P1       = View.slice (b + 4 * SYM_FNSIG_CAP) (b + 5 * SYM_FNSIG_CAP - 1) sym
+          P2       = View.slice (b + 5 * SYM_FNSIG_CAP) (b + 6 * SYM_FNSIG_CAP - 1) sym
+          P3       = View.slice (b + 6 * SYM_FNSIG_CAP) (b + 7 * SYM_FNSIG_CAP - 1) sym
+          Aux      = View.slice (b + 7 * SYM_FNSIG_CAP) (b + 8 * SYM_FNSIG_CAP - 1) sym }
+    else
+        let a = Arena.create (8 * 8 + 16)
+        { ParamCnt = Arena.alloc a 1; RetTy = Arena.alloc a 1; Flags = Arena.alloc a 1; P0 = Arena.alloc a 1
+          P1 = Arena.alloc a 1; P2 = Arena.alloc a 1; P3 = Arena.alloc a 1; Aux = Arena.alloc a 1 }
+
+let symModSoaOfSym (sym: int array) : SymModSoA =
+    if sym.Length >= SYM_CAP then
+        let b = symSlot SymRegion.ModBase
+        { NameOff = View.slice (b + 0 * SYM_MOD_CAP) (b + 1 * SYM_MOD_CAP - 1) sym
+          NameLen = View.slice (b + 1 * SYM_MOD_CAP) (b + 2 * SYM_MOD_CAP - 1) sym
+          C2      = View.slice (b + 2 * SYM_MOD_CAP) (b + 3 * SYM_MOD_CAP - 1) sym
+          C3      = View.slice (b + 3 * SYM_MOD_CAP) (b + 4 * SYM_MOD_CAP - 1) sym
+          C4      = View.slice (b + 4 * SYM_MOD_CAP) (b + 5 * SYM_MOD_CAP - 1) sym
+          C5      = View.slice (b + 5 * SYM_MOD_CAP) (b + 6 * SYM_MOD_CAP - 1) sym }
+    else
+        let a = Arena.create (6 * 8 + 16)
+        { NameOff = Arena.alloc a 1; NameLen = Arena.alloc a 1; C2 = Arena.alloc a 1
+          C3 = Arena.alloc a 1; C4 = Arena.alloc a 1; C5 = Arena.alloc a 1 }
+
+let symSigElemSoaOfSym (sym: int array) : SymSigElemSoA =
+    if sym.Length >= SYM_CAP then
+        let b = symSlot SymRegion.SigElemBase
+        { SigIdx = View.slice (b + 0 * SYM_SIG_ELEM_CAP) (b + 1 * SYM_SIG_ELEM_CAP - 1) sym
+          C1     = View.slice (b + 1 * SYM_SIG_ELEM_CAP) (b + 2 * SYM_SIG_ELEM_CAP - 1) sym
+          C2     = View.slice (b + 2 * SYM_SIG_ELEM_CAP) (b + 3 * SYM_SIG_ELEM_CAP - 1) sym
+          C3     = View.slice (b + 3 * SYM_SIG_ELEM_CAP) (b + 4 * SYM_SIG_ELEM_CAP - 1) sym }
+    else
+        let a = Arena.create (4 * 8 + 16)
+        { SigIdx = Arena.alloc a 1; C1 = Arena.alloc a 1; C2 = Arena.alloc a 1; C3 = Arena.alloc a 1 }
+
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
+type SymDiagSoA =
+    { Off: View<int>; Len: View<int>; CodeId: View<int>; Aux: View<int> }
+    invariant (Len.Length = Off.Length && CodeId.Length = Off.Length && Aux.Length = Off.Length && View.disjoint Off Len && View.disjoint Off CodeId && View.disjoint Off Aux && View.disjoint Len CodeId && View.disjoint Len Aux && View.disjoint CodeId Aux)
+
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
+type SymCapSoA =
+    { Off: View<int>; Len: View<int>; Ty: View<int>; Flags: View<int> }
+    invariant (Len.Length = Off.Length && Ty.Length = Off.Length && Flags.Length = Off.Length && View.disjoint Off Len && View.disjoint Off Ty && View.disjoint Off Flags && View.disjoint Len Ty && View.disjoint Len Flags && View.disjoint Ty Flags)
+
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
+type SymLamMetaSoA =
+    { CapStart: View<int>; CapCnt: View<int>; Flags: View<int>; OwnerLetN: View<int> }
+    invariant (CapCnt.Length = CapStart.Length && Flags.Length = CapStart.Length && OwnerLetN.Length = CapStart.Length && View.disjoint CapStart CapCnt && View.disjoint CapStart Flags && View.disjoint CapStart OwnerLetN && View.disjoint CapCnt Flags && View.disjoint CapCnt OwnerLetN && View.disjoint Flags OwnerLetN)
+
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
+type SymGTypeSoA =
+    { NameOff: View<int>; NameLen: View<int>; Kind: View<int>; DeclNode: View<int>
+      TpStart: View<int>; TpCnt: View<int>; OwnerMod: View<int>; NameHash: View<int> }
+    invariant (NameLen.Length = NameOff.Length && Kind.Length = NameOff.Length && DeclNode.Length = NameOff.Length && TpStart.Length = NameOff.Length && TpCnt.Length = NameOff.Length && OwnerMod.Length = NameOff.Length && NameHash.Length = NameOff.Length)
+
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
+type SymTParamSoA =
+    { Off: View<int>; Len: View<int> }
+    invariant (Len.Length = Off.Length && View.disjoint Off Len)
+
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
+type SymMonoTypeSoA =
+    { KindAndTid: View<int>; ArgCnt: View<int>; A0: View<int>; A1: View<int>; A2: View<int>; ConcreteId: View<int> }
+    invariant (ArgCnt.Length = KindAndTid.Length && A0.Length = KindAndTid.Length && A1.Length = KindAndTid.Length && A2.Length = KindAndTid.Length && ConcreteId.Length = KindAndTid.Length)
+
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
+type SymTSubSoA =
+    { Off: View<int>; Len: View<int>; ConcreteTy: View<int> }
+    invariant (Len.Length = Off.Length && ConcreteTy.Length = Off.Length && View.disjoint Off Len && View.disjoint Off ConcreteTy && View.disjoint Len ConcreteTy)
+
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
+type SymMonoFnSoA =
+    { TemplateFi: View<int>; ArgCnt: View<int>; A0: View<int>; A1: View<int>
+      A2: View<int>; A3: View<int>; ConcreteFi: View<int>; Flags: View<int> }
+    invariant (ArgCnt.Length = TemplateFi.Length && A0.Length = TemplateFi.Length && A1.Length = TemplateFi.Length && A2.Length = TemplateFi.Length && A3.Length = TemplateFi.Length && ConcreteFi.Length = TemplateFi.Length && Flags.Length = TemplateFi.Length)
+
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
+type SymMatchPlanSoA =
+    { Kind: View<int>; MinTag: View<int>; Mask: View<int>; Aux: View<int> }
+    invariant (MinTag.Length = Kind.Length && Mask.Length = Kind.Length && Aux.Length = Kind.Length && View.disjoint Kind MinTag && View.disjoint Kind Mask && View.disjoint Kind Aux && View.disjoint MinTag Mask && View.disjoint MinTag Aux && View.disjoint Mask Aux)
+
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
+type SymEnumSoA =
+    { NameOff: View<int>; NameLen: View<int>; CaseStart: View<int>; CaseCnt: View<int>
+      MinVal: View<int>; MaxVal: View<int>; MetaWord: View<int>; DeclNode: View<int> }
+    invariant (NameLen.Length = NameOff.Length && CaseStart.Length = NameOff.Length && CaseCnt.Length = NameOff.Length && MinVal.Length = NameOff.Length && MaxVal.Length = NameOff.Length && MetaWord.Length = NameOff.Length && DeclNode.Length = NameOff.Length)
+
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
+type SymEnumCaseSoA =
+    { NameOff: View<int>; NameLen: View<int>; EnumId: View<int>; ConstVal: View<int> }
+    invariant (NameLen.Length = NameOff.Length && EnumId.Length = NameOff.Length && ConstVal.Length = NameOff.Length && View.disjoint NameOff NameLen && View.disjoint NameOff EnumId && View.disjoint NameOff ConstVal && View.disjoint NameLen EnumId && View.disjoint NameLen ConstVal && View.disjoint EnumId ConstVal)
+
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
+type SymRfnSoA =
+    { FnTyId: View<int>; PNameTok0: View<int>; PNameTok1: View<int>; ReqPredN: View<int>
+      EnsPredN: View<int>; EnsRetTok: View<int>; RfnNode: View<int>; Flags: View<int> }
+    invariant (PNameTok0.Length = FnTyId.Length && PNameTok1.Length = FnTyId.Length && ReqPredN.Length = FnTyId.Length && EnsPredN.Length = FnTyId.Length && EnsRetTok.Length = FnTyId.Length && RfnNode.Length = FnTyId.Length && Flags.Length = FnTyId.Length)
+
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
+type SymCeOpSoA =
+    { OwnerModId: View<int>; OpKind: View<int>; FnId: View<int>; CustomNameTok: View<int> }
+    invariant (OpKind.Length = OwnerModId.Length && FnId.Length = OwnerModId.Length && CustomNameTok.Length = OwnerModId.Length && View.disjoint OwnerModId OpKind && View.disjoint OwnerModId FnId && View.disjoint OwnerModId CustomNameTok && View.disjoint OpKind FnId && View.disjoint OpKind CustomNameTok && View.disjoint FnId CustomNameTok)
+
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
+type SymCeSeqSoA =
+    { VarTok: View<int>; LoN: View<int>; HiN: View<int>; CondN: View<int>
+      YieldN: View<int>; C5: View<int>; C6: View<int>; C7: View<int> }
+    invariant (LoN.Length = VarTok.Length && HiN.Length = VarTok.Length && CondN.Length = VarTok.Length && YieldN.Length = VarTok.Length && C5.Length = VarTok.Length && C6.Length = VarTok.Length && C7.Length = VarTok.Length)
+
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
+type SymCeExtSoA =
+    { ExtModId: View<int>; TargetModId: View<int> }
+    invariant (TargetModId.Length = ExtModId.Length && View.disjoint ExtModId TargetModId)
+
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
+type SymCeOpenSoA =
+    { ModId: View<int>; OpenOff: View<int>; ScopeEndOff: View<int>; Aux: View<int> }
+    invariant (OpenOff.Length = ModId.Length && ScopeEndOff.Length = ModId.Length && Aux.Length = ModId.Length && View.disjoint ModId OpenOff && View.disjoint ModId ScopeEndOff && View.disjoint ModId Aux && View.disjoint OpenOff ScopeEndOff && View.disjoint OpenOff Aux && View.disjoint ScopeEndOff Aux)
+
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
+type SymDocAttrSoA =
+    { ItemKind: View<int>; ItemId: View<int>; DocFlags: View<int>
+      DocGroupTok: View<int>; LifeMsgTok: View<int>; MustUseMsgTok: View<int> }
+    invariant (ItemId.Length = ItemKind.Length && DocFlags.Length = ItemKind.Length && DocGroupTok.Length = ItemKind.Length && LifeMsgTok.Length = ItemKind.Length && MustUseMsgTok.Length = ItemKind.Length)
+
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
+type SymRecLayoutSoA =
+    { LayoutKind: View<int>; AlignAndMeta: View<int>; TotalBits: View<int>; CarrierBits: View<int> }
+    invariant (AlignAndMeta.Length = LayoutKind.Length && TotalBits.Length = LayoutKind.Length && CarrierBits.Length = LayoutKind.Length && View.disjoint LayoutKind AlignAndMeta && View.disjoint LayoutKind TotalBits && View.disjoint LayoutKind CarrierBits && View.disjoint AlignAndMeta TotalBits && View.disjoint AlignAndMeta CarrierBits && View.disjoint TotalBits CarrierBits)
+
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
+type SymRecBitFldSoA =
+    { BitOff: View<int>; BitWidth: View<int>; Bias: View<int>; Flags: View<int> }
+    invariant (BitWidth.Length = BitOff.Length && Bias.Length = BitOff.Length && Flags.Length = BitOff.Length && View.disjoint BitOff BitWidth && View.disjoint BitOff Bias && View.disjoint BitOff Flags && View.disjoint BitWidth Bias && View.disjoint BitWidth Flags && View.disjoint Bias Flags)
+
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
+type SymAbbrevSoA =
+    { C0: View<int>; C1: View<int>; C2: View<int>; C3: View<int>; C4: View<int>; C5: View<int>; C6: View<int>; C7: View<int> }
+    invariant (C1.Length = C0.Length && C2.Length = C0.Length && C3.Length = C0.Length && C4.Length = C0.Length && C5.Length = C0.Length && C6.Length = C0.Length && C7.Length = C0.Length)
+
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
+type SymCsConstrSoA =
+    { C0: View<int>; C1: View<int>; C2: View<int>; C3: View<int>; C4: View<int>; C5: View<int>; C6: View<int>; C7: View<int> }
+    invariant (C1.Length = C0.Length && C2.Length = C0.Length && C3.Length = C0.Length && C4.Length = C0.Length && C5.Length = C0.Length && C6.Length = C0.Length && C7.Length = C0.Length)
+
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
+type SymCsMemSoA =
+    { C0: View<int>; C1: View<int>; C2: View<int>; C3: View<int> }
+    invariant (C1.Length = C0.Length && C2.Length = C0.Length && C3.Length = C0.Length && View.disjoint C0 C1 && View.disjoint C0 C2 && View.disjoint C0 C3 && View.disjoint C1 C2 && View.disjoint C1 C3 && View.disjoint C2 C3)
+
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
+type SymCsLawSoA =
+    { C0: View<int>; C1: View<int>; C2: View<int>; C3: View<int> }
+    invariant (C1.Length = C0.Length && C2.Length = C0.Length && C3.Length = C0.Length && View.disjoint C0 C1 && View.disjoint C0 C2 && View.disjoint C0 C3 && View.disjoint C1 C2 && View.disjoint C1 C3 && View.disjoint C2 C3)
+
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
+type SymFnCsMapSoA =
+    { C0: View<int>; C1: View<int> }
+    invariant (C1.Length = C0.Length && View.disjoint C0 C1)
+
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
+type SymCsAblawHeadSoA =
+    { C0: View<int>; C1: View<int>; C2: View<int>; C3: View<int>; C4: View<int>; C5: View<int> }
+    invariant (C1.Length = C0.Length && C2.Length = C0.Length && C3.Length = C0.Length && C4.Length = C0.Length && C5.Length = C0.Length)
+
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
+type SymCsAblawTailSoA =
+    { C6: View<int>; C7: View<int>; C8: View<int>; C9: View<int> }
+    invariant (C7.Length = C6.Length && C8.Length = C6.Length && C9.Length = C6.Length && View.disjoint C6 C7 && View.disjoint C6 C8 && View.disjoint C6 C9 && View.disjoint C7 C8 && View.disjoint C7 C9 && View.disjoint C8 C9)
+
+[<Struct>]
+type SymCsAblawSoA = { Head: SymCsAblawHeadSoA; Tail: SymCsAblawTailSoA }
+
+let symDiagSoaOfSym (sym: int array) : SymDiagSoA =
+    if sym.Length >= SYM_CAP then
+        let b = symSlot SymRegion.DiagBase
+        { Off = View.slice (b + 0 * SYM_DIAG_CAP) (b + 1 * SYM_DIAG_CAP - 1) sym
+          Len = View.slice (b + 1 * SYM_DIAG_CAP) (b + 2 * SYM_DIAG_CAP - 1) sym
+          CodeId = View.slice (b + 2 * SYM_DIAG_CAP) (b + 3 * SYM_DIAG_CAP - 1) sym
+          Aux = View.slice (b + 3 * SYM_DIAG_CAP) (b + 4 * SYM_DIAG_CAP - 1) sym }
+    else
+        let a = Arena.create (4 * 8 + 16)
+        { Off = Arena.alloc a 1; Len = Arena.alloc a 1; CodeId = Arena.alloc a 1; Aux = Arena.alloc a 1 }
+
+let symCapSoaOfSym (sym: int array) : SymCapSoA =
+    if sym.Length >= SYM_CAP then
+        let b = symSlot SymRegion.CapBase
+        { Off = View.slice (b + 0 * SYM_CAP_CAP) (b + 1 * SYM_CAP_CAP - 1) sym
+          Len = View.slice (b + 1 * SYM_CAP_CAP) (b + 2 * SYM_CAP_CAP - 1) sym
+          Ty = View.slice (b + 2 * SYM_CAP_CAP) (b + 3 * SYM_CAP_CAP - 1) sym
+          Flags = View.slice (b + 3 * SYM_CAP_CAP) (b + 4 * SYM_CAP_CAP - 1) sym }
+    else
+        let a = Arena.create (4 * 8 + 16)
+        { Off = Arena.alloc a 1; Len = Arena.alloc a 1; Ty = Arena.alloc a 1; Flags = Arena.alloc a 1 }
+
+let symLamMetaSoaOfSym (sym: int array) : SymLamMetaSoA =
+    if sym.Length >= SYM_CAP then
+        let b = symSlot SymRegion.LamMetaBase
+        { CapStart = View.slice (b + 0 * SYM_LAM_META_CAP) (b + 1 * SYM_LAM_META_CAP - 1) sym
+          CapCnt = View.slice (b + 1 * SYM_LAM_META_CAP) (b + 2 * SYM_LAM_META_CAP - 1) sym
+          Flags = View.slice (b + 2 * SYM_LAM_META_CAP) (b + 3 * SYM_LAM_META_CAP - 1) sym
+          OwnerLetN = View.slice (b + 3 * SYM_LAM_META_CAP) (b + 4 * SYM_LAM_META_CAP - 1) sym }
+    else
+        let a = Arena.create (4 * 8 + 16)
+        { CapStart = Arena.alloc a 1; CapCnt = Arena.alloc a 1; Flags = Arena.alloc a 1; OwnerLetN = Arena.alloc a 1 }
+
+let symGTypeSoaOfSym (sym: int array) : SymGTypeSoA =
+    if sym.Length >= SYM_CAP then
+        let b = symSlot SymRegion.GTypeBase
+        { NameOff = View.slice (b + 0 * SYM_GTYPE_CAP) (b + 1 * SYM_GTYPE_CAP - 1) sym
+          NameLen = View.slice (b + 1 * SYM_GTYPE_CAP) (b + 2 * SYM_GTYPE_CAP - 1) sym
+          Kind = View.slice (b + 2 * SYM_GTYPE_CAP) (b + 3 * SYM_GTYPE_CAP - 1) sym
+          DeclNode = View.slice (b + 3 * SYM_GTYPE_CAP) (b + 4 * SYM_GTYPE_CAP - 1) sym
+          TpStart = View.slice (b + 4 * SYM_GTYPE_CAP) (b + 5 * SYM_GTYPE_CAP - 1) sym
+          TpCnt = View.slice (b + 5 * SYM_GTYPE_CAP) (b + 6 * SYM_GTYPE_CAP - 1) sym
+          OwnerMod = View.slice (b + 6 * SYM_GTYPE_CAP) (b + 7 * SYM_GTYPE_CAP - 1) sym
+          NameHash = View.slice (b + 7 * SYM_GTYPE_CAP) (b + 8 * SYM_GTYPE_CAP - 1) sym }
+    else
+        let a = Arena.create (8 * 8 + 16)
+        { NameOff = Arena.alloc a 1; NameLen = Arena.alloc a 1; Kind = Arena.alloc a 1; DeclNode = Arena.alloc a 1
+          TpStart = Arena.alloc a 1; TpCnt = Arena.alloc a 1; OwnerMod = Arena.alloc a 1; NameHash = Arena.alloc a 1 }
+
+let symTParamSoaOfSym (sym: int array) : SymTParamSoA =
+    if sym.Length >= SYM_CAP then
+        let b = symSlot SymRegion.TParamBase
+        { Off = View.slice (b + 0 * SYM_TPARAM_CAP) (b + 1 * SYM_TPARAM_CAP - 1) sym
+          Len = View.slice (b + 1 * SYM_TPARAM_CAP) (b + 2 * SYM_TPARAM_CAP - 1) sym }
+    else
+        let a = Arena.create (2 * 8 + 16)
+        { Off = Arena.alloc a 1; Len = Arena.alloc a 1 }
+
+let symMonoTypeSoaOfSym (sym: int array) : SymMonoTypeSoA =
+    if sym.Length >= SYM_CAP then
+        let b = symSlot SymRegion.MonoTypeMetaBase
+        { KindAndTid = View.slice (b + 0 * SYM_MONO_TYPE_CAP) (b + 1 * SYM_MONO_TYPE_CAP - 1) sym
+          ArgCnt = View.slice (b + 1 * SYM_MONO_TYPE_CAP) (b + 2 * SYM_MONO_TYPE_CAP - 1) sym
+          A0 = View.slice (b + 2 * SYM_MONO_TYPE_CAP) (b + 3 * SYM_MONO_TYPE_CAP - 1) sym
+          A1 = View.slice (b + 3 * SYM_MONO_TYPE_CAP) (b + 4 * SYM_MONO_TYPE_CAP - 1) sym
+          A2 = View.slice (b + 4 * SYM_MONO_TYPE_CAP) (b + 5 * SYM_MONO_TYPE_CAP - 1) sym
+          ConcreteId = View.slice (b + 5 * SYM_MONO_TYPE_CAP) (b + 6 * SYM_MONO_TYPE_CAP - 1) sym }
+    else
+        let a = Arena.create (6 * 8 + 16)
+        { KindAndTid = Arena.alloc a 1; ArgCnt = Arena.alloc a 1; A0 = Arena.alloc a 1
+          A1 = Arena.alloc a 1; A2 = Arena.alloc a 1; ConcreteId = Arena.alloc a 1 }
+
+let symTSubSoaOfSym (sym: int array) : SymTSubSoA =
+    if sym.Length >= SYM_CAP then
+        let b = symSlot SymRegion.TSubBase
+        { Off = View.slice (b + 0 * SYM_TSUB_CAP) (b + 1 * SYM_TSUB_CAP - 1) sym
+          Len = View.slice (b + 1 * SYM_TSUB_CAP) (b + 2 * SYM_TSUB_CAP - 1) sym
+          ConcreteTy = View.slice (b + 2 * SYM_TSUB_CAP) (b + 3 * SYM_TSUB_CAP - 1) sym }
+    else
+        let a = Arena.create (3 * 8 + 16)
+        { Off = Arena.alloc a 1; Len = Arena.alloc a 1; ConcreteTy = Arena.alloc a 1 }
+
+let symMonoFnSoaOfSym (sym: int array) : SymMonoFnSoA =
+    if sym.Length >= SYM_CAP then
+        let b = symSlot SymRegion.MonoFnMetaBase
+        { TemplateFi = View.slice (b + 0 * SYM_MONO_FN_CAP) (b + 1 * SYM_MONO_FN_CAP - 1) sym
+          ArgCnt = View.slice (b + 1 * SYM_MONO_FN_CAP) (b + 2 * SYM_MONO_FN_CAP - 1) sym
+          A0 = View.slice (b + 2 * SYM_MONO_FN_CAP) (b + 3 * SYM_MONO_FN_CAP - 1) sym
+          A1 = View.slice (b + 3 * SYM_MONO_FN_CAP) (b + 4 * SYM_MONO_FN_CAP - 1) sym
+          A2 = View.slice (b + 4 * SYM_MONO_FN_CAP) (b + 5 * SYM_MONO_FN_CAP - 1) sym
+          A3 = View.slice (b + 5 * SYM_MONO_FN_CAP) (b + 6 * SYM_MONO_FN_CAP - 1) sym
+          ConcreteFi = View.slice (b + 6 * SYM_MONO_FN_CAP) (b + 7 * SYM_MONO_FN_CAP - 1) sym
+          Flags = View.slice (b + 7 * SYM_MONO_FN_CAP) (b + 8 * SYM_MONO_FN_CAP - 1) sym }
+    else
+        let a = Arena.create (8 * 8 + 16)
+        { TemplateFi = Arena.alloc a 1; ArgCnt = Arena.alloc a 1; A0 = Arena.alloc a 1; A1 = Arena.alloc a 1
+          A2 = Arena.alloc a 1; A3 = Arena.alloc a 1; ConcreteFi = Arena.alloc a 1; Flags = Arena.alloc a 1 }
+
+let symMatchPlanSoaOfSym (sym: int array) : SymMatchPlanSoA =
+    if sym.Length >= SYM_CAP then
+        let b = symSlot SymRegion.MatchPlanBase
+        { Kind = View.slice (b + 0 * SYM_MATCH_PLAN_CAP) (b + 1 * SYM_MATCH_PLAN_CAP - 1) sym
+          MinTag = View.slice (b + 1 * SYM_MATCH_PLAN_CAP) (b + 2 * SYM_MATCH_PLAN_CAP - 1) sym
+          Mask = View.slice (b + 2 * SYM_MATCH_PLAN_CAP) (b + 3 * SYM_MATCH_PLAN_CAP - 1) sym
+          Aux = View.slice (b + 3 * SYM_MATCH_PLAN_CAP) (b + 4 * SYM_MATCH_PLAN_CAP - 1) sym }
+    else
+        let a = Arena.create (4 * 8 + 16)
+        { Kind = Arena.alloc a 1; MinTag = Arena.alloc a 1; Mask = Arena.alloc a 1; Aux = Arena.alloc a 1 }
+
+let symEnumSoaOfSym (sym: int array) : SymEnumSoA =
+    if sym.Length >= SYM_CAP then
+        let b = symSlot SymRegion.EnumBase
+        { NameOff = View.slice (b + 0 * SYM_ENUM_CAP) (b + 1 * SYM_ENUM_CAP - 1) sym
+          NameLen = View.slice (b + 1 * SYM_ENUM_CAP) (b + 2 * SYM_ENUM_CAP - 1) sym
+          CaseStart = View.slice (b + 2 * SYM_ENUM_CAP) (b + 3 * SYM_ENUM_CAP - 1) sym
+          CaseCnt = View.slice (b + 3 * SYM_ENUM_CAP) (b + 4 * SYM_ENUM_CAP - 1) sym
+          MinVal = View.slice (b + 4 * SYM_ENUM_CAP) (b + 5 * SYM_ENUM_CAP - 1) sym
+          MaxVal = View.slice (b + 5 * SYM_ENUM_CAP) (b + 6 * SYM_ENUM_CAP - 1) sym
+          MetaWord = View.slice (b + 6 * SYM_ENUM_CAP) (b + 7 * SYM_ENUM_CAP - 1) sym
+          DeclNode = View.slice (b + 7 * SYM_ENUM_CAP) (b + 8 * SYM_ENUM_CAP - 1) sym }
+    else
+        let a = Arena.create (8 * 8 + 16)
+        { NameOff = Arena.alloc a 1; NameLen = Arena.alloc a 1; CaseStart = Arena.alloc a 1; CaseCnt = Arena.alloc a 1
+          MinVal = Arena.alloc a 1; MaxVal = Arena.alloc a 1; MetaWord = Arena.alloc a 1; DeclNode = Arena.alloc a 1 }
+
+let symEnumCaseSoaOfSym (sym: int array) : SymEnumCaseSoA =
+    if sym.Length >= SYM_CAP then
+        let b = symSlot SymRegion.EnumCaseBase
+        { NameOff = View.slice (b + 0 * SYM_ENUM_CASE_CAP) (b + 1 * SYM_ENUM_CASE_CAP - 1) sym
+          NameLen = View.slice (b + 1 * SYM_ENUM_CASE_CAP) (b + 2 * SYM_ENUM_CASE_CAP - 1) sym
+          EnumId = View.slice (b + 2 * SYM_ENUM_CASE_CAP) (b + 3 * SYM_ENUM_CASE_CAP - 1) sym
+          ConstVal = View.slice (b + 3 * SYM_ENUM_CASE_CAP) (b + 4 * SYM_ENUM_CASE_CAP - 1) sym }
+    else
+        let a = Arena.create (4 * 8 + 16)
+        { NameOff = Arena.alloc a 1; NameLen = Arena.alloc a 1; EnumId = Arena.alloc a 1; ConstVal = Arena.alloc a 1 }
+
+let symRfnSoaOfSym (sym: int array) : SymRfnSoA =
+    if sym.Length >= SYM_CAP then
+        let b = symSlot SymRegion.RfnBase
+        { FnTyId = View.slice (b + 0 * SYM_RFN_CAP) (b + 1 * SYM_RFN_CAP - 1) sym
+          PNameTok0 = View.slice (b + 1 * SYM_RFN_CAP) (b + 2 * SYM_RFN_CAP - 1) sym
+          PNameTok1 = View.slice (b + 2 * SYM_RFN_CAP) (b + 3 * SYM_RFN_CAP - 1) sym
+          ReqPredN = View.slice (b + 3 * SYM_RFN_CAP) (b + 4 * SYM_RFN_CAP - 1) sym
+          EnsPredN = View.slice (b + 4 * SYM_RFN_CAP) (b + 5 * SYM_RFN_CAP - 1) sym
+          EnsRetTok = View.slice (b + 5 * SYM_RFN_CAP) (b + 6 * SYM_RFN_CAP - 1) sym
+          RfnNode = View.slice (b + 6 * SYM_RFN_CAP) (b + 7 * SYM_RFN_CAP - 1) sym
+          Flags = View.slice (b + 7 * SYM_RFN_CAP) (b + 8 * SYM_RFN_CAP - 1) sym }
+    else
+        let a = Arena.create (8 * 8 + 16)
+        { FnTyId = Arena.alloc a 1; PNameTok0 = Arena.alloc a 1; PNameTok1 = Arena.alloc a 1; ReqPredN = Arena.alloc a 1
+          EnsPredN = Arena.alloc a 1; EnsRetTok = Arena.alloc a 1; RfnNode = Arena.alloc a 1; Flags = Arena.alloc a 1 }
+
+let symCeOpSoaOfSym (sym: int array) : SymCeOpSoA =
+    if sym.Length >= SYM_CAP then
+        let b = symSlot SymRegion.CeOpBase
+        { OwnerModId = View.slice (b + 0 * SYM_CE_OP_CAP) (b + 1 * SYM_CE_OP_CAP - 1) sym
+          OpKind = View.slice (b + 1 * SYM_CE_OP_CAP) (b + 2 * SYM_CE_OP_CAP - 1) sym
+          FnId = View.slice (b + 2 * SYM_CE_OP_CAP) (b + 3 * SYM_CE_OP_CAP - 1) sym
+          CustomNameTok = View.slice (b + 3 * SYM_CE_OP_CAP) (b + 4 * SYM_CE_OP_CAP - 1) sym }
+    else
+        let a = Arena.create (4 * 8 + 16)
+        { OwnerModId = Arena.alloc a 1; OpKind = Arena.alloc a 1; FnId = Arena.alloc a 1; CustomNameTok = Arena.alloc a 1 }
+
+let symCeSeqSoaOfSym (sym: int array) : SymCeSeqSoA =
+    if sym.Length >= SYM_CAP then
+        let b = symSlot SymRegion.CeSeqBase
+        { VarTok = View.slice (b + 0 * SYM_CE_SEQ_CAP) (b + 1 * SYM_CE_SEQ_CAP - 1) sym
+          LoN = View.slice (b + 1 * SYM_CE_SEQ_CAP) (b + 2 * SYM_CE_SEQ_CAP - 1) sym
+          HiN = View.slice (b + 2 * SYM_CE_SEQ_CAP) (b + 3 * SYM_CE_SEQ_CAP - 1) sym
+          CondN = View.slice (b + 3 * SYM_CE_SEQ_CAP) (b + 4 * SYM_CE_SEQ_CAP - 1) sym
+          YieldN = View.slice (b + 4 * SYM_CE_SEQ_CAP) (b + 5 * SYM_CE_SEQ_CAP - 1) sym
+          C5 = View.slice (b + 5 * SYM_CE_SEQ_CAP) (b + 6 * SYM_CE_SEQ_CAP - 1) sym
+          C6 = View.slice (b + 6 * SYM_CE_SEQ_CAP) (b + 7 * SYM_CE_SEQ_CAP - 1) sym
+          C7 = View.slice (b + 7 * SYM_CE_SEQ_CAP) (b + 8 * SYM_CE_SEQ_CAP - 1) sym }
+    else
+        let a = Arena.create (8 * 8 + 16)
+        { VarTok = Arena.alloc a 1; LoN = Arena.alloc a 1; HiN = Arena.alloc a 1; CondN = Arena.alloc a 1
+          YieldN = Arena.alloc a 1; C5 = Arena.alloc a 1; C6 = Arena.alloc a 1; C7 = Arena.alloc a 1 }
+
+let symCeExtSoaOfSym (sym: int array) : SymCeExtSoA =
+    if sym.Length >= SYM_CAP then
+        let b = symSlot SymRegion.CeExtBase
+        { ExtModId = View.slice (b + 0 * SYM_CE_EXT_CAP) (b + 1 * SYM_CE_EXT_CAP - 1) sym
+          TargetModId = View.slice (b + 1 * SYM_CE_EXT_CAP) (b + 2 * SYM_CE_EXT_CAP - 1) sym }
+    else
+        let a = Arena.create (2 * 8 + 16)
+        { ExtModId = Arena.alloc a 1; TargetModId = Arena.alloc a 1 }
+
+let symCeOpenSoaOfSym (sym: int array) : SymCeOpenSoA =
+    if sym.Length >= SYM_CAP then
+        let b = symSlot SymRegion.CeOpenBase
+        { ModId = View.slice (b + 0 * SYM_CE_OPEN_CAP) (b + 1 * SYM_CE_OPEN_CAP - 1) sym
+          OpenOff = View.slice (b + 1 * SYM_CE_OPEN_CAP) (b + 2 * SYM_CE_OPEN_CAP - 1) sym
+          ScopeEndOff = View.slice (b + 2 * SYM_CE_OPEN_CAP) (b + 3 * SYM_CE_OPEN_CAP - 1) sym
+          Aux = View.slice (b + 3 * SYM_CE_OPEN_CAP) (b + 4 * SYM_CE_OPEN_CAP - 1) sym }
+    else
+        let a = Arena.create (4 * 8 + 16)
+        { ModId = Arena.alloc a 1; OpenOff = Arena.alloc a 1; ScopeEndOff = Arena.alloc a 1; Aux = Arena.alloc a 1 }
+
+let symDocAttrSoaOfSym (sym: int array) : SymDocAttrSoA =
+    if sym.Length >= SYM_CAP then
+        let b = symSlot SymRegion.DocAttrBase
+        { ItemKind = View.slice (b + 0 * SYM_DOC_ATTR_CAP) (b + 1 * SYM_DOC_ATTR_CAP - 1) sym
+          ItemId = View.slice (b + 1 * SYM_DOC_ATTR_CAP) (b + 2 * SYM_DOC_ATTR_CAP - 1) sym
+          DocFlags = View.slice (b + 2 * SYM_DOC_ATTR_CAP) (b + 3 * SYM_DOC_ATTR_CAP - 1) sym
+          DocGroupTok = View.slice (b + 3 * SYM_DOC_ATTR_CAP) (b + 4 * SYM_DOC_ATTR_CAP - 1) sym
+          LifeMsgTok = View.slice (b + 4 * SYM_DOC_ATTR_CAP) (b + 5 * SYM_DOC_ATTR_CAP - 1) sym
+          MustUseMsgTok = View.slice (b + 5 * SYM_DOC_ATTR_CAP) (b + 6 * SYM_DOC_ATTR_CAP - 1) sym }
+    else
+        let a = Arena.create (6 * 8 + 16)
+        { ItemKind = Arena.alloc a 1; ItemId = Arena.alloc a 1; DocFlags = Arena.alloc a 1
+          DocGroupTok = Arena.alloc a 1; LifeMsgTok = Arena.alloc a 1; MustUseMsgTok = Arena.alloc a 1 }
+
+let symRecLayoutSoaOfSym (sym: int array) : SymRecLayoutSoA =
+    if sym.Length >= SYM_CAP then
+        let b = symSlot SymRegion.RecLayoutBase
+        { LayoutKind = View.slice (b + 0 * SYM_REC_FLAGS_CAP) (b + 1 * SYM_REC_FLAGS_CAP - 1) sym
+          AlignAndMeta = View.slice (b + 1 * SYM_REC_FLAGS_CAP) (b + 2 * SYM_REC_FLAGS_CAP - 1) sym
+          TotalBits = View.slice (b + 2 * SYM_REC_FLAGS_CAP) (b + 3 * SYM_REC_FLAGS_CAP - 1) sym
+          CarrierBits = View.slice (b + 3 * SYM_REC_FLAGS_CAP) (b + 4 * SYM_REC_FLAGS_CAP - 1) sym }
+    else
+        let a = Arena.create (4 * 8 + 16)
+        { LayoutKind = Arena.alloc a 1; AlignAndMeta = Arena.alloc a 1; TotalBits = Arena.alloc a 1; CarrierBits = Arena.alloc a 1 }
+
+let symRecBitFldSoaOfSym (sym: int array) : SymRecBitFldSoA =
+    if sym.Length >= SYM_CAP then
+        let b = symSlot SymRegion.RecBitFldBase
+        { BitOff = View.slice (b + 0 * SYM_REC_BITFLD_CAP) (b + 1 * SYM_REC_BITFLD_CAP - 1) sym
+          BitWidth = View.slice (b + 1 * SYM_REC_BITFLD_CAP) (b + 2 * SYM_REC_BITFLD_CAP - 1) sym
+          Bias = View.slice (b + 2 * SYM_REC_BITFLD_CAP) (b + 3 * SYM_REC_BITFLD_CAP - 1) sym
+          Flags = View.slice (b + 3 * SYM_REC_BITFLD_CAP) (b + 4 * SYM_REC_BITFLD_CAP - 1) sym }
+    else
+        let a = Arena.create (4 * 8 + 16)
+        { BitOff = Arena.alloc a 1; BitWidth = Arena.alloc a 1; Bias = Arena.alloc a 1; Flags = Arena.alloc a 1 }
+
+let symAbbrevSoaOfSym (sym: int array) : SymAbbrevSoA =
+    if sym.Length >= SYM_CAP then
+        let b = symSlot SymRegion.AbbrevBase
+        { C0 = View.slice (b + 0 * SYM_ABBREV_CAP) (b + 1 * SYM_ABBREV_CAP - 1) sym
+          C1 = View.slice (b + 1 * SYM_ABBREV_CAP) (b + 2 * SYM_ABBREV_CAP - 1) sym
+          C2 = View.slice (b + 2 * SYM_ABBREV_CAP) (b + 3 * SYM_ABBREV_CAP - 1) sym
+          C3 = View.slice (b + 3 * SYM_ABBREV_CAP) (b + 4 * SYM_ABBREV_CAP - 1) sym
+          C4 = View.slice (b + 4 * SYM_ABBREV_CAP) (b + 5 * SYM_ABBREV_CAP - 1) sym
+          C5 = View.slice (b + 5 * SYM_ABBREV_CAP) (b + 6 * SYM_ABBREV_CAP - 1) sym
+          C6 = View.slice (b + 6 * SYM_ABBREV_CAP) (b + 7 * SYM_ABBREV_CAP - 1) sym
+          C7 = View.slice (b + 7 * SYM_ABBREV_CAP) (b + 8 * SYM_ABBREV_CAP - 1) sym }
+    else
+        let a = Arena.create (8 * 8 + 16)
+        { C0 = Arena.alloc a 1; C1 = Arena.alloc a 1; C2 = Arena.alloc a 1; C3 = Arena.alloc a 1
+          C4 = Arena.alloc a 1; C5 = Arena.alloc a 1; C6 = Arena.alloc a 1; C7 = Arena.alloc a 1 }
+
+let symCsConstrSoaOfSym (sym: int array) : SymCsConstrSoA =
+    if sym.Length >= SYM_CAP then
+        let b = symSlot SymRegion.CsConstrBase
+        { C0 = View.slice (b + 0 * SYM_CS_CONSTR_CAP) (b + 1 * SYM_CS_CONSTR_CAP - 1) sym
+          C1 = View.slice (b + 1 * SYM_CS_CONSTR_CAP) (b + 2 * SYM_CS_CONSTR_CAP - 1) sym
+          C2 = View.slice (b + 2 * SYM_CS_CONSTR_CAP) (b + 3 * SYM_CS_CONSTR_CAP - 1) sym
+          C3 = View.slice (b + 3 * SYM_CS_CONSTR_CAP) (b + 4 * SYM_CS_CONSTR_CAP - 1) sym
+          C4 = View.slice (b + 4 * SYM_CS_CONSTR_CAP) (b + 5 * SYM_CS_CONSTR_CAP - 1) sym
+          C5 = View.slice (b + 5 * SYM_CS_CONSTR_CAP) (b + 6 * SYM_CS_CONSTR_CAP - 1) sym
+          C6 = View.slice (b + 6 * SYM_CS_CONSTR_CAP) (b + 7 * SYM_CS_CONSTR_CAP - 1) sym
+          C7 = View.slice (b + 7 * SYM_CS_CONSTR_CAP) (b + 8 * SYM_CS_CONSTR_CAP - 1) sym }
+    else
+        let a = Arena.create (8 * 8 + 16)
+        { C0 = Arena.alloc a 1; C1 = Arena.alloc a 1; C2 = Arena.alloc a 1; C3 = Arena.alloc a 1
+          C4 = Arena.alloc a 1; C5 = Arena.alloc a 1; C6 = Arena.alloc a 1; C7 = Arena.alloc a 1 }
+
+let symCsMemSoaOfSym (sym: int array) : SymCsMemSoA =
+    if sym.Length >= SYM_CAP then
+        let b = symSlot SymRegion.CsMemBase
+        { C0 = View.slice (b + 0 * SYM_CS_MEM_CAP) (b + 1 * SYM_CS_MEM_CAP - 1) sym
+          C1 = View.slice (b + 1 * SYM_CS_MEM_CAP) (b + 2 * SYM_CS_MEM_CAP - 1) sym
+          C2 = View.slice (b + 2 * SYM_CS_MEM_CAP) (b + 3 * SYM_CS_MEM_CAP - 1) sym
+          C3 = View.slice (b + 3 * SYM_CS_MEM_CAP) (b + 4 * SYM_CS_MEM_CAP - 1) sym }
+    else
+        let a = Arena.create (4 * 8 + 16)
+        { C0 = Arena.alloc a 1; C1 = Arena.alloc a 1; C2 = Arena.alloc a 1; C3 = Arena.alloc a 1 }
+
+let symCsLawSoaOfSym (sym: int array) : SymCsLawSoA =
+    if sym.Length >= SYM_CAP then
+        let b = symSlot SymRegion.CsLawBase
+        { C0 = View.slice (b + 0 * SYM_CS_LAW_CAP) (b + 1 * SYM_CS_LAW_CAP - 1) sym
+          C1 = View.slice (b + 1 * SYM_CS_LAW_CAP) (b + 2 * SYM_CS_LAW_CAP - 1) sym
+          C2 = View.slice (b + 2 * SYM_CS_LAW_CAP) (b + 3 * SYM_CS_LAW_CAP - 1) sym
+          C3 = View.slice (b + 3 * SYM_CS_LAW_CAP) (b + 4 * SYM_CS_LAW_CAP - 1) sym }
+    else
+        let a = Arena.create (4 * 8 + 16)
+        { C0 = Arena.alloc a 1; C1 = Arena.alloc a 1; C2 = Arena.alloc a 1; C3 = Arena.alloc a 1 }
+
+let symFnCsMapSoaOfSym (sym: int array) : SymFnCsMapSoA =
+    if sym.Length >= SYM_CAP then
+        let b = symSlot SymRegion.FnCsMapBase
+        { C0 = View.slice (b + 0 * SYM_FN_CS_MAP_CAP) (b + 1 * SYM_FN_CS_MAP_CAP - 1) sym
+          C1 = View.slice (b + 1 * SYM_FN_CS_MAP_CAP) (b + 2 * SYM_FN_CS_MAP_CAP - 1) sym }
+    else
+        let a = Arena.create (2 * 8 + 16)
+        { C0 = Arena.alloc a 1; C1 = Arena.alloc a 1 }
+
+let symCsAblawSoaOfSym (sym: int array) : SymCsAblawSoA =
+    if sym.Length >= SYM_CAP then
+        let b = symSlot SymRegion.CsAblawBase
+        let h : SymCsAblawHeadSoA =
+            { C0 = View.slice (b + 0 * SYM_CS_ABLAW_CAP) (b + 1 * SYM_CS_ABLAW_CAP - 1) sym
+              C1 = View.slice (b + 1 * SYM_CS_ABLAW_CAP) (b + 2 * SYM_CS_ABLAW_CAP - 1) sym
+              C2 = View.slice (b + 2 * SYM_CS_ABLAW_CAP) (b + 3 * SYM_CS_ABLAW_CAP - 1) sym
+              C3 = View.slice (b + 3 * SYM_CS_ABLAW_CAP) (b + 4 * SYM_CS_ABLAW_CAP - 1) sym
+              C4 = View.slice (b + 4 * SYM_CS_ABLAW_CAP) (b + 5 * SYM_CS_ABLAW_CAP - 1) sym
+              C5 = View.slice (b + 5 * SYM_CS_ABLAW_CAP) (b + 6 * SYM_CS_ABLAW_CAP - 1) sym }
+        let t : SymCsAblawTailSoA =
+            { C6 = View.slice (b + 6 * SYM_CS_ABLAW_CAP) (b + 7 * SYM_CS_ABLAW_CAP - 1) sym
+              C7 = View.slice (b + 7 * SYM_CS_ABLAW_CAP) (b + 8 * SYM_CS_ABLAW_CAP - 1) sym
+              C8 = View.slice (b + 8 * SYM_CS_ABLAW_CAP) (b + 9 * SYM_CS_ABLAW_CAP - 1) sym
+              C9 = View.slice (b + 9 * SYM_CS_ABLAW_CAP) (b + 10 * SYM_CS_ABLAW_CAP - 1) sym }
+        { Head = h; Tail = t }
+    else
+        let a = Arena.create (10 * 8 + 16)
+        let h : SymCsAblawHeadSoA =
+            { C0 = Arena.alloc a 1; C1 = Arena.alloc a 1; C2 = Arena.alloc a 1
+              C3 = Arena.alloc a 1; C4 = Arena.alloc a 1; C5 = Arena.alloc a 1 }
+        let t : SymCsAblawTailSoA =
+            { C6 = Arena.alloc a 1; C7 = Arena.alloc a 1; C8 = Arena.alloc a 1; C9 = Arena.alloc a 1 }
+        { Head = h; Tail = t }
+
+[<Struct>]
+type SymCoreSoA =
+    { Const: SymConstSoA; Fn: SymFnSoA; Loc: SymLocSoA; Str: SymStrSoA
+      Rec: SymRecSoA; RecFld: SymRecFldSoA; Du: SymDuSoA; DuCase: SymDuCaseSoA
+      Tup: SymTupSoA; Res: SymResSoA; FnSig: SymFnSigSoA; Mod: SymModSoA; SigElem: SymSigElemSoA }
+
+[<Struct>]
+type SymExtSoA =
+    { Diag: SymDiagSoA; Cap: SymCapSoA; LamMeta: SymLamMetaSoA; GType: SymGTypeSoA
+      TParam: SymTParamSoA; MonoType: SymMonoTypeSoA; TSub: SymTSubSoA; MonoFn: SymMonoFnSoA
+      MatchPlan: SymMatchPlanSoA; Enum: SymEnumSoA; EnumCase: SymEnumCaseSoA; Rfn: SymRfnSoA
+      CeOp: SymCeOpSoA; CeSeq: SymCeSeqSoA; CeExt: SymCeExtSoA; CeOpen: SymCeOpenSoA
+      DocAttr: SymDocAttrSoA; RecLayout: SymRecLayoutSoA; RecBitFld: SymRecBitFldSoA }
+
+[<Struct>]
+type SymCsSoA =
+    { Abbrev: SymAbbrevSoA; CsConstr: SymCsConstrSoA; CsMem: SymCsMemSoA
+      CsLaw: SymCsLawSoA; FnCsMap: SymFnCsMapSoA; CsAblaw: SymCsAblawSoA }
+
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
+type ZiBitsetSoA = {
+    Settled : View<int>
+    Values  : View<int>
+} invariant (Settled.Length = SYM_ZI_WORDS && Values.Length = Settled.Length && View.disjoint Settled Values)
+
+let ziBitsetSoaOfSym (sym: int array) : ZiBitsetSoA =
+    require (sym.Length >= SYM_CAP)
+    let sCol = View.slice (int SymRegion.ZiSettledBase) ((int SymRegion.ZiSettledBase) + SYM_ZI_WORDS - 1) sym
+    let vCol = View.slice (int SymRegion.ZiValBase) ((int SymRegion.ZiValBase) + SYM_ZI_WORDS - 1) sym
+    { Settled = sCol; Values = vCol }
+
+[<Struct>]
+type SymStore =
+    { Raw: int array
+      Core: SymCoreSoA
+      Ext: SymExtSoA
+      Cs: SymCsSoA
+      Zi: ZiBitsetSoA }
+
+let symStoreCreate (cap: int) : SymStore =
+    let n = if cap >= SYM_CAP then cap else SYM_CAP
+    let raw : int array = Array.zeroCreate n
+    { Raw = raw
+      Core =
+        { Const = symConstSoaOfSym raw; Fn = symFnSoaOfSym raw; Loc = symLocSoaOfSym raw; Str = symStrSoaOfSym raw
+          Rec = symRecSoaOfSym raw; RecFld = symRecFldSoaOfSym raw; Du = symDuSoaOfSym raw; DuCase = symDuCaseSoaOfSym raw
+          Tup = symTupSoaOfSym raw; Res = symResSoaOfSym raw; FnSig = symFnSigSoaOfSym raw; Mod = symModSoaOfSym raw; SigElem = symSigElemSoaOfSym raw }
+      Ext =
+        { Diag = symDiagSoaOfSym raw; Cap = symCapSoaOfSym raw; LamMeta = symLamMetaSoaOfSym raw; GType = symGTypeSoaOfSym raw
+          TParam = symTParamSoaOfSym raw; MonoType = symMonoTypeSoaOfSym raw; TSub = symTSubSoaOfSym raw; MonoFn = symMonoFnSoaOfSym raw
+          MatchPlan = symMatchPlanSoaOfSym raw; Enum = symEnumSoaOfSym raw; EnumCase = symEnumCaseSoaOfSym raw; Rfn = symRfnSoaOfSym raw
+          CeOp = symCeOpSoaOfSym raw; CeSeq = symCeSeqSoaOfSym raw; CeExt = symCeExtSoaOfSym raw; CeOpen = symCeOpenSoaOfSym raw
+          DocAttr = symDocAttrSoaOfSym raw; RecLayout = symRecLayoutSoaOfSym raw; RecBitFld = symRecBitFldSoaOfSym raw }
+      Cs =
+        { Abbrev = symAbbrevSoaOfSym raw; CsConstr = symCsConstrSoaOfSym raw; CsMem = symCsMemSoaOfSym raw
+          CsLaw = symCsLawSoaOfSym raw; FnCsMap = symFnCsMapSoaOfSym raw; CsAblaw = symCsAblawSoaOfSym raw }
+      Zi = ziBitsetSoaOfSym raw }
+
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
+type AstSoA =
+    { Kind: View<NodeKind>
+      F1: View<NodeIndex>
+      F2: View<NodeIndex>
+      F3: View<NodeIndex>
+      F4: View<NodeIndex>
+      F5: View<int>
+      Ty: View<NodeIndex>
+      Aux: View<int> }
+    invariant (F1.Length = Kind.Length && F2.Length = Kind.Length && F3.Length = Kind.Length && F4.Length = Kind.Length && F5.Length = Kind.Length && Ty.Length = Kind.Length && Aux.Length = Kind.Length)
+
+let astSoaCreate (cap: int) : AstSoA =
+    let n = if cap > 0 then cap else 1
+    let a = Arena.create ((n + 8) * 5 + 32)
+    let c0 : View<NodeKind> = Arena.alloc a n
+    let c1 : View<NodeIndex> = Arena.alloc a n
+    let c2 : View<NodeIndex> = Arena.alloc a n
+    let c3 : View<NodeIndex> = Arena.alloc a n
+    let c4 : View<NodeIndex> = Arena.alloc a n
+    let c5 : View<int> = Arena.alloc a n
+    let c6 : View<NodeIndex> = Arena.alloc a n
+    let c7 : View<int> = Arena.alloc a n
+    { Kind = c0; F1 = c1; F2 = c2; F3 = c3; F4 = c4; F5 = c5; Ty = c6; Aux = c7 }
+
+let astSetSlot (ast: AstSoA) (nid: int) (slot: int) (v: int) : unit =
+    if nid >= 0 && nid < ast.Kind.Length then
+        match slot with
+        | 0 -> ast.Kind.[nid] <- toNodeKind (v)
+        | 1 -> ast.F1.[nid] <- nodeIndex (v)
+        | 2 -> ast.F2.[nid] <- nodeIndex (v)
+        | 3 -> ast.F3.[nid] <- nodeIndex (v)
+        | 4 -> ast.F4.[nid] <- nodeIndex (v)
+        | 5 -> ast.F5.[nid] <- v
+        | 6 -> ast.Ty.[nid] <- nodeIndex (v)
+        | 7 -> ast.Aux.[nid] <- v
+        | _ -> ()
+
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
+type FileSpanSoA =
+    { Start: View<SourceOffset>
+      End: View<SourceOffset> }
+    invariant (End.Length = Start.Length && View.disjoint Start End)
+
+let fileSpanSoaCreate (cap: int) : FileSpanSoA =
+    let n = if cap > 0 then cap else 1
+    let a = Arena.create (n + 24)
+    let c0 : View<SourceOffset> = Arena.alloc a n
+    let c1 : View<SourceOffset> = Arena.alloc a n
+    { Start = c0; End = c1 }
+
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
+type SegSpanSoA =
+    { Start: View<SourceOffset>
+      Len: View<SourceOffset> }
+    invariant (Len.Length = Start.Length && View.disjoint Start Len)
+
+let segSpanSoaCreate (cap: int) : SegSpanSoA =
+    let n = if cap > 0 then cap else 1
+    let a = Arena.create (n + 24)
+    let c0 : View<SourceOffset> = Arena.alloc a n
+    let c1 : View<SourceOffset> = Arena.alloc a n
+    { Start = c0; Len = c1 }
+
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
+type TokenSoA =
+    { Kind: View<TokenKind>
+      Start: View<SourceOffset>
+      Len: View<SourceOffset>
+      Meta: View<TokMetaPacked> }
+    invariant (Start.Length = Kind.Length && Len.Length = Kind.Length && Meta.Length = Kind.Length && View.disjoint Kind Start && View.disjoint Kind Len && View.disjoint Kind Meta && View.disjoint Start Len && View.disjoint Start Meta && View.disjoint Len Meta)
+
+let tokenSoaCreate (cap: int) : TokenSoA =
+    let n = if cap > 0 then cap else 1
+    let a = Arena.create ((n + 8) * 2 + 32)
+    let c0 : View<TokenKind> = Arena.alloc a n
+    let c1 : View<SourceOffset> = Arena.alloc a n
+    let c2 : View<SourceOffset> = Arena.alloc a n
+    let c3 : View<TokMetaPacked> = Arena.alloc a n
+    { Kind = c0; Start = c1; Len = c2; Meta = c3 }
+
+let tokKind (tok: TokenSoA) (ti: int) : int = int tok.Kind.[ti]
+let tokStart (tok: TokenSoA) (ti: int) : int = tok.Start.[ti].Pos
+let tokLen (tok: TokenSoA) (ti: int) : int = tok.Len.[ti].Pos
+let tokCol (tok: TokenSoA) (ti: int) : int = tok.Meta.[ti].Col
+let tokIsLineStart (tok: TokenSoA) (ti: int) : bool = tok.Meta.[ti].LineStart
+
+/// RFC 0007 Dogfooding (T06): Tier-2 Inferred `StructOfArrays` (`DisjointColumns`, `CacheLine`-aligned) for PHG nodes.
+/// Split cleanly into 6 hot structural/graph columns (`PhgNodesCoreSoA`) + 6 analysis/range/reachability columns (`PhgNodesAnaSoA`),
+/// both allocated from one contiguous `Arena` in `phgNodesSoaCreate`.
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
+type PhgNodesCoreSoA = {
+    Kind   : View<NodeKind>
+    Parent : View<NodeIndex>
+    Scope  : View<NodeIndex>
+    RefTgt : View<NodeIndex>
+    Type   : View<NodeIndex>
+    Selw   : View<int>
+} invariant (
+    Parent.Length = Kind.Length && Scope.Length = Kind.Length && RefTgt.Length = Kind.Length &&
+    Type.Length = Kind.Length && Selw.Length = Kind.Length &&
+    View.disjoint Kind Parent && View.disjoint Kind Scope && View.disjoint Kind RefTgt &&
+    View.disjoint Kind Type && View.disjoint Kind Selw &&
+    View.disjoint Parent Scope && View.disjoint Parent RefTgt && View.disjoint Parent Type && View.disjoint Parent Selw &&
+    View.disjoint Scope RefTgt && View.disjoint Scope Type && View.disjoint Scope Selw &&
+    View.disjoint RefTgt Type && View.disjoint RefTgt Selw && View.disjoint Type Selw
+)
+
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
+type PhgNodesAnaSoA = {
+    Esc    : View<EscapeKind>
+    Plc    : View<PlacementKind>
+    Reach  : View<bool>
+    RValid : View<bool>
+    RMin   : View<int>
+    RMax   : View<int>
+} invariant (
+    Plc.Length = Esc.Length && Reach.Length = Esc.Length && RValid.Length = Esc.Length &&
+    RMin.Length = Esc.Length && RMax.Length = Esc.Length &&
+    View.disjoint Esc Plc && View.disjoint Esc Reach && View.disjoint Esc RValid &&
+    View.disjoint Esc RMin && View.disjoint Esc RMax &&
+    View.disjoint Plc Reach && View.disjoint Plc RValid && View.disjoint Plc RMin && View.disjoint Plc RMax &&
+    View.disjoint Reach RValid && View.disjoint Reach RMin && View.disjoint Reach RMax &&
+    View.disjoint RValid RMin && View.disjoint RValid RMax && View.disjoint RMin RMax
+)
+
+[<Struct>]
+type PhgNodesSoA = {
+    Core : PhgNodesCoreSoA
+    Ana  : PhgNodesAnaSoA
+}
+
+require let phgNodeSlotValid (ns: PhgNodesSoA) (nid: int) : bool =
+    0 <= nid && nid < ns.Core.Kind.Length && nid < ns.Ana.Esc.Length
+
+let phgNodesSoaCreate (cap: int) : PhgNodesSoA =
+    let n = if cap > 0 then cap else 1
+    let ar = Arena.create ((n + 8) * 6 + 32)
+    let c0 : View<NodeKind> = Arena.alloc ar n
+    let c1 : View<NodeIndex> = Arena.alloc ar n
+    let c2 : View<NodeIndex> = Arena.alloc ar n
+    let c3 : View<NodeIndex> = Arena.alloc ar n
+    let c4 : View<NodeIndex> = Arena.alloc ar n
+    let c5 : View<int> = Arena.alloc ar n
+    let a0 : View<EscapeKind> = Arena.alloc ar n
+    let a1 : View<PlacementKind> = Arena.alloc ar n
+    let a2 : View<bool> = Arena.alloc ar n
+    let a3 : View<bool> = Arena.alloc ar n
+    let a4 : View<int> = Arena.alloc ar n
+    let a5 : View<int> = Arena.alloc ar n
+    {
+        Core = { Kind = c0; Parent = c1; Scope = c2; RefTgt = c3; Type = c4; Selw = c5 }
+        Ana  = { Esc = a0; Plc = a1; Reach = a2; RValid = a3; RMin = a4; RMax = a5 }
+    }
+
+/// RFC 0007 Dogfooding (T05): Tier-2 Inferred `StructOfArrays` (`DisjointColumns`, `CacheLine`-aligned) for PHG hyperedges.
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
+type PhgEdgesSoA = {
+    Cro      : View<NodeIndex>
+    Target   : View<NodeIndex>
+    SrcStart : View<NodeIndex>
+    SrcCount : View<NodeIndex>
+} invariant (
+    Target.Length = Cro.Length && SrcStart.Length = Cro.Length && SrcCount.Length = Cro.Length &&
+    View.disjoint Cro Target && View.disjoint Cro SrcStart && View.disjoint Cro SrcCount &&
+    View.disjoint Target SrcStart && View.disjoint Target SrcCount && View.disjoint SrcStart SrcCount
+)
+
+require let phgEdgeSlotValid (e: PhgEdgesSoA) (idx: int) : bool =
+    0 <= idx && idx < e.Cro.Length
+
+let phgEdgesSoaCreate (cap: int) : PhgEdgesSoA =
+    let n = if cap > 0 then cap else 1
+    let ar = Arena.create ((n + 8) * 2 + 32)
+    let c0 : View<NodeIndex> = Arena.alloc ar n
+    let c1 : View<NodeIndex> = Arena.alloc ar n
+    let c2 : View<NodeIndex> = Arena.alloc ar n
+    let c3 : View<NodeIndex> = Arena.alloc ar n
+    { Cro = c0; Target = c1; SrcStart = c2; SrcCount = c3 }
+
+/// RFC 0007 Dogfooding (T03): Tier-2 Inferred `StructOfArrays` (`DisjointColumns`, `CacheLine`-aligned) for PHG obligations.
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
+type PhgObsSoA = {
+    Site   : View<NodeIndex>
+    Kind   : View<ObligationKind>
+    Status : View<ObligationStatus>
+    Lo     : View<int>
+    Hi     : View<int>
+    Aux    : View<NodeIndex>
+} invariant (
+    Kind.Length = Site.Length && Status.Length = Site.Length && Lo.Length = Site.Length &&
+    Hi.Length = Site.Length && Aux.Length = Site.Length &&
+    View.disjoint Site Kind && View.disjoint Site Status && View.disjoint Site Lo &&
+    View.disjoint Site Hi && View.disjoint Site Aux &&
+    View.disjoint Kind Status && View.disjoint Kind Lo && View.disjoint Kind Hi && View.disjoint Kind Aux &&
+    View.disjoint Status Lo && View.disjoint Status Hi && View.disjoint Status Aux &&
+    View.disjoint Lo Hi && View.disjoint Lo Aux && View.disjoint Hi Aux
+)
+
+require let phgObsSlotValid (o: PhgObsSoA) (idx: int) : bool =
+    0 <= idx && idx < o.Site.Length
+
+let phgObsSoaCreate (cap: int) : PhgObsSoA =
+    let n = if cap > 0 then cap else 1
+    let ar = Arena.create ((n + 8) * 4 + 32)
+    let c0 : View<NodeIndex> = Arena.alloc ar n
+    let c1 : View<ObligationKind> = Arena.alloc ar n
+    let c2 : View<ObligationStatus> = Arena.alloc ar n
+    let c3 : View<int> = Arena.alloc ar n
+    let c4 : View<int> = Arena.alloc ar n
+    let c5 : View<NodeIndex> = Arena.alloc ar n
+    { Site = c0; Kind = c1; Status = c2; Lo = c3; Hi = c4; Aux = c5 }
+
+/// RFC 0007 Dogfooding (T04): Tier-2 Inferred `StructOfArrays` (`DisjointColumns`, `CacheLine`-aligned) for PHG contracts.
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
+type PhgCtsSoA = {
+    Owner  : View<NodeIndex>
+    Clause : View<NodeIndex>
+    Pred   : View<NodeIndex>
+    Else   : View<NodeIndex>
+    Packed : View<NodeIndex>
+    Aux    : View<NodeIndex>
+} invariant (
+    Clause.Length = Owner.Length && Pred.Length = Owner.Length && Else.Length = Owner.Length &&
+    Packed.Length = Owner.Length && Aux.Length = Owner.Length &&
+    View.disjoint Owner Clause && View.disjoint Owner Pred && View.disjoint Owner Else &&
+    View.disjoint Owner Packed && View.disjoint Owner Aux &&
+    View.disjoint Clause Pred && View.disjoint Clause Else && View.disjoint Clause Packed && View.disjoint Clause Aux &&
+    View.disjoint Pred Else && View.disjoint Pred Packed && View.disjoint Pred Aux &&
+    View.disjoint Else Packed && View.disjoint Else Aux && View.disjoint Packed Aux
+)
+
+require let phgCtsSlotValid (c: PhgCtsSoA) (idx: int) : bool =
+    0 <= idx && idx < c.Owner.Length
+
+let phgCtsSoaCreate (cap: int) : PhgCtsSoA =
+    let n = if cap > 0 then cap else 1
+    let ar = Arena.create ((n + 8) * 3 + 32)
+    let c0 : View<NodeIndex> = Arena.alloc ar n
+    let c1 : View<NodeIndex> = Arena.alloc ar n
+    let c2 : View<NodeIndex> = Arena.alloc ar n
+    let c3 : View<NodeIndex> = Arena.alloc ar n
+    let c4 : View<NodeIndex> = Arena.alloc ar n
+    let c5 : View<NodeIndex> = Arena.alloc ar n
+    { Owner = c0; Clause = c1; Pred = c2; Else = c3; Packed = c4; Aux = c5 }
+
+/// RFC 0007 Dogfooding (T02): Tier-2 Inferred `StructOfArrays` (`DisjointColumns`, `CacheLine`-aligned) for the closed-set universe table.
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
+type PhgCsUnivSoA = {
+    Hash  : View<int>
+    Outer : View<int>
+    Ty    : View<int>
+    Fp    : View<int>
+} invariant (
+    Outer.Length = Hash.Length && Ty.Length = Hash.Length && Fp.Length = Hash.Length &&
+    View.disjoint Hash Outer && View.disjoint Hash Ty && View.disjoint Hash Fp &&
+    View.disjoint Outer Ty && View.disjoint Outer Fp && View.disjoint Ty Fp
+)
+
+require let csUnivSlotValid (u: PhgCsUnivSoA) (idx: int) : bool =
+    0 <= idx && idx < u.Hash.Length
+
+/// Allocate an `Arena`-backed Tier-2 `PhgCsUnivSoA` (4 disjoint `CacheLine`-aligned columns of length `CS_UNIV_CAP`).
+let phgCsUnivSoaCreate (arena: Arena) : PhgCsUnivSoA =
+    ensure fun r -> r.Hash.Length = CS_UNIV_CAP
+    let c0 : View<int> = Arena.alloc arena CS_UNIV_CAP
+    let c1 : View<int> = Arena.alloc arena CS_UNIV_CAP
+    let c2 : View<int> = Arena.alloc arena CS_UNIV_CAP
+    let c3 : View<int> = Arena.alloc arena CS_UNIV_CAP
+    { Hash = c0; Outer = c1; Ty = c2; Fp = c3 }
+
+/// RFC 0007 Dogfooding (T01): Tier-2 Inferred `StructOfArrays` (`DisjointColumns`, `CacheLine`-aligned) for the 8-column `PhgTheoremStore`.
+[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
+type PhgTheoremSoA = {
+    Id        : View<int>
+    PremiseFp : View<int>
+    BodyFp    : View<int>
+    Verdict   : View<int>
+    Kind      : View<int>
+    Owner     : View<int>
+    Flags     : View<int>
+    Hits      : View<int>
+} invariant (
+    PremiseFp.Length = Id.Length && BodyFp.Length = Id.Length && Verdict.Length = Id.Length &&
+    Kind.Length = Id.Length && Owner.Length = Id.Length && Flags.Length = Id.Length && Hits.Length = Id.Length &&
+    View.disjoint Id PremiseFp && View.disjoint Id BodyFp && View.disjoint Id Verdict &&
+    View.disjoint Id Kind && View.disjoint Id Owner && View.disjoint Id Flags && View.disjoint Id Hits &&
+    View.disjoint PremiseFp BodyFp && View.disjoint PremiseFp Verdict && View.disjoint PremiseFp Kind &&
+    View.disjoint PremiseFp Owner && View.disjoint PremiseFp Flags && View.disjoint PremiseFp Hits &&
+    View.disjoint BodyFp Verdict && View.disjoint BodyFp Kind && View.disjoint BodyFp Owner &&
+    View.disjoint BodyFp Flags && View.disjoint BodyFp Hits && View.disjoint Verdict Kind &&
+    View.disjoint Verdict Owner && View.disjoint Verdict Flags && View.disjoint Verdict Hits &&
+    View.disjoint Kind Owner && View.disjoint Kind Flags && View.disjoint Kind Hits &&
+    View.disjoint Owner Flags && View.disjoint Owner Hits && View.disjoint Flags Hits
+)
+
+require let thmSoaSlotValid (t: PhgTheoremSoA) (slot: int) : bool =
+    0 <= slot && slot < t.Id.Length
+
+/// Allocate a fresh `Arena`-backed Tier-2 `PhgTheoremSoA` (8 disjoint `CacheLine`-aligned columns of length `THM_CAP`).
+let phgThmSoaCreate (arena: Arena) : PhgTheoremSoA =
+    let c0 : View<int> = Arena.alloc arena THM_CAP
+    let c1 : View<int> = Arena.alloc arena THM_CAP
+    let c2 : View<int> = Arena.alloc arena THM_CAP
+    let c3 : View<int> = Arena.alloc arena THM_CAP
+    let c4 : View<int> = Arena.alloc arena THM_CAP
+    let c5 : View<int> = Arena.alloc arena THM_CAP
+    let c6 : View<int> = Arena.alloc arena THM_CAP
+    let c7 : View<int> = Arena.alloc arena THM_CAP
+    { Id = c0; PremiseFp = c1; BodyFp = c2; Verdict = c3; Kind = c4; Owner = c5; Flags = c6; Hits = c7 }
+
+/// Project a Tier-2 `PhgTheoremSoA` over a 0-based backing buffer of length `>= THM_STRIDE * THM_CAP`.
+let phgThmSoaOfStore (backing: int array) : PhgTheoremSoA =
+    require (THM_STRIDE * THM_CAP <= backing.Length)
+    ensure fun r -> r.Id.Length = THM_CAP
+    let c0 = View.slice 0 (THM_CAP - 1) backing
+    let c1 = View.slice THM_CAP (2 * THM_CAP - 1) backing
+    let c2 = View.slice (2 * THM_CAP) (3 * THM_CAP - 1) backing
+    let c3 = View.slice (3 * THM_CAP) (4 * THM_CAP - 1) backing
+    let c4 = View.slice (4 * THM_CAP) (5 * THM_CAP - 1) backing
+    let c5 = View.slice (5 * THM_CAP) (6 * THM_CAP - 1) backing
+    let c6 = View.slice (6 * THM_CAP) (7 * THM_CAP - 1) backing
+    let c7 = View.slice (7 * THM_CAP) (8 * THM_CAP - 1) backing
+    { Id = c0; PremiseFp = c1; BodyFp = c2; Verdict = c3; Kind = c4; Owner = c5; Flags = c6; Hits = c7 }

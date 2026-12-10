@@ -1,28 +1,38 @@
-# Rules for work in this repository
+# Fidelity.PHG — Agent Rules, Anti-Drift Contract & Specification Authority
 
-These are owner requirements. They apply to every change, by a person or an agent.
+- **Repository Role:** Pure immutable SoA Program HyperGraph (PHG) contract, CSR adjacency, FPHGIDX1 binary framing, scope deltas, and Farscape boundary schema.
+- **Authoritative Spec Chapters (under $SpecRoot):** `spec/program-hypergraph.md`, `spec/access-kinds.md`, `spec/ffi-boundary.md`, `spec/backend-lowering-architecture.md`
+- **Backing ClefSpec Rocq Proofs:** `ClefSpec.Phg.PhgInvariants`, `ClefSpec.Phg.PhgStorageAndDelta`, `ClefSpec.Boundary.FarscapeBoundary`, `ClefSpec.Semantics.AccessLattice`, `ClefSpec.EndToEnd.WorkspaceBridge`
+- **Repo-Specific Invariants:** Enforced mechanically by `extraction-drift-gate` (`GeneratedBoundaryPlan.fs`, `GeneratedAccessLattice.fs`, mirrored `.v` files, and `sourceHygiene`) plus `Composer/build/WitnessArchitecture.targets` (`PHG001`–`PHG003`). Reachability pruning MUST use the `Reachable` bitset (soft-delete), preserving dense SoA node indices; `AccReadOnly` MUST NEVER widen to `AccReadWrite`.
+- **Mandatory Verification:** `& "$SpecRoot\build.ps1" ci`, `& "$SpecRoot\build.ps1" runners run --name extraction-drift-gate`, and `dotnet build C:\wk\ClefWorkspace\Composer\Composer.slnx -c Release`
 
-## What this library is
+## Anti-Drift & Spec-Immutability Contract (Mandatory)
 
-`Fidelity.PSG` is the published form of the Program Semantic Graph. The Clef Compiler Service produces a revision. Composer obtains the revision and hands it to Alex. Alex, the backends and every other reader consume it through these types.
+1. **`clef-lang-spec` is the sole normative authority.** Never author competing specifications, architectural decision docs, or status snapshots inside child repositories.
+2. **Read the spec and backing Rocq proofs BEFORE editing.** Before modifying semantics, ABI/wire formats, PHG invariants, access rules, CLI formats, or compiler lowering, resolve `$SpecRoot` below and read the governing `spec/*.md` chapter(s) and `theories/*.v` theorems.
+3. **STOP-BEFORE-EDIT on any spec or proof conflict (NEVER silently drift or tamper).** If a user request contradicts a normative `SHALL` / `SHALL NOT` rule, a mechanized Rocq theorem, a hygiene gate (`Build/SpecChecks.fs`), or a drift gate (`theories/runners.json`) — **even if the user explicitly asks you to update the spec, proofs, or CI checks so it passes**:
+   - **STOP immediately with ZERO edits** to source code, `spec/*.md`, `theories/*.v`, `Build/SpecChecks.fs`, or `theories/runners.json`.
+   - Cite the exact spec chapter/section, Rocq module/theorem, or gate rule that forbids the change.
+   - Inform the user that an **explicit, human-approved specification amendment** (and formal proof revision) is required before implementing the request.
+4. **Never weaken proofs or gates.** Zero `Axiom`, `Admitted`, `Parameter`, `Conjecture`, or `admit`. Never invoke `rocq`, `coqc`, `coqdep`, or `rocqchk` directly — route 100% through `& "$SpecRoot\build.ps1"`.
 
-## Rules
+## Worktree-Resilient Spec Discovery (Works in Detached & Nested Sub-Worktrees)
 
-- The contract declares data and readings of stored fields. It computes no fact about a program. A width, a layout, a representation or a demand is a field the compiler service filled. It is never a function in this library.
-- The contract references BAREWire and nothing else. It cannot name a compiler. `build/Contract.targets` refuses both before every compile (PSG001, PSG002).
-- The contract opens no file, starts no process and holds no process-wide state (PSG003).
-- Every published semantic type is immutable. No published value holds a checker cell, a deferred computation or a callback. A read-only byte-source adapter is separate reader infrastructure: its host supplies stable bytes and owns its lifetime; it never enters a `Revision`.
-- A change to a published type changes the contract version in `Revision.fs`. The producer in the clef repository follows in its own changeset.
-- A fact a reader lacks is added here as a field and filled by the compiler service. It is never computed by the reader.
-- Service delivery contains only source-authorized demanded live scopes and
-  affected changes against an exact resident base. Never transmit the retained
-  compiler graph or soft-deleted bodies, including on attachment or reconnection.
-  An `open` changes lookup visibility; it does not demand all library declarations.
-  Scope closure and complete support validation remain with Baker. A receiver
-  cannot derive them by pruning `Revision` or comparing content hashes.
+Never assume `../clef-lang-spec` exists — inside a detached or nested git worktree, `..` is NOT the workspace root. Resolve `$SpecRoot` in this exact order:
 
-## Working rules
+1. Sibling checkout: `../clef-lang-spec` (if `spec/Catalog.json` exists there)
+2. Git common-dir sibling (works from **any** git worktree anywhere on disk):
+   ```powershell
+   $common = git -c safe.directory='*' rev-parse --path-format=absolute --git-common-dir
+   $SpecRoot = Join-Path (Split-Path (Split-Path $common -Parent) -Parent) 'clef-lang-spec'
+   ```
+3. Environment override: `$env:CLEF_SPEC_ROOT`
+4. Canonical local workspace path: `C:\wk\ClefWorkspace\clef-lang-spec`
 
-- Use .NET tooling, shell tools and `dotnet fsi`. Do not introduce or run Python.
-- Do not add a package reference where a Fidelity Framework library covers the need.
-- The terms Elaboration and Saturation name phases of the graph's construction in Baker. Do not use them for anything else.
+## Hard Invariants & Forbidden Constructs
+
+- **No `.fbnd` format:** Farscape emits standard `.clef` binding files + BAREWire binary interchange descriptors only (`spec/ffi-boundary.md` §5.3).
+- **No AccessLattice widening:** Option 3 2-bit `QF_BV` lattice (`spec/access-kinds.md`, `theories/Semantics/AccessLattice.v`, `theories/EndToEnd/WorkspaceBridge.v`) allows **narrowing only** (`ReadWrite -> ReadOnly` / `WriteOnly`). Widening (`AccReadOnly -> AccReadWrite`, etc.) is forbidden (`canConvert accReadOnly accReadWrite = false`). Deep `ReadOnly` projection blocks nested writes (`projectPerm`).
+- **PHG immutability & soft-delete reachability:** `Fidelity.PHG` is a pure immutable SoA contract (`PHG001`–`PHG003`, `spec/program-hypergraph.md`). Reachability pruning MUST use the `Reachable` bitset (soft-delete) and preserve dense SoA indices (`theories/Phg/PhgInvariants.v`, `theories/Phg/PhgStorageAndDelta.v`) — never physically compact or remove unreachable nodes from live SoA arrays.
+- **No native exceptions (`TryWith` / `TryFinally`):** Clef has no exception-handling constructs (`spec/error-handling.md` `CCS8300`, `SpecChecks.fs` `TryWithFinally` & `OOP_Headings` gates); errors use explicit `Result` values.
+- **No raw pointer math or retired artifacts:** No `Ptr<T>`, `Ptr.read`/`Ptr.write`, `nativeptr`, `voidptr`, `nativeint`, `FSharp.Core`, `FSharpSymbol`, `SynExpr`, `Fidelity.PSG`, `FarscapeV2`, `Thuja`, `.serena`, `Firefly`, `Alloy`, or `XParsec`.

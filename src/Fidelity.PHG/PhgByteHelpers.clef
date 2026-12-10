@@ -1,0 +1,185 @@
+module Fidelity.PHG.PhgByteHelpers
+open Fidelity.PHG.PhgTypes
+open Fidelity.PHG.PhgSoaLayout
+
+// =========================================================================
+// Pure Byte-Slice, Hashing, Token Literal, Stack & Text Emission Helpers
+// =========================================================================
+// =========================================================================
+// Pure Read-Only PHG SoA Accessors & Byte-Buffer Emitters (Zone A)
+// =========================================================================
+
+let bytesEq (a: int array) (aOff: int) (aLen: int) (b: int array) (bOff: int) (bLen: int) : bool =
+    if aLen <> bLen then false
+    else
+        let mutable i = 0
+        let mutable ok = true
+        while i < aLen && ok do
+            if a.[aOff + i] <> b.[bOff + i] then ok <- false
+            i <- i + 1
+        ok
+
+let bytesEqLit (src: int array) (off: int) (len: int) (lit: string) : bool =
+    let n = lit.Length
+    if len <> n then false
+    else
+        let mutable i = 0
+        let mutable ok = true
+        while i < n && ok do
+            if src.[off + i] <> int lit.[i] then ok <- false
+            i <- i + 1
+        ok
+
+let tokEqLit (src: int array) (tok: TokenSoA) (ti: int) (lit: string) : bool =
+    let s = tok.Start.[ti].Pos
+    let l = tok.Len.[ti].Pos
+    bytesEqLit src s l lit
+
+let pushStk (stk: int array) (st: int array) (v: int) : unit =
+    let top = st.[stSlotIdx StateSlot.StkTop]
+    stk.[top] <- v
+    st.[stSlotIdx StateSlot.StkTop] <- top + 1
+
+let decodeEscape (c: int) : int =
+    if c = int 'n' then 10
+    elif c = int 'r' then 13
+    elif c = int 't' then 9
+    elif c = int '0' then 0
+    elif c = int '\\' then int '\\'
+    elif c = int '"' then int '"'
+    elif c = int '\'' then int '\''
+    else c
+
+let hexNibble (c: int) : int =
+    ensure fun r -> 0 <= r && r <= 15
+    if c >= int '0' && c <= int '9' then c - int '0'
+    elif c >= int 'a' && c <= int 'f' then c - int 'a' + 10
+    elif c >= int 'A' && c <= int 'F' then c - int 'A' + 10
+    else 0
+
+let parseIntVal (src: int array) (tok: TokenSoA) (ti: int) : int =
+    if ti < 0 then -(ti + 1)
+    else
+        let s = tokStart tok ti
+        let l = tokLen tok ti
+        if l <= 0 then 0
+        elif src.[s] = int '\'' then
+            if l = 8 && src.[s + 1] = int '\\' && src.[s + 2] = int 'u' then
+                (hexNibble src.[s + 3] <<< 12) ||| (hexNibble src.[s + 4] <<< 8) ||| (hexNibble src.[s + 5] <<< 4) ||| hexNibble src.[s + 6]
+            elif l = 6 && src.[s + 1] = int '\\' && src.[s + 2] >= int '0' && src.[s + 2] <= int '9' then
+                (src.[s + 2] - int '0') * 100 + (src.[s + 3] - int '0') * 10 + (src.[s + 4] - int '0')
+            elif l >= 3 && src.[s + 1] = int '\\' then decodeEscape src.[s + 2]
+            elif l >= 2 then src.[s + 1]
+            else 0
+        else
+            let endIdx = s + l
+            let mutable i = s
+            let mutable rad = 10
+            if endIdx - i >= 2 && src.[i] = int '0' && (src.[i + 1] = int 'x' || src.[i + 1] = int 'X') then
+                rad <- 16
+                i <- i + 2
+            let mutable acc = 0
+            while i < endIdx do
+                let c = src.[i]
+                if c <> int '_' then
+                    let d =
+                        if c >= int '0' && c <= int '9' then c - int '0'
+                        elif c >= int 'a' && c <= int 'f' then c - int 'a' + 10
+                        elif c >= int 'A' && c <= int 'F' then c - int 'A' + 10
+                        else 0
+                    acc <- acc * rad + d
+                i <- i + 1
+            acc
+
+let hashSlice (buf: int array) (off: int) (len: int) (seed: int) : int =
+    let mutable h = (2166136261 ^^^ seed) * 16777619
+    let mutable i = 0
+    while i < len do
+        h <- (h ^^^ (buf.[off + i] &&& 255)) * 16777619
+        i <- i + 1
+    if h < 0 then 0 - h else h
+
+let emitOctet (out: int array) (st: int array) (b: int) : unit =
+    let p = st.[stSlotIdx StateSlot.OutLen]
+    out.[p] <- b &&& 255
+    st.[stSlotIdx StateSlot.OutLen] <- p + 1
+
+let emitStr (out: int array) (st: int array) (s: string) : unit =
+    let n = s.Length
+    let p = st.[stSlotIdx StateSlot.OutLen]
+    let mutable i = 0
+    while i < n do
+        out.[p + i] <- int s.[i]
+        i <- i + 1
+    st.[stSlotIdx StateSlot.OutLen] <- p + n
+
+let emitSlice (out: int array) (st: int array) (src: int array) (off: int) (len: int) : unit =
+    let p = st.[stSlotIdx StateSlot.OutLen]
+    if len > 0 then
+        Array.blit src off out p len
+        st.[stSlotIdx StateSlot.OutLen] <- p + len
+
+let emitInt (out: int array) (st: int array) (v: int) : unit =
+    if v = 0 then
+        emitOctet out st (int '0')
+    elif v > 0 && v < 10 then
+        emitOctet out st (int '0' + v)
+    else
+        let mutable cur = v
+        let isNeg = v < 0
+        if isNeg then
+            emitOctet out st (int '-')
+        let startP = st.[stSlotIdx StateSlot.OutLen]
+        let mutable p = startP
+        if isNeg then
+            let q = cur / 10
+            let r = -(cur % 10)
+            out.[p] <- int '0' + (r &&& 15)
+            p <- p + 1
+            cur <- -q
+        while cur > 0 do
+            let d = cur % 10
+            out.[p] <- int '0' + (d &&& 15)
+            p <- p + 1
+            cur <- cur / 10
+        st.[stSlotIdx StateSlot.OutLen] <- p
+        let mutable lo = startP
+        let mutable hi = p - 1
+        while lo < hi do
+            let t = out.[lo]
+            out.[lo] <- out.[hi]
+            out.[hi] <- t
+            lo <- lo + 1
+            hi <- hi - 1
+
+let emitIndent (out: int array) (st: int array) (indent: int) : unit =
+    let n = indent * 2
+    let p = st.[stSlotIdx StateSlot.OutLen]
+    let mutable i = 0
+    while i < n do
+        out.[p + i] <- int ' '
+        i <- i + 1
+    st.[stSlotIdx StateSlot.OutLen] <- p + n
+
+let freshSsa (st: int array) : int =
+    let id = st.[stSlotIdx StateSlot.Ssa]
+    st.[stSlotIdx StateSlot.Ssa] <- id + 1
+    id
+
+let emitSsa (out: int array) (st: int array) (ssa: int) : unit =
+    let p = st.[stSlotIdx StateSlot.OutLen]
+    out.[p] <- int '%'
+    out.[p + 1] <- int 'v'
+    st.[stSlotIdx StateSlot.OutLen] <- p + 2
+    emitInt out st ssa
+
+/// Format a 64-bit integer as 16 lowercase hex chars (for `.clef/cache/<name>-<fp>.fphgidx`).
+let phgHex64 (v: int) : string =
+    let buf : int array = Array.zeroCreate 16
+    let mutable i = 0
+    while i < 16 do
+        let shift = (15 - i) * 4
+        let nib = (Bits.shrUnsigned v shift) &&& 15
+        buf.[i] <- if nib < 10 then 48 + nib else 87 + nib
+        i <- i + 1
+    String.fromBytes buf

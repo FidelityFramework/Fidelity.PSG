@@ -1,0 +1,531 @@
+module Fidelity.PHG.PhgCompilerSlots
+open Fidelity.PHG.PhgTypes
+
+// =========================================================================
+// Compiler Scratch-Region & Table Slot Bases/Caps (SymRegion, ProofKernel,
+// ContractChecker, CE & Closed-Set bounds + structural disjointness proves)
+// =========================================================================
+let [<Literal>] SYM_CAP = 655360
+
+type SymRegion =
+    | ConstBase = 0
+    | FnBase = 8192
+    | LocBase = 40960
+    | StrBase = 73728
+    | RecBase = 139264
+    | RecFldBase = 147456
+    | DuBase = 163840
+    | DuCaseBase = 167936
+    | TupBase = 188416
+    | OptBase = 192512
+    | ResBase = 196608
+    | FnSigBase = 200704
+    | ModBase = 212992
+    | SigElemBase = 221184
+    | HashConstBase = 262144
+    | HashFnBase = 270336
+    | HashStrBase = 286720
+    | HashRecBase = 319488
+    | HashDuBase = 323584
+    | HashCaseBase = 327680
+    | HashDirty = 335872
+    | RecFlagsBase = 336000
+    | RecInvBase = 337000
+    | DuInvBase = 338000
+    | DiagBase = 340000
+    | MeasBase = 342000
+    | DimBase = 343000
+    | JsRefCnt = 348000
+    | JsRefBase = 348004
+    | ArrCnt = 349000
+    | ArrBase = 349004
+    | CapCnt = 350000
+    | CapBase = 350004
+    | LamMetaBase = 358200
+    | GTypeCnt = 366500
+    | GTypeBase = 366504
+    | GTypeKeyBase = 367536
+    | TParamCnt = 368000
+    | TParamBase = 368004
+    | MonoTypeCnt = 370000
+    | MonoTypeKeyBase = 370004
+    | MonoTypeMetaBase = 371040
+    | TSubCnt = 377200
+    | TSubBase = 377204
+    | MonoFnCnt = 379000
+    | MonoFnKeyBase = 379004
+    | MonoFnMetaBase = 380040
+    | ExternCtBase = 390000
+    | SigNodeBase = 395000
+    | TcFlags = 398000
+    | MatchPlanCnt = 398100
+    | MatchPlanBase = 398104
+    | MatchLutCnt = 406300
+    | MatchLutBase = 406304
+    | EnumCnt = 439100
+    | EnumBase = 439104
+    | EnumCaseCnt = 441200
+    | EnumCaseBase = 441204
+    | DuFlagsBase = 449400
+    | RfnCnt = 450000
+    | RfnBase = 450004
+    | MutualGrpCnt = 452096
+    | MutualGrpBase = 452100
+    | CeModFlagsBase = 457000
+    | CeOpCnt = 457600
+    | CeOpBase = 457604
+    | CeSeqCnt = 461700
+    | CeSeqBase = 461704
+    | CeExtCnt = 462800
+    | CeExtBase = 462804
+    | CeOpenCnt = 463100
+    | CeOpenBase = 463104
+    | DocAttrCnt = 465200
+    | DocAttrBase = 465204
+    | MlirFlags = 477500
+    | ViewCnt = 478000
+    | ViewBase = 478004
+    | RoViewCnt = 479000
+    | RoViewBase = 479004
+    | ListCnt = 480000
+    | ListBase = 480004
+    | AbbrevCnt = 482000
+    | AbbrevBase = 482004
+    | CsConstrCnt = 484100
+    | CsConstrBase = 484104
+    | CsMemCnt = 488300
+    | CsMemBase = 488304
+    | CsLawCnt = 496600
+    | CsLawBase = 496604
+    | FnCsMapBase = 498700
+    | CsMonoArgCnt = 502800
+    | CsMonoArgBase = 502804
+    | CsAblawCnt = 519200
+    | CsAblawBase = 519204
+    | AbbrevOwnerBase = 523808
+    | CsCurScope = 524068
+    | RecLayoutBase = 524300
+    | RecBitFldBase = 528300
+    | ZiSettledBase = 544700
+    | ZiValBase = 545212
+    | ArenaAlignMaskBase = 545724
+    | PhgLenClassBase = 546236
+    | PhgRootIdBase = 579004
+    | HashEnumBase = 620000
+    | HashModBase = 622000
+    | OpenModCnt = 623500
+    | OpenModBase = 623504
+    | OpenSnapPoolCnt = 623540
+    | OpenSnapMetaCnt = 623544
+    | OpenSnapMetaBase = 623548
+    | OpenSnapPoolBase = 625600
+    | ModOuterOpenSnapBase = 641984
+    | FnOpenSnapBase = 643348
+    | CeExtendsCnt = 647500
+    | CeExtendsBase = 647504
+
+let symSlot (r: SymRegion) : int =
+    require (int r >= 0 && int r < SYM_CAP)
+    ensure fun idx -> idx >= 0 && idx < SYM_CAP && idx = int r
+    int r
+
+// Open-addressed FNV-1a O(1) hash tables inside `sym` (store `idx + 1`; 0 = empty!)
+let [<Literal>] SYM_HASH_CONST_MASK = 8191
+let [<Literal>] SYM_HASH_FN_MASK = 16383
+let [<Literal>] SYM_HASH_STR_MASK = 32767
+let [<Literal>] SYM_HASH_REC_MASK = 4095
+let [<Literal>] SYM_HASH_DU_MASK = 4095
+let [<Literal>] SYM_HASH_CASE_MASK = 8191
+let [<Literal>] SYM_HASH_ENUM_MASK = 1023
+let [<Literal>] SYM_HASH_MOD_MASK = 1023
+let [<Literal>] OPEN_MOD_CAP = 32
+let [<Literal>] OPEN_SNAP_CAP = 1024
+let [<Literal>] OPEN_SNAP_POOL_CAP = 16384
+let [<Literal>] SYM_CE_EXTENDS_CAP = 512
+
+prove sym_enum_mod_hash_regions_disjoint =
+    ensure ((int SymRegion.PhgRootIdBase) + 32768 < (int SymRegion.HashEnumBase)
+            && (int SymRegion.HashEnumBase) + SYM_HASH_ENUM_MASK + 1 < (int SymRegion.HashModBase)
+            && (int SymRegion.HashModBase) + SYM_HASH_MOD_MASK + 1 <= (int SymRegion.OpenModCnt)
+            && (int SymRegion.OpenModCnt) + 4 <= (int SymRegion.OpenModBase)
+            && (int SymRegion.OpenModBase) + OPEN_MOD_CAP <= (int SymRegion.OpenSnapPoolCnt)
+            && (int SymRegion.OpenSnapPoolCnt) + 4 <= (int SymRegion.OpenSnapMetaCnt)
+            && (int SymRegion.OpenSnapMetaCnt) + 4 <= (int SymRegion.OpenSnapMetaBase)
+            && (int SymRegion.OpenSnapMetaBase) + OPEN_SNAP_CAP * 2 <= (int SymRegion.OpenSnapPoolBase)
+            && (int SymRegion.OpenSnapPoolBase) + OPEN_SNAP_POOL_CAP <= (int SymRegion.ModOuterOpenSnapBase)
+            && (int SymRegion.ModOuterOpenSnapBase) + 1364 <= (int SymRegion.FnOpenSnapBase)
+            && (int SymRegion.FnOpenSnapBase) + 4096 <= (int SymRegion.CeExtendsCnt)
+            && (int SymRegion.CeExtendsCnt) + 4 <= (int SymRegion.CeExtendsBase)
+            && (int SymRegion.CeExtendsBase) + SYM_CE_EXTENDS_CAP * 2 < SYM_CAP)
+// Structured diagnostics table inside `sym` (stride 4: off, len, codeId, aux; cap 256 -> 340000..341023)
+let [<Literal>] SYM_DIAG_CAP = 256
+// Units-of-Measure & Dimension Vector tables inside `sym`
+let [<Literal>] SYM_MEAS_CAP = 64
+let [<Literal>] SYM_DIM_CAP = 256
+let [<Literal>] SYM_DIM_STRIDE = 16
+// Foreign JsRef<'T> and generic typed array interning tables inside `sym`
+let [<Literal>] SYM_JSREF_CAP = 512
+let [<Literal>] SYM_ARR_CAP = 512
+// Flat SoA closure capture & nested-function metadata (`spec/closure-representation.md`)
+// SYM_CAP_BASE: stride 4 per capture [off, len, ty, flags] (bit 0 = isMut)
+// SYM_LAM_META_BASE: indexed by lamId, stride 4 [capStart, capCnt, lamFlags, ownerLetN]
+let [<Literal>] SYM_CAP_CAP = 2048
+let [<Literal>] SYM_LAM_META_CAP = 2048
+let [<Literal>] SYM_REC_FLAGS_CAP = 1000
+let [<Literal>] SYM_REC_INV_CAP = 1000
+let [<Literal>] SYM_DU_INV_CAP = 1000
+prove phg_rfc0006_sym_tables_in_bounds =
+    ensure (
+        (int SymRegion.HashDirty) < (int SymRegion.RecFlagsBase)
+        && (int SymRegion.RecFlagsBase) + SYM_REC_FLAGS_CAP <= (int SymRegion.RecInvBase)
+        && (int SymRegion.RecInvBase) + SYM_REC_INV_CAP <= (int SymRegion.DuInvBase)
+        && (int SymRegion.DuInvBase) + SYM_DU_INV_CAP <= (int SymRegion.DiagBase)
+        && ((int DuFlag.Abstract) &&& ((int DuFlag.TagOnly) ||| (int DuFlag.Struct))) = 0
+        && ((int GTypeFlag.Abstract) &&& ((int GTypeFlag.IsUnion) ||| (int GTypeFlag.Struct))) = 0
+    )
+// Monomorphized Generics Columnar SoA Tables (`spec/native-type-mappings.md`, `spec/discriminated-union-representation.md`)
+// SYM_GTYPE_BASE: stride 8 [nameOff, nameLen, kind(0=rec,1=du), dn, tpStart, tpCnt, ownerModId, nameHash]
+// SYM_GTYPE_KEY_BASE: contiguous i64 nameHash column (cap 128 + 4 SIMD padding lanes), probed 4-wide via Simd.matchEq4 + Bits.ctz
+let [<Literal>] SYM_GTYPE_CAP = 128
+// SYM_TPARAM_BASE: stride 2 [off, len] for declared `'T, 'U` type parameters on generic types & functions
+let [<Literal>] SYM_TPARAM_CAP = 512
+// SYM_MONO_TYPE_KEY_BASE: contiguous packed i64 key column (cap 1024 + 4 SIMD padding), probed 4-wide via Simd.matchEq4 + Bits.ctz
+// SYM_MONO_TYPE_META_BASE: parallel stride 6 [kindAndTid, argCnt, a0, a1, a2, concreteRecOrDuId]
+let [<Literal>] SYM_MONO_TYPE_CAP = 1024
+// Active type-variable substitution stack: stride 3 [off, len, concreteTy], cap 32
+let [<Literal>] SYM_TSUB_CAP = 32
+// SYM_MONO_FN_KEY_BASE: contiguous packed i64 key column (cap 1024 + 4 SIMD padding), probed 4-wide via Simd.matchEq4 + Bits.ctz
+// SYM_MONO_FN_META_BASE: parallel stride 8 [templateFi, argCnt, a0, a1, a2, a3, concreteFi, flags]
+let [<Literal>] SYM_MONO_FN_CAP = 1024
+// Generic function template flag bit (bit 28: disjoint from bits 0..7 flags, 8..15 externRetAbi, 16..27 ownerTag)
+// Monomorphized concrete function tag bit in `sym.[fo + 7]` (bit 29: disjoint from lamId/cSymTok and lower 16-bit monoIdx)
+// Phase 1 ProofKernel contract tables inside `sym` (disjoint from SYM_MONO_FN_META_BASE..388231)
+// SYM_EXTERN_CT_BASE: indexed by fi (cap 4096), stores `clauseBlk + 1` (0 = none) for `[<FidelityExtern>] val` contracts
+// SYM_SIG_NODE_BASE: indexed by sigElemIdx (cap 2048), stores `astNodeId + 1` (0 = none) for signature behavioral subtyping
+// SYM_TC_FLAGS: transient TypeChecker flags inside `sym` ([0]=inEnsure, [1]=inTraceTarget)
+// PHG MatchDispatch settled plan & LUT pools inside `sym` (disjoint from SYM_TC_FLAGS..398015; O(1) indexed from PN_SELW bits 28..43)
+let [<Literal>] SYM_MATCH_PLAN_CAP = 2048
+let [<Literal>] MP_STRIDE = 4
+let [<Literal>] SYM_MATCH_LUT_CAP = 32768
+// M2 Statically-Sized Enums & Value/[<Struct>] DU flags inside `sym` (disjoint from SYM_MATCH_LUT_BASE..439071; <= 524288)
+// SYM_ENUM_BASE (stride 8): [0]=nameOff, [1]=nameLen, [2]=caseStart, [3]=caseCnt, [4]=minVal, [5]=maxVal, [6]=metaWord(bits0..7=carrierBits|bit8=isUnsigned|bits9..15=exactBits|bit16=isChar|bits17..28=ownerModId), [7]=declNode
+let [<Literal>] SYM_ENUM_CAP = 256
+let [<Literal>] SYM_ENUM_STRIDE = 8
+// SYM_ENUM_CASE_BASE (stride 4): [0]=nameOff, [1]=nameLen, [2]=enumId, [3]=constVal
+let [<Literal>] SYM_ENUM_CASE_CAP = 2048
+let [<Literal>] SYM_ENUM_CASE_STRIDE = 4
+// SYM_DU_FLAGS_BASE (cap 512): parallel DU flags column (preserves SYM_DU_BASE + 5 ownerModId!)
+let [<Literal>] SYM_DU_FLAGS_CAP = 512
+// M4 Higher-Order Refined Function Types & Mutual `prove rec ... and ...` Groups (disjoint, <= 524288)
+// SYM_RFN_BASE (stride 8): [0]=fnTyId, [1]=pNameTok0, [2]=pNameTok1, [3]=reqPredN, [4]=ensPredN, [5]=ensRetTok, [6]=rfnNode, [7]=flags
+let [<Literal>] SYM_RFN_CAP = 256
+let [<Literal>] SYM_RFN_STRIDE = 8
+// SYM_MUTUAL_GRP_BASE (cap 4096): parallel to SYM_FN_BASE (0 = standalone, >=1 = mutual `prove rec` group ID)
+let [<Literal>] SYM_MUTUAL_GRP_CAP = 4096
+// User-Defined Computation Expression SoA Tables inside `sym` (disjoint, <= 524288)
+// SYM_CE_MOD_FLAGS_BASE (cap 512): bit0=Builder, bit1=FlatYield, bit2=Async, bit3=Seq, bit4=Extends, bit5=Extension, bit6=ImplicitYield, bit7=InterpHandler
+let [<Literal>] SYM_CE_MOD_FLAGS_CAP = 512
+// SYM_CE_OP_BASE (stride 4, cap 1024): [0]=ownerModId, [1]=opKind, [2]=fnId, [3]=customOpNameTok
+let [<Literal>] SYM_CE_OP_CAP = 1024
+let [<Literal>] SYM_CE_OP_STRIDE = 4
+// Canonical CE builder operation kinds
+// SYM_CE_SEQ_BASE (stride 8, cap 128): settled [<CeSeq>] pull state machine descriptors
+let [<Literal>] SYM_CE_SEQ_CAP = 128
+let [<Literal>] SYM_CE_SEQ_STRIDE = 8
+// SYM_CE_EXT_BASE (stride 2, cap 128): [<CeExtension(Target)>] rows [extModId, targetModId]
+let [<Literal>] SYM_CE_EXT_CAP = 128
+let [<Literal>] SYM_CE_EXT_STRIDE = 2
+// SYM_CE_OPEN_BASE (stride 4, cap 512): lexical `open Mod` rows [modId, openByteOff, scopeEndOff, 0]
+let [<Literal>] SYM_CE_OPEN_CAP = 512
+let [<Literal>] SYM_CE_OPEN_STRIDE = 4
+// SYM_DOC_ATTR_BASE (stride 6, cap 2048): discovery/lifecycle/safety attributes (`source-documentation.md §2.4`)
+// [itemKind (1=fn, 2=mod, 3=rec, 4=du, 5=enum, 6=lit, 7=modHdr), itemId, docFlags, docGroupTok, lifecycleMsgTok, mustUseMsgTok]
+let [<Literal>] SYM_DOC_ATTR_CAP = 2048
+let [<Literal>] SYM_DOC_ATTR_STRIDE = 6
+// Function symbol flag bits 33..35 for CE operations & explicit eager startup frontiers (disjoint from bits 0..32)
+
+prove phg_ce_sym_tables_in_bounds =
+    ensure (
+        (int SymRegion.MutualGrpBase) + SYM_MUTUAL_GRP_CAP <= (int SymRegion.CeModFlagsBase)
+        && (int SymRegion.CeModFlagsBase) + SYM_CE_MOD_FLAGS_CAP <= (int SymRegion.CeOpCnt)
+        && (int SymRegion.CeOpBase) + SYM_CE_OP_CAP * SYM_CE_OP_STRIDE <= (int SymRegion.CeSeqCnt)
+        && (int SymRegion.CeSeqBase) + SYM_CE_SEQ_CAP * SYM_CE_SEQ_STRIDE <= (int SymRegion.CeExtCnt)
+        && (int SymRegion.CeExtBase) + SYM_CE_EXT_CAP * SYM_CE_EXT_STRIDE <= (int SymRegion.CeOpenCnt)
+        && (int SymRegion.CeOpenBase) + SYM_CE_OPEN_CAP * SYM_CE_OPEN_STRIDE <= (int SymRegion.DocAttrCnt)
+        && (int SymRegion.DocAttrBase) + SYM_DOC_ATTR_CAP * SYM_DOC_ATTR_STRIDE <= 524288
+        && ((int FnFlag.CeOp) &&& 8589934591) = 0
+        && ((int FnFlag.CeCustomOp) &&& 17179869183) = 0
+        && ((int FnFlag.Eager) &&& 34359738367) = 0
+        && ((int FnFlag.CsLaw) &&& 68719476735) = 0
+        && ((int FnFlag.LawSchema) &&& 137438953471) = 0
+        && ((int FnFlag.CeOp) &&& (int FnFlag.CeCustomOp)) = 0
+        && ((int FnFlag.CeCustomOp) &&& (int FnFlag.Eager)) = 0
+        && ((int FnFlag.CsLaw) &&& (int FnFlag.LawSchema)) = 0
+        && (int ModFlag.CeImplicitYield) = 64
+        && (int ModFlag.InterpHandler) = 128
+        && ((int ModFlag.CeImplicitYield) &&& 63) = 0
+        && ((int ModFlag.InterpHandler) &&& 127) = 0
+    )
+
+let mlirFlagIdx (slot: MlirFlagSlot) : int =
+    require (int slot >= 0 && int slot < 16)
+    ensure fun r -> r >= int SymRegion.MlirFlags && r < int SymRegion.MlirFlags + 16
+    int SymRegion.MlirFlags + int slot
+
+let tcFlagIdx (slot: TcFlagSlot) : int =
+    require (int slot >= 0 && int slot < 16)
+    ensure fun r -> r >= int SymRegion.TcFlags && r < int SymRegion.TcFlags + 16
+    int SymRegion.TcFlags + int slot
+
+let symFnSlotOff (fi: int) (slot: FnSlot) : int =
+    require (fi >= 0 && fi < 4096 && int slot >= 0 && int slot <= 7)
+    ensure fun r -> r >= int SymRegion.FnBase && r < int SymRegion.LocBase && r = int SymRegion.FnBase + fi * 8 + int slot
+    int SymRegion.FnBase + fi * 8 + int slot
+
+let symLocSlotOff (li: int) (slot: LocSlot) : int =
+    require (li >= 0 && li < 5460 && int slot >= 0 && int slot <= 5)
+    ensure fun r -> r >= int SymRegion.LocBase && r < int SymRegion.StrBase && r = int SymRegion.LocBase + li * 6 + int slot
+    int SymRegion.LocBase + li * 6 + int slot
+
+prove phg_bav_enum_wire_tags =
+    ensure (int ArrCompKind.Range = 1 && int ArrCompKind.RangeStep = 2 && int ArrCompKind.ForIn = 3 &&
+            int ArrCompKind.ForRange = 4 && int ArrCompKind.YieldBlock = 5 &&
+            int PatConsKind.BuiltinList = 1 && int PatConsKind.ContigArr = 2 &&
+            int PatConsKind.MutView = 3 && int PatConsKind.RoView = 4 &&
+            int PatConsKind.OctetArr = 5 && int PatConsKind.OctetMutView = 6 &&
+            int PatConsKind.OctetRoView = 7 &&
+            int VarKind.Unresolved = 0 && int VarKind.ConstLit = 1 && int VarKind.Local = 2 &&
+            int VarKind.FnRef = 3 && int VarKind.OptionNone = 4 && int VarKind.NullaryDu = 5 &&
+            int VarKind.ZeroArgFn = 6 && int VarKind.ListEmpty = 12 &&
+            int FieldKind.RecordField = 1 && int FieldKind.ModFnRef = 2 && int FieldKind.ModZeroArgFn = 3 &&
+            int FieldKind.LoopStateField = 4 && int FieldKind.EnumMember = 5 &&
+            int PatVarKind.Bind = 0 && int PatVarKind.OptionNone = 1 && int PatVarKind.NullaryDuOrEmpty = 2 && int PatVarKind.ConstLit = 3 &&
+            int PatCtorKind.OptionSome = 1 && int PatCtorKind.ResultCase = 2 && int PatCtorKind.DuCase = 3 &&
+            int ForLoopMode.RangeUp = 0 && int ForLoopMode.RangeDown = 1 && int ForLoopMode.ContigIn = 2 &&
+            int ArrFlag.Mut = 1 && int ArrFlag.Pipe = 2 && int ArrFlag.ConstFlash = 4 && int ArrFlag.FlashEmitted = 8 &&
+            int FnFlag.Extern = 1 && int FnFlag.Entry = 2 && int FnFlag.Rec = 4 && int FnFlag.Lambda = 8 &&
+            int FnFlag.Hidden = 16 && int FnFlag.Erased = 32 && int FnFlag.Unreachable = 64 && int FnFlag.ReadOnly = 128 &&
+            int FnFlag.GradeZero = 4096 && int FnFlag.JsExtern = 8192 && int FnFlag.JsTier0 = 16384 &&
+            int FnFlag.JsGlobal = 32768 && int FnFlag.GenericTmpl = 268435456 &&
+            int TypeRange.RecBase = 1000 && int TypeRange.ListBase = 14000 &&
+            int SymRegion.FnBase = 8192 && int SymRegion.LocBase = 40960 &&
+            int SymRegion.TcFlags = 398000 && int SymRegion.MlirFlags = 477500)
+
+// RFC 0005 Contiguous Array/View/List sym-table metadata (disjoint in 477500..481999, strictly < SYM_ABBREV_CNT = 482000)
+// SYM_MLIR_FLAGS: [+0]=USE_BOX_VIEW, [+1]=USE_EMPTY_I64_GLOBAL, [+2]=USE_BOX_OCTET_VIEW, [+3]=USE_EMPTY_I8_GLOBAL, [+4]=USE_EMPTY_LIST_GLOBAL
+let [<Literal>] SYM_VIEW_CAP = 512
+let [<Literal>] SYM_ROVIEW_CAP = 512
+let [<Literal>] SYM_LIST_CAP = 512
+
+// Closed-set & arbitrary-arity specialization sym-table metadata (reserved 482000..524287; 477500..481999 owned by RFC 0005)
+let [<Literal>] SYM_ABBREV_CAP = 256
+let [<Literal>] SYM_ABBREV_STRIDE = 8
+let [<Literal>] SYM_CS_CONSTR_CAP = 512
+let [<Literal>] SYM_CS_CONSTR_STRIDE = 8
+let [<Literal>] SYM_CS_MEM_CAP = 2048
+let [<Literal>] SYM_CS_MEM_STRIDE = 4
+let [<Literal>] SYM_CS_LAW_CAP = 512
+let [<Literal>] SYM_CS_LAW_STRIDE = 4
+let [<Literal>] SYM_FN_CS_MAP_CAP = 2048
+let [<Literal>] SYM_CS_MONO_ARG_CAP = 16384
+let [<Literal>] SYM_CS_ABLAW_CAP = 460
+let [<Literal>] SYM_CS_ABLAW_STRIDE = 10
+
+prove phg_rfc0005_sym_tables_in_bounds =
+    ensure (
+        (int SymRegion.DocAttrBase) + SYM_DOC_ATTR_CAP * SYM_DOC_ATTR_STRIDE <= (int SymRegion.MlirFlags)
+        && (int SymRegion.MlirFlags) + 16 <= (int SymRegion.ViewCnt)
+        && (int SymRegion.ViewBase) + SYM_VIEW_CAP <= (int SymRegion.RoViewCnt)
+        && (int SymRegion.RoViewBase) + SYM_ROVIEW_CAP <= (int SymRegion.ListCnt)
+        && (int SymRegion.ListBase) + SYM_LIST_CAP + 4 <= (int SymRegion.AbbrevCnt)
+    )
+
+prove phg_cs_sym_tables_in_bounds =
+    ensure ((int SymRegion.AbbrevBase) + SYM_ABBREV_CAP * SYM_ABBREV_STRIDE <= (int SymRegion.CsConstrCnt) &&
+            (int SymRegion.CsConstrBase) + SYM_CS_CONSTR_CAP * SYM_CS_CONSTR_STRIDE <= (int SymRegion.CsMemCnt) &&
+            (int SymRegion.CsMemBase) + SYM_CS_MEM_CAP * SYM_CS_MEM_STRIDE <= (int SymRegion.CsLawCnt) &&
+            (int SymRegion.CsLawBase) + SYM_CS_LAW_CAP * SYM_CS_LAW_STRIDE <= (int SymRegion.FnCsMapBase) &&
+            (int SymRegion.FnCsMapBase) + SYM_FN_CS_MAP_CAP * 2 <= (int SymRegion.CsMonoArgCnt) &&
+            (int SymRegion.CsMonoArgBase) + SYM_CS_MONO_ARG_CAP <= (int SymRegion.CsAblawCnt) &&
+            (int SymRegion.CsAblawBase) + SYM_CS_ABLAW_CAP * SYM_CS_ABLAW_STRIDE <= (int SymRegion.AbbrevOwnerBase) &&
+            (int SymRegion.AbbrevOwnerBase) + SYM_ABBREV_CAP <= (int SymRegion.CsCurScope) &&
+            (int SymRegion.CsCurScope) + 4 <= 524288)
+prove phg_phase1_sym_tables_in_bounds =
+    ensure ((int SymRegion.MonoFnMetaBase) + SYM_MONO_FN_CAP * 8 <= (int SymRegion.ExternCtBase) && (int SymRegion.ExternCtBase) + 4096 <= (int SymRegion.SigNodeBase) && (int SymRegion.SigNodeBase) + 2048 <= (int SymRegion.TcFlags) && (int SymRegion.TcFlags) + 16 <= (int SymRegion.MatchPlanCnt) && (int SymRegion.MatchPlanBase) + SYM_MATCH_PLAN_CAP * MP_STRIDE <= (int SymRegion.MatchLutCnt) && (int SymRegion.MatchLutBase) + SYM_MATCH_LUT_CAP <= (int SymRegion.EnumCnt) && (int SymRegion.EnumBase) + SYM_ENUM_CAP * SYM_ENUM_STRIDE <= (int SymRegion.EnumCaseCnt) && (int SymRegion.EnumCaseBase) + SYM_ENUM_CASE_CAP * SYM_ENUM_CASE_STRIDE <= (int SymRegion.DuFlagsBase) && (int SymRegion.DuFlagsBase) + SYM_DU_FLAGS_CAP <= (int SymRegion.RfnCnt) && (int SymRegion.RfnBase) + SYM_RFN_CAP * SYM_RFN_STRIDE <= (int SymRegion.MutualGrpCnt) && (int SymRegion.MutualGrpBase) + SYM_MUTUAL_GRP_CAP <= 524288)
+
+let [<Literal>] SYM_REC_BITFLD_CAP = 4096
+let [<Literal>] SYM_ZI_WORDS = 512
+let [<Literal>] SYM_ZI_BITS_PER_WORD = 30
+let [<Literal>] SYM_ARENA_ALIGN_CAP = 512
+let [<Literal>] SYM_PHG_AUX_CAP = 32768
+let [<Literal>] SYM_CONST_CAP = 2048
+let [<Literal>] SYM_FN_CAP = 4096
+let [<Literal>] SYM_LOC_CAP = 5460
+let [<Literal>] SYM_STR_CAP = 32768
+let [<Literal>] SYM_REC_CAP = 1364
+let [<Literal>] SYM_REC_FLD_CAP = 4096
+let [<Literal>] SYM_DU_CAP = 680
+let [<Literal>] SYM_DU_CASE_CAP = 2560
+let [<Literal>] SYM_TUP_CAP = 512
+let [<Literal>] SYM_RES_CAP = 2048
+let [<Literal>] SYM_FNSIG_CAP = 1536
+let [<Literal>] SYM_MOD_CAP = 1364
+let [<Literal>] SYM_SIG_ELEM_CAP = 10240
+
+prove sym_core_soa_regions_in_bounds =
+    ensure (
+        (int SymRegion.ConstBase) + SYM_CONST_CAP * 4 <= (int SymRegion.FnBase)
+        && (int SymRegion.FnBase) + SYM_FN_CAP * 8 <= (int SymRegion.LocBase)
+        && (int SymRegion.LocBase) + SYM_LOC_CAP * 6 <= (int SymRegion.StrBase)
+        && (int SymRegion.StrBase) + SYM_STR_CAP * 2 <= (int SymRegion.RecBase)
+        && (int SymRegion.RecBase) + SYM_REC_CAP * 6 <= (int SymRegion.RecFldBase)
+        && (int SymRegion.RecFldBase) + SYM_REC_FLD_CAP * 4 <= (int SymRegion.DuBase)
+        && (int SymRegion.DuBase) + SYM_DU_CAP * 6 <= (int SymRegion.DuCaseBase)
+        && (int SymRegion.DuCaseBase) + SYM_DU_CASE_CAP * 8 <= (int SymRegion.TupBase)
+        && (int SymRegion.TupBase) + SYM_TUP_CAP * 8 <= (int SymRegion.OptBase)
+        && (int SymRegion.ResBase) + SYM_RES_CAP * 2 <= (int SymRegion.FnSigBase)
+        && (int SymRegion.FnSigBase) + SYM_FNSIG_CAP * 8 <= (int SymRegion.ModBase)
+        && (int SymRegion.ModBase) + SYM_MOD_CAP * 6 <= (int SymRegion.SigElemBase)
+        && (int SymRegion.SigElemBase) + SYM_SIG_ELEM_CAP * 4 <= (int SymRegion.HashConstBase)
+    )
+
+let recLayoutOff (ri: int) : int =
+    require (0 <= ri && ri < SYM_REC_FLAGS_CAP)
+    ensure fun r -> r >= (int SymRegion.RecLayoutBase) && r + REC_LAYOUT_STRIDE <= (int SymRegion.RecBitFldBase)
+    (symSlot SymRegion.RecLayoutBase) + ri * REC_LAYOUT_STRIDE
+
+let recBitFldOff (fi: int) : int =
+    require (0 <= fi && fi < SYM_REC_BITFLD_CAP)
+    ensure fun r -> r >= (int SymRegion.RecBitFldBase) && r + REC_BITFLD_STRIDE <= (int SymRegion.ZiSettledBase)
+    (symSlot SymRegion.RecBitFldBase) + fi * REC_BITFLD_STRIDE
+
+let arenaAlignSlot (h: int) : int =
+    ensure fun r -> 0 <= r && r < SYM_ARENA_ALIGN_CAP
+    let ah = if h < 0 then (0 - h) else h
+    ah &&& (SYM_ARENA_ALIGN_CAP - 1)
+
+let ziWordIdx (ty: int) : int =
+    require (0 <= ty && ty < SYM_ZI_WORDS * SYM_ZI_BITS_PER_WORD)
+    ensure fun w -> 0 <= w && w < SYM_ZI_WORDS
+    ty / SYM_ZI_BITS_PER_WORD
+
+let ziBitMask (ty: int) : int =
+    require (0 <= ty)
+    ensure fun m -> m > 0
+    1 <<< (ty % SYM_ZI_BITS_PER_WORD)
+
+prove phg_rfc0007_sym_tables_in_bounds =
+    ensure (
+        (int SymRegion.CsCurScope) + 4 <= (int SymRegion.RecLayoutBase)
+        && (int SymRegion.RecLayoutBase) + SYM_REC_FLAGS_CAP * REC_LAYOUT_STRIDE <= (int SymRegion.RecBitFldBase)
+        && (int SymRegion.RecBitFldBase) + SYM_REC_BITFLD_CAP * REC_BITFLD_STRIDE <= (int SymRegion.ZiSettledBase)
+        && (int SymRegion.ZiSettledBase) + SYM_ZI_WORDS <= (int SymRegion.ZiValBase)
+        && (int SymRegion.ZiValBase) + SYM_ZI_WORDS <= (int SymRegion.ArenaAlignMaskBase)
+        && (int SymRegion.ArenaAlignMaskBase) + SYM_ARENA_ALIGN_CAP <= (int SymRegion.PhgLenClassBase)
+        && (int SymRegion.PhgLenClassBase) + SYM_PHG_AUX_CAP <= (int SymRegion.PhgRootIdBase)
+        && (int SymRegion.PhgRootIdBase) + SYM_PHG_AUX_CAP <= SYM_CAP
+        && ((int SymRegion.RecLayoutBase) &&& 3) = 0
+        && ((int SymRegion.RecBitFldBase) &&& 3) = 0
+        && ((int SymRegion.PhgLenClassBase) &&& 3) = 0
+        && ((int SymRegion.PhgRootIdBase) &&& 3) = 0
+        && (int LayoutKind.Sequential) = 0 && (int LayoutKind.Explicit) = 1 && (int LayoutKind.BitPacked) = 2
+        && (int AlignmentKind.Natural) = 0 && (int AlignmentKind.CacheLine) = 1 && (int AlignmentKind.Page) = 2
+        && (int SoaTier.None) = 0 && (int SoaTier.SharedLength) = 1 && (int SoaTier.DisjointColumns) = 2
+    )
+
+prove phg_contract_sym_tables_in_bounds =
+    ensure (
+        (int SymRegion.DiagBase) + SYM_DIAG_CAP * 4 < (int SymRegion.MeasBase)
+        && (int SymRegion.MeasBase) + SYM_MEAS_CAP * 4 < (int SymRegion.DimBase)
+        && (int SymRegion.DimBase) + SYM_DIM_CAP * SYM_DIM_STRIDE < (int SymRegion.JsRefCnt)
+        && (int SymRegion.JsRefBase) + SYM_JSREF_CAP < (int SymRegion.ArrCnt)
+        && (int SymRegion.ArrBase) + SYM_ARR_CAP < (int SymRegion.CapCnt)
+        && (int SymRegion.CapBase) + SYM_CAP_CAP * 4 < (int SymRegion.LamMetaBase)
+        && (int SymRegion.LamMetaBase) + SYM_LAM_META_CAP * 4 < (int SymRegion.GTypeCnt)
+        && (int SymRegion.GTypeBase) + SYM_GTYPE_CAP * 8 < (int SymRegion.GTypeKeyBase)
+        && (int SymRegion.GTypeKeyBase) + SYM_GTYPE_CAP + 4 < (int SymRegion.TParamCnt)
+        && (int SymRegion.TParamBase) + SYM_TPARAM_CAP * 2 < (int SymRegion.MonoTypeCnt)
+        && (int SymRegion.MonoTypeKeyBase) + SYM_MONO_TYPE_CAP + 4 < (int SymRegion.MonoTypeMetaBase)
+        && (int SymRegion.MonoTypeMetaBase) + SYM_MONO_TYPE_CAP * 6 < (int SymRegion.TSubCnt)
+        && (int SymRegion.TSubBase) + SYM_TSUB_CAP * 3 < (int SymRegion.MonoFnCnt)
+        && (int SymRegion.MonoFnKeyBase) + SYM_MONO_FN_CAP + 4 < (int SymRegion.MonoFnMetaBase)
+        && (int SymRegion.MonoFnMetaBase) + SYM_MONO_FN_CAP * 8 < 524288
+    )
+
+// Proof-first Phase B/C invariants: packed 64-bit monomorphization key bitfields are strictly disjoint & total over all concrete TY_* tags.
+prove phg_mono_key_bitfields_disjoint =
+    ensure (
+        SYM_GTYPE_CAP <= 128 && (int TypeRangeMax.ListMax) < 32768
+        && 15 + 15 <= 30 && 30 + 15 <= 45 && 45 + 3 <= 48 && 48 + 11 <= 62
+        && ((int FnFlag.GenericTmpl) &&& 268435455) = 0
+        && (int FnFlag.GenericTmpl) = 268435456
+        && ((int FnAuxFlag.MonoTag) &&& 536870911) = 0
+        && (int FnAuxFlag.MonoTag) = 536870912
+    )
+
+let [<Literal>] COND_PREM_PER_FN    = 4
+let [<Literal>] COND_PREM_STRIDE    = 5  // [kind, arrParamIdx, pAIdx, pBIdx, constOff]
+let [<Literal>] COND_FN_META_STRIDE = 8
+// fnCondMeta[fi * 8 + ...]:
+//   +0 = premCount (0..4; -1 = poisoned/out-of-fragment, fail-closed)
+//   +1 = coveredLeafCount (count of OB_ARR_BOUNDS sites covered modulo P)
+//   +2 = modeShiftState (ModeShiftState: None=0, OpenPending=1, ClosedDischarged=2, ClosedBlocked=3)
+//   +3 = closedCallSiteCount (observed direct calls to fi)
+//   +4 = dischargedCallSiteCount (direct calls to fi that discharged 100% of P)
+//   +5 = firstBlockerSiteNid (AST nid + 1 of first failing call site, else -1)
+//   +6 = firstBlockerPremIdx (premise index 0..3 that failed at blocker, else -1)
+//   +7 = flags (bit 0 = isClosedEligible)
+
+let [<Literal>] COND_FN_CAP = 4096
+let [<Literal>] COND_OB_CAP = 65536
+
+prove cond_premise_layout_sound =
+    ensure (
+        int CondPremKind.None = 0 && int CondPremKind.GeZero = 1 && int CondPremKind.LtLen = 2 && int CondPremKind.SumLeLen = 3 && int CondPremKind.LeLen = 4
+        && COND_PREM_PER_FN = 4 && COND_PREM_STRIDE = 5 && COND_FN_META_STRIDE = 8
+        && int ModeShiftState.None = 0 && int ModeShiftState.OpenPending = 1 && int ModeShiftState.ClosedDischarged = 2 && int ModeShiftState.ClosedBlocked = 3
+        && COND_FN_CAP = 4096 && COND_OB_CAP = 65536
+    )
+
+// Pooled Columnar SoA PhgTheoremStore layout (THM_CAP = 4096 entries, 8 contiguous columns = 32768 ints).
+let [<Literal>] THM_STRIDE = 8
+let [<Literal>] THM_CAP = 4096
+
+type ThmCol =
+    | Id = 0
+    | PremiseFp = 1
+    | BodyFp = 2
+    | Verdict = 3
+    | Kind = 4
+    | Owner = 5
+    | Flags = 6
+    | Hits = 7
+
+let thmColOff (c: ThmCol) : int =
+    require (int c >= 0 && int c < THM_STRIDE)
+    ensure fun r -> r >= 0 && r < THM_STRIDE && r = int c
+    int c
+
+// Immutable Columnar SoA PhgClosedSetStore universe layout (zero scalar enumeration).
+// `csUnivCol` holds 4 contiguous columns of CS_UNIV_CAP (256) ints:
+//   col 0 (0..255): canonical fully-qualified nominal type hash (4-wide `Simd.matchEq4` lookup!)
+//   col 1 (256..511): rigid-outer parameter bitmap
+//   col 2 (512..767): type constructor arity / resolved NTU type tag
+//   col 3 (768..1023): structural fingerprint
+let [<Literal>] CS_UNIV_CAP = 256
+let [<Literal>] CS_UNIV_WORDS = 4
+let [<Literal>] CS_UNIV_STORE_LEN = 1024
+
+type CsUnivCol =
+    | Hash = 0
+    | Outer = 256
+    | Ty = 512
+    | Fp = 768
+
+let csUnivColBase (col: CsUnivCol) : int =
+    require (int col >= 0 && int col + CS_UNIV_CAP <= CS_UNIV_STORE_LEN)
+    ensure fun r -> r >= 0 && r + CS_UNIV_CAP <= CS_UNIV_STORE_LEN && r = int col
+    int col
+
+prove phg_cs_univ_layout_in_bounds =
+    ensure (CS_UNIV_WORDS = 4 && CS_UNIV_WORDS * 64 = CS_UNIV_CAP && int CsUnivCol.Fp + CS_UNIV_CAP = CS_UNIV_STORE_LEN)

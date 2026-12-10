@@ -1,0 +1,2106 @@
+module Fidelity.PHG.PhgTypes
+
+// =========================================================================
+// Pure Published PHG Types, Wire Tags, Bitfield Codecs & Invariants
+// (PHG001-PHG003, ALEX001-ALEX003: zero compiler/I/O dependencies)
+// =========================================================================
+let [<Literal>] AST_COLS = 8
+
+[<Struct>]
+type SourceOffset = { Pos: int } invariant (-1 <= Pos && Pos <= 2147483647)
+
+[<Struct>]
+type NodeIndex = { Idx: int } invariant (-2147483648 <= Idx && Idx <= 2147483647)
+
+[<Struct>]
+type SmallCount = { N: int } invariant (-32768 <= N && N <= 32767)
+
+let sourceOffset (x: int) : SourceOffset =
+    if x >= -1 && x <= 2147483647 then { Pos = x } else { Pos = -1 }
+
+let nodeIndex (x: int) : NodeIndex =
+    if x >= -2147483648 && x <= 2147483647 then { Idx = x } else { Idx = -1 }
+
+let smallCount (x: int) : SmallCount =
+    if x >= -32768 && x <= 32767 then { N = x } else { N = 0 }
+
+let [<Literal>] TOK_COLS = 4
+let [<Literal>] TOK_COL_MASK = 65535
+let [<Literal>] TOK_LINESTART_SHIFT = 16
+
+[<Struct; StructLayout(LayoutKind.BitPacked)>]
+type TokMetaPacked = {
+    LineStart : bool
+    Col       : int
+} invariant (0 <= Col && Col <= TOK_COL_MASK)
+
+type LamFlag =
+    | Direct = 1
+    | Rec = 2
+    | Escapes = 4
+    | Named = 8
+
+type FnAuxFlag =
+    | MonoTag = 536870912
+
+type MatchPlanField =
+    | Kind = 0
+    | MinTag = 1
+    | Mask = 2
+    | Aux = 3
+
+let mpFieldOff (f: MatchPlanField) : int =
+    require (int f >= 0 && int f <= 3)
+    ensure fun r -> r >= 0 && r <= 3 && r = int f
+    int f
+
+
+type DuFlag =
+    | TagOnly = 1
+    | Struct = 2
+    | Abstract = 4
+
+type RecFlag =
+    | None = 0
+    | Struct = 1
+    | Mono = 2
+
+type RecFldFlag =
+    | Mutable = 1073741824
+
+type GTypeFlag =
+    | IsUnion = 1
+    | Struct = 2
+    | Abstract = 4
+
+type ContractTier =
+    | Runtime = 0
+    | Proof = 1
+    | Check = 2
+
+
+type ModFlag =
+    | CeBuilder = 1
+    | CeFlatYield = 2
+    | CeAsync = 4
+    | CeSeq = 8
+    | CeExtends = 16
+    | CeExtension = 32
+    | CeImplicitYield = 64
+    | InterpHandler = 128
+    | CeOpInheritedBit = 256
+
+type CeOpKind =
+    | None = 0
+    | Bind = 1
+    | Return = 2
+    | ReturnFrom = 3
+    | Yield = 4
+    | YieldFrom = 5
+    | Zero = 6
+    | Combine = 7
+    | Delay = 8
+    | Run = 9
+    | For = 10
+    | While = 11
+    | Using = 12
+    | Source = 13
+    | BindReturn = 14
+    | MergeSources = 15
+    | MergeSources3 = 16
+    | Bind2 = 17
+    | Bind2Return = 18
+    | Bind3 = 19
+    | Bind3Return = 20
+    | Init = 21
+    | YieldInto = 22
+    | YieldFromInto = 23
+    | Custom = 24
+    | AppendLit = 25
+    | AppendHole = 26
+
+type DocFlag =
+    | Unlisted = 1
+    | Advanced = 2
+    | Experimental = 4
+    | Obsolete = 8
+    | MustUse = 16
+// Diagnostic code/message IDs
+// Typed unboxed enums mirroring the canonical PHG/CCS wire tags (zero heap allocation, exact carrier bounds)
+type DiagKind =
+    | Unknown = 0
+    | SyntaxChar = 1
+    | SyntaxExpect = 2
+    | SyntaxAssign = 3
+    | SyntaxExpr = 4
+    | SyntaxPat = 5
+    | SyntaxExtern = 6
+    | UndefType = 10
+    | UndefIdent = 11
+    | UndefFn = 12
+    | UndefField = 13
+    | NotRecord = 14
+    | NotIndexable = 15
+    | BadPattern = 16
+    | BadTuple = 17
+    | NotCallable = 18
+    | UndefBuiltin = 19
+    | OblDiv0 = 20
+    | OblBounds = 21
+    | OblShift = 22
+    | SigConform = 23
+    | OpaqueType = 24
+    | ContractPure = 25
+    | ContractRuntime = 26
+    | BadLength = 27
+    | WidthNamedType = 28
+    | UnitMismatch = 29
+    | ForeignOp = 30
+    | ForeignSubsumption = 31
+    | AccessImmut = 32
+    | AccessWiden = 33
+    | AccessWriteOnly = 34
+    | GradeZero = 35
+    | LinearLeak = 36
+    | FracLeak = 37
+    | TypeMismatch = 38
+    | SmtCounterex = 39
+    | ProofRefuted = 40
+    | ProofUnsettled = 41
+    | LemmaTotal = 42
+    | DecreasesWf = 43
+    | ContractImpure = 44
+    | ContractUndef = 45
+    | RangeOverflow = 46
+    | StructEscape = 47
+    | CeNoOverload = 48
+    | CeCustomOpCtx = 49
+    | CeBadBuilder = 50
+    | CeAmbigOverload = 51
+    | NoExceptions = 52
+    | MustUse = 53
+    | ExperimentalApi = 54
+    | ObsoleteApi = 55
+    | CsLegacyTypeTest = 56
+    | CsNotAType = 57
+    | CsEmptyMeet = 58
+    | CsCoeffectGuard = 59
+    | CsRelMustDeclare = 60
+    | CsUntouchableVar = 61
+    | CsNeedsExpected = 62
+    | CsNonExhaustive = 63
+    | CsUnreachableArm = 64
+    | CsAmbigOverlap = 65
+    | CsLawFailed = 66
+    | CsInvalidMember = 67
+    | CsBadScrutinee = 68
+    | CsPolyRec = 69
+    | CsResourceBudget = 70
+    | DeprecatedArrayPipe = 71
+    | NonExhaustiveMatch = 72
+    | AmbiguousConsPat = 73
+    | TypeInvInvalid = 74
+    | KernelRejected = 75
+    | NonZeroInhabited = 76
+    | BitPackedFieldUnbounded = 77
+    | BitPackedWidthOverflow = 78
+    | BitPackedInvalidTarget = 79
+    | ArenaAlignmentInsufficient = 80
+    | StructLayoutInvalidArg = 81
+    | NonUnitDiscarded = 82
+    | UnknownAttr = 83
+    | ForbiddenAttr = 84
+    | WrongArity = 85
+    | MissingRecField = 86
+    | DuplicateDecl = 87
+    | ImmutBinding = 88
+    | NonUnitIf = 89
+    | LexUntermStr = 90
+    | LexUntermComment = 91
+    | SyntaxOffside = 92
+    | LexInvalidEscape = 93
+    | CoreRestrictedAttr = 94
+
+type AbiRetKind =
+    | None = 0
+    | I32 = 1
+    | I64 = 2
+    | Void = 3
+    | U8 = 4
+    | I8 = 5
+    | U16 = 6
+    | I16 = 7
+    | U32 = 8
+
+type ProofOutcome =
+    | Unsettled = 0
+    | Proved = 1
+    | Refuted = 2
+
+let toDiagKind (raw: int) : DiagKind =
+    if raw >= 0 && raw <= 94 then enum<DiagKind>(raw)
+    else DiagKind.Unknown
+
+// Pure-NTU unboxed closed-set, CE specificity, parser, signature, and generic-type enums
+// (zero heap allocation, exact carrier bounds; int conversion confined to SoA array load/store boundaries)
+type CsOwnerKind =
+    | None = 0
+    | Fn = 1
+    | GenericType = 2
+    | SigElem = 3
+    | Abbrev = 4
+
+type CsPromoteMode =
+    | NonHeader = 0
+    | HeaderPhase1Bare = 1
+    | HeaderPhase2Validate = 2
+
+type CsGuardVerdict =
+    | Unknown = -1
+    | False = 0
+    | True = 1
+
+type CsEvalKind =
+    | Guard = 0
+    | IntVal = 1
+
+type CsPlatMode =
+    | Any = 0
+    | Bits32 = 1
+    | Bits64 = 2
+
+type CeScore =
+    | Mismatch = 0
+    | Unconstrained = 1
+    | ClosedSet = 2
+    | Parametric = 3
+    | Concrete = 4
+
+type TypePatMode =
+    | Or = 0
+    | Tuple = 1
+    | And = 2
+    | Atom = 3
+
+type SigElemKind =
+    | Unknown = 0
+    | Val = 1
+    | TypeDef = 2
+    | AbstractType = 3
+    | ProveLaw = 4
+    | RequirePred = 5
+    | RequireLet = 6
+    | ProveLet = 7
+
+type GenericTypeKind =
+    | Record = 0
+    | Union = 1
+
+type CsHeadFilterStatus =
+    | Unconstrained = 0
+    | NoMatch = 1
+    | Unique = 2
+    | Ambiguous = 3
+
+type CsArmOverlapRel =
+    | Disjoint = 0
+    | StrictPriority = 1
+    | MisorderedShadow = 2
+    | Identical = 3
+    | Incomparable = 4
+
+type ArrCompKind =
+    | Range = 1
+    | RangeStep = 2
+    | ForIn = 3
+    | ForRange = 4
+    | YieldBlock = 5
+
+type PatConsKind =
+    | BuiltinList = 1
+    | ContigArr = 2
+    | MutView = 3
+    | RoView = 4
+    | OctetArr = 5
+    | OctetMutView = 6
+    | OctetRoView = 7
+
+type VarKind =
+    | Unresolved = 0
+    | ConstLit = 1
+    | Local = 2
+    | FnRef = 3
+    | OptionNone = 4
+    | NullaryDu = 5
+    | ZeroArgFn = 6
+    | ListEmpty = 12
+
+type FieldKind =
+    | Unresolved = 0
+    | RecordField = 1
+    | ModFnRef = 2
+    | ModZeroArgFn = 3
+    | LoopStateField = 4
+    | EnumMember = 5
+
+type PatVarKind =
+    | Bind = 0
+    | OptionNone = 1
+    | NullaryDuOrEmpty = 2
+    | ConstLit = 3
+
+type PatCtorKind =
+    | Unresolved = 0
+    | OptionSome = 1
+    | ResultCase = 2
+    | DuCase = 3
+
+type ForLoopMode =
+    | RangeUp = 0
+    | RangeDown = 1
+    | ContigIn = 2
+
+type ParserMode =
+    | Block = 0
+    | Stmt = 1
+    | Infix = 2
+    | App = 3
+    | Atom = 4
+    | BracketArr = 5
+
+type TypeParseMode =
+    | Arrow = 0
+    | Tuple = 1
+    | Atom = 2
+
+type PatParseMode =
+    | Or = 0
+    | Tuple = 1
+    | And = 2
+    | Cons = 3
+    | CtorApp = 4
+    | Atom = 5
+
+type LastDiagKind =
+    | None = 0
+    | OblViolation = 1
+    | SigConform = 2
+    | OpaqueType = 3
+
+type LocKind =
+    | Normal = 0
+    | ConstInt = 1
+    | StaticArrLen = 2
+    | LocalFn = 3
+    | MutLocal = 4
+    | SeqAlias = 5
+    | UnannotatedParam = 6
+    | LocalErased = 7
+    | PolyPhantomLet = 8
+
+type LocSlotBit =
+    | ProveLet = 536870912
+    | RequireLet = 1073741824
+
+let hasLocSlotBit (slotInfo: int) (b: LocSlotBit) : bool =
+    (slotInfo &&& (int b)) <> 0
+
+let isErasedLocSlot (slotInfo: int) : bool =
+    (slotInfo &&& ((int LocSlotBit.ProveLet) ||| (int LocSlotBit.RequireLet))) <> 0
+
+type DocItemKind =
+    | None = 0
+    | Fn = 1
+    | Mod = 2
+    | Rec = 3
+    | Du = 4
+    | Enum = 5
+    | GenericType = 6
+    | ModHdr = 7
+
+type LoopInvCandKind =
+    | None = 0
+    | LowerBound = 1
+    | UpperBound = 2
+    | RelLe = 3
+
+type DecreasesErrKind =
+    | LoopNonNeg = 1
+    | LoopStep = 2
+    | RecNonNeg = 3
+    | RecStep = 4
+
+type DecInfoSlot =
+    | Count = 0
+    | Expr0 = 1
+    | Expr1 = 2
+    | DeclNode = 3
+
+type EgBuiltinCtorTag =
+    | OptionNone = 10000
+    | OptionSome = 10001
+    | ResultOk = 10002
+    | ResultError = 10003
+
+type ArrFlag =
+    | Mut = 1
+    | Pipe = 2
+    | ConstFlash = 4
+    | FlashEmitted = 8
+
+type ArrCompFlag =
+    | ArenaBacked = 4
+
+type ParamAttrFlag =
+    | NullTerminated = 1
+    | ByRef = 2
+    | ReadOnly = 4
+    | WriteOnly = 8
+
+type DeclAttrFlag =
+    | ReadOnly = 128
+
+type ProveDeclFlag =
+    | Ghost = 32
+    | Rec = 64
+    | MutualHead = 128
+    | MutualSibling = 256
+    | MutErr = 512
+
+type MlirFlagSlot =
+    | UseBoxView = 0
+    | UseEmptyI64Global = 1
+    | UseBoxOctetView = 2
+    | UseEmptyI8Global = 3
+    | UseEmptyListGlobal = 4
+    | PhgNodeCnt = 5
+    | UseEmptyI16Global = 6
+    | UseEmptyI32Global = 7
+    | UseBoxView16 = 8
+    | UseBoxView32 = 9
+    | CompBufSlot = 10
+    | CompCntSlot = 11
+    | CompCapSlot = 12
+    | CompArrTy = 13
+    | UseBoxI16Ref = 14
+    | UseBoxI32Ref = 15
+
+type TcFlagSlot =
+    | InEnsure = 0
+    | InTraceTarget = 1
+    | CurSynthRetTy = 2
+    | CompYieldElemTy = 3
+    | InAsync = 4
+    | CeSiteOff = 5
+    | TargetIsFpga = 6
+    | EmergencySkipProofs = 7
+
+type AstSlot =
+    | Kind = 0
+    | F1 = 1
+    | F2 = 2
+    | F3 = 3
+    | F4 = 4
+    | F5 = 5
+    | Ty = 6
+    | Aux = 7
+
+type FnSlot =
+    | NameOff = 0
+    | NameLen = 1
+    | DeclNode = 2
+    | ParamStart = 3
+    | ParamCnt = 4
+    | RetTy = 5
+    | Flags = 6
+    | Aux = 7
+
+type LocSlot =
+    | NameOff = 0
+    | NameLen = 1
+    | Ty = 2
+    | SlotInfo = 3
+    | Kind = 4
+    | AuxVal = 5
+
+type CondPremKind =
+    | None = 0
+    | GeZero = 1
+    | LtLen = 2
+    | SumLeLen = 3
+    | LeLen = 4
+
+type ModeShiftState =
+    | None = 0
+    | OpenPending = 1
+    | ClosedDischarged = 2
+    | ClosedBlocked = 3
+
+type TypeKind =
+    | Unknown = 0
+    | Prim = 1
+    | Record = 2
+    | Union = 3
+    | Tuple = 4
+    | Option = 5
+    | Result = 6
+    | Fn = 7
+    | TyVar = 8
+    | Float = 9
+    | JsRef = 10
+    | Array = 11
+    | Enum = 12
+    | View = 13
+    | RoView = 14
+    | List = 15
+
+type TypeRange =
+    | RecBase = 1000
+    | DuBase = 2000
+    | TupBase = 3000
+    | OptBase = 4000
+    | ResBase = 5000
+    | FnBase = 6000
+    | TvarBase = 7000
+    | FloatDimBase = 8000
+    | JsRefBase = 9000
+    | ArrBase = 10000
+    | EnumBase = 11000
+    | ViewBase = 12000
+    | RoViewBase = 13000
+    | ListBase = 14000
+
+type StateSlot =
+    | TokCnt = 0
+    | Pos = 1
+    | AstCnt = 2
+    | ExCnt = 3
+    | StkTop = 4
+    | OutLen = 5
+    | Ssa = 6
+    | ErrCnt = 7
+    | ConstCnt = 8
+    | FnCnt = 9
+    | LocCnt = 10
+    | StrCnt = 11
+    | StrBytes = 12
+    | EntryFn = 13
+    | CurFn = 14
+    | UseStdout = 15
+    | UseStderr = 16
+    | UseFmtInt = 17
+    | UseStrEq = 18
+    | UseStrCat = 19
+    | UseBoxRef = 20
+    | UseArgv = 21
+    | UseCStr = 22
+    | SrcLen = 23
+    | DeclStart = 24
+    | DeclCnt = 25
+    | RecCnt = 26
+    | RecFldCnt = 27
+    | DuCnt = 28
+    | DuCaseCnt = 29
+    | TupCnt = 30
+    | OptCnt = 31
+    | ResCnt = 32
+    | FnSigCnt = 33
+    | LamCnt = 34
+    | SigCnt = 35
+    | SigElemCnt = 36
+    | ModCnt = 37
+    | UseBoxI64Ref = 38
+    | LocFloor = 39
+    | CurMod = 40
+    | OblErrCnt = 41
+    | ConstEvalOk = 42
+    | SilentDiags = 43
+    | LastDiagKind = 44
+    | ContractErr = 45
+    | SmtEnabled = 46
+    | InContract = 47
+    | WordSize = 48
+    | FileCnt = 49
+    | T4Flags = 50
+    | ParseErrOff = 51
+    | ParseErrLen = 52
+    | ParseErrCode = 53
+    | DiagCnt = 54
+    | MeasCnt = 55
+    | DimCnt = 56
+    | UseFmtFloat = 57
+    | C0I64 = 58
+    | C1I64 = 59
+    | C2I64 = 60
+    | C0Idx = 61
+    | C1Idx = 62
+    | C0I32 = 63
+
+type FnFlag =
+    | Extern = 1
+    | Entry = 2
+    | Rec = 4
+    | Lambda = 8
+    | Hidden = 16
+    | Erased = 32
+    | Unreachable = 64
+    | ReadOnly = 128
+    | GradeZero = 4096
+    | JsExtern = 8192
+    | JsTier0 = 16384
+    | JsGlobal = 32768
+    | GenericTmpl = 268435456
+    | JsAsync = 536870912
+    | JsExportDefault = 1073741824
+    | JsHostClass = 2147483648
+    | JsBridge = 4294967296
+    | CeOp = 8589934592
+    | CeCustomOp = 17179869184
+    | Eager = 34359738368
+    | CsLaw = 68719476736
+    | LawSchema = 137438953472
+    | LocalErased = 274877906944
+    | CoreIntrinsic = 549755813888
+    | CoreAttribute = 1099511627776
+
+let hasAnyForeignFnFlag (flags: int) : bool =
+    (flags &&& ((int FnFlag.Extern) ||| (int FnFlag.JsExtern) ||| (int FnFlag.JsAsync) ||| (int FnFlag.JsHostClass))) <> 0
+
+prove phg_rfc0006_fn_flags_disjoint =
+    ensure (
+        ((int FnFlag.LocalErased) &&& 274877906943) = 0
+        && ((int FnFlag.LocalErased) &&& (int FnFlag.LawSchema)) = 0
+        && ((int FnFlag.CoreIntrinsic) &&& 549755813887) = 0
+        && ((int FnFlag.CoreAttribute) &&& 1099511627775) = 0
+        && ((int FnFlag.CoreIntrinsic) &&& (int FnFlag.CoreAttribute)) = 0
+        && int DiagKind.TypeInvInvalid = 74
+        && int DiagKind.KernelRejected = 75
+        && int DiagKind.CoreRestrictedAttr = 94
+    )
+
+prove phg_diag_ids_contiguous =
+    ensure (int DiagKind.ForeignOp = 30 && int DiagKind.AccessImmut = 32 && int DiagKind.GradeZero = 35 && int DiagKind.ProofRefuted = 40 && int DiagKind.ProofUnsettled = 41 && int DiagKind.LemmaTotal = 42 && int DiagKind.DecreasesWf = 43 && int DiagKind.ContractImpure = 44 && int DiagKind.ContractUndef = 45 && int DiagKind.RangeOverflow = 46 && int DiagKind.StructEscape = 47 && int DiagKind.CeNoOverload = 48 && int DiagKind.CeCustomOpCtx = 49 && int DiagKind.CeBadBuilder = 50 && int DiagKind.CeAmbigOverload = 51 && int DiagKind.NoExceptions = 52 && int DiagKind.MustUse = 53 && int DiagKind.ExperimentalApi = 54 && int DiagKind.ObsoleteApi = 55)
+
+prove phg_cs_diag_ids_contiguous =
+    ensure (int DiagKind.CsLegacyTypeTest = 56 && int DiagKind.CsNotAType = 57 && int DiagKind.CsEmptyMeet = 58 && int DiagKind.CsCoeffectGuard = 59 && int DiagKind.CsRelMustDeclare = 60 && int DiagKind.CsUntouchableVar = 61 && int DiagKind.CsNeedsExpected = 62 && int DiagKind.CsNonExhaustive = 63 && int DiagKind.CsUnreachableArm = 64 && int DiagKind.CsAmbigOverlap = 65 && int DiagKind.CsLawFailed = 66 && int DiagKind.CsInvalidMember = 67 && int DiagKind.CsBadScrutinee = 68 && int DiagKind.CsPolyRec = 69 && int DiagKind.CsResourceBudget = 70 && int DiagKind.DeprecatedArrayPipe = 71 && int DiagKind.NonExhaustiveMatch = 72 && int DiagKind.AmbiguousConsPat = 73)
+
+let toProofOutcome (raw: int) : ProofOutcome =
+    match raw with
+    | 1 -> ProofOutcome.Proved
+    | 2 -> ProofOutcome.Refuted
+    | _ -> ProofOutcome.Unsettled
+
+let decSlot (slot: DecInfoSlot) : int =
+    require (int slot >= 0 && int slot <= 3)
+    ensure fun r -> r >= 0 && r <= 3
+    int slot
+
+let toArrCompKind (raw: int) : ArrCompKind =
+    ensure fun r ->
+        int r >= int ArrCompKind.Range && int r <= int ArrCompKind.YieldBlock &&
+        (raw < int ArrCompKind.Range || raw > int ArrCompKind.ForRange || int r = raw) &&
+        ((raw >= int ArrCompKind.Range && raw <= int ArrCompKind.ForRange) || int r = int ArrCompKind.YieldBlock)
+    if raw < int ArrCompKind.Range || raw > int ArrCompKind.ForRange then ArrCompKind.YieldBlock
+    else enum<ArrCompKind>(raw)
+
+let toPatConsKind (raw: int) : PatConsKind =
+    if raw >= 1 && raw <= 7 then enum<PatConsKind>(raw)
+    else PatConsKind.RoView
+
+let toVarKind (raw: int) : VarKind =
+    if raw = 12 then VarKind.ListEmpty
+    elif raw >= 0 && raw <= 6 then enum<VarKind>(raw)
+    else VarKind.Unresolved
+
+let toFieldKind (raw: int) : FieldKind =
+    if raw >= 0 && raw <= 5 then enum<FieldKind>(raw)
+    else FieldKind.Unresolved
+
+let toPatVarKind (raw: int) : PatVarKind =
+    if raw >= 0 && raw <= 3 then enum<PatVarKind>(raw)
+    else PatVarKind.Bind
+
+let toPatCtorKind (raw: int) : PatCtorKind =
+    if raw >= 0 && raw <= 3 then enum<PatCtorKind>(raw)
+    else PatCtorKind.Unresolved
+
+let forLoopMode (raw: int) : ForLoopMode =
+    let lo = raw &&& 15
+    if lo >= 0 && lo <= 2 then enum<ForLoopMode>(lo)
+    else ForLoopMode.RangeUp
+
+let forLoopSeqIdxPlus1 (raw: int) : int =
+    ensure fun r -> 0 <= r && r <= 4095
+    (raw >>> 4) &&& 4095
+
+let packForLoopMode (m: ForLoopMode) (seqIdxPlus1: int) : int =
+    require (seqIdxPlus1 >= 0 && seqIdxPlus1 <= 4095)
+    ensure fun r ->
+        ((r >>> 4) &&& 4095) = seqIdxPlus1 &&
+        (m <> ForLoopMode.RangeUp || (r &&& 15) = 0) &&
+        (m <> ForLoopMode.RangeDown || (r &&& 15) = 1) &&
+        (m <> ForLoopMode.ContigIn || (r &&& 15) = 2)
+    match m with
+    | ForLoopMode.RangeUp -> 0 ||| (seqIdxPlus1 <<< 4)
+    | ForLoopMode.RangeDown -> 1 ||| (seqIdxPlus1 <<< 4)
+    | ForLoopMode.ContigIn -> 2 ||| (seqIdxPlus1 <<< 4)
+    | _ -> 0 ||| (seqIdxPlus1 <<< 4)
+
+let toParserMode (raw: int) : ParserMode =
+    if raw >= 0 && raw <= 5 then enum<ParserMode>(raw)
+    else ParserMode.Block
+
+let toLastDiagKind (raw: int) : LastDiagKind =
+    if raw >= 0 && raw <= 3 then enum<LastDiagKind>(raw)
+    else LastDiagKind.None
+
+let toLocKind (raw: int) : LocKind =
+    if raw >= 0 && raw <= 8 then enum<LocKind>(raw)
+    else LocKind.Normal
+
+let toDocItemKind (raw: int) : DocItemKind =
+    if raw >= 0 && raw <= 7 then enum<DocItemKind>(raw)
+    else DocItemKind.None
+
+let toLoopInvCandKind (raw: int) : LoopInvCandKind =
+    if raw >= 0 && raw <= 3 then enum<LoopInvCandKind>(raw)
+    else LoopInvCandKind.None
+
+let toDecreasesErrKind (raw: int) : DecreasesErrKind =
+    if raw >= 1 && raw <= 4 then enum<DecreasesErrKind>(raw)
+    else DecreasesErrKind.RecStep
+
+let hasArrFlag (flags: int) (f: ArrFlag) : bool =
+    (flags &&& int f) <> 0
+
+let setArrFlag (flags: int) (f: ArrFlag) : int =
+    flags ||| int f
+
+let hasFnFlag (flags: int) (f: FnFlag) : bool =
+    (flags &&& int f) <> 0
+
+let setFnFlag (flags: int) (f: FnFlag) : int =
+    flags ||| int f
+
+let hasParamAttr (flags: int) (f: ParamAttrFlag) : bool =
+    (flags &&& int f) <> 0
+
+let setParamAttr (flags: int) (f: ParamAttrFlag) : int =
+    flags ||| int f
+
+let stSlotIdx (slot: StateSlot) : int =
+    require (int slot >= 0 && int slot < 64)
+    ensure fun r -> r >= 0 && r < 64
+    int slot
+
+prove st_const_cache_slots_in_bounds =
+    ensure (int StateSlot.C0I64 > int StateSlot.UseFmtFloat && int StateSlot.C0I32 < 64 &&
+            int StateSlot.C0I64 < int StateSlot.C1I64 && int StateSlot.C1I64 < int StateSlot.C2I64 &&
+            int StateSlot.C2I64 < int StateSlot.C0Idx && int StateSlot.C0Idx < int StateSlot.C1Idx &&
+            int StateSlot.C1Idx < int StateSlot.C0I32)
+
+let astSlotOff (nid: int) (slot: AstSlot) : int =
+    require (nid >= 0 && nid < 1000000 && int slot >= 0 && int slot <= 7)
+    ensure fun r -> r >= 0 && r = nid * 8 + int slot
+    nid * 8 + int slot
+
+let makeTypeId (r: TypeRange) (id: int) : int =
+    require (id >= 0 && id < 1000)
+    ensure fun res -> res >= int r && res < int r + 1000 && res - int r = id
+    int r + id
+
+let typePayload (ty: int) (r: TypeRange) : int =
+    require (ty >= int r && ty < int r + 1000)
+    ensure fun id -> id >= 0 && id < 1000 && int r + id = ty
+    ty - int r
+
+let classifyType (ty: int) : TypeKind =
+    if ty <= 0 then TypeKind.Unknown
+    elif ty < int TypeRange.RecBase then TypeKind.Prim
+    elif ty < int TypeRange.DuBase then TypeKind.Record
+    elif ty < int TypeRange.TupBase then TypeKind.Union
+    elif ty < int TypeRange.OptBase then TypeKind.Tuple
+    elif ty < int TypeRange.ResBase then TypeKind.Option
+    elif ty < int TypeRange.FnBase then TypeKind.Result
+    elif ty < int TypeRange.TvarBase then TypeKind.Fn
+    elif ty < int TypeRange.FloatDimBase then TypeKind.TyVar
+    elif ty < int TypeRange.JsRefBase then TypeKind.Float
+    elif ty < int TypeRange.ArrBase then TypeKind.JsRef
+    elif ty < int TypeRange.EnumBase then TypeKind.Array
+    elif ty < int TypeRange.ViewBase then TypeKind.Enum
+    elif ty < int TypeRange.RoViewBase then TypeKind.View
+    elif ty < int TypeRange.ListBase then TypeKind.RoView
+    elif ty < int TypeRange.ListBase + 1000 then TypeKind.List
+    else TypeKind.Unknown
+
+let arrCompExCount (k: ArrCompKind) (varTokOrCnt: int) : int =
+    ensure fun r ->
+        r >= 0 &&
+        (k <> ArrCompKind.Range || r = 2) &&
+        (k <> ArrCompKind.RangeStep || r = 3) &&
+        (k <> ArrCompKind.ForIn || r = 3) &&
+        (k <> ArrCompKind.ForRange || r = 4) &&
+        (k <> ArrCompKind.YieldBlock || varTokOrCnt <= 0 || r = varTokOrCnt) &&
+        (k <> ArrCompKind.YieldBlock || varTokOrCnt > 0 || r = 0)
+    match k with
+    | ArrCompKind.Range -> 2
+    | ArrCompKind.RangeStep -> 3
+    | ArrCompKind.ForIn -> 3
+    | ArrCompKind.ForRange -> 4
+    | _ -> if varTokOrCnt > 0 then varTokOrCnt else 0
+
+prove phg_type_id_roundtrip (id: int) =
+    require (id >= 0 && id < 1000)
+    ensure (typePayload (makeTypeId TypeRange.RecBase id) TypeRange.RecBase = id &&
+            typePayload (makeTypeId TypeRange.DuBase id) TypeRange.DuBase = id &&
+            typePayload (makeTypeId TypeRange.ArrBase id) TypeRange.ArrBase = id &&
+            typePayload (makeTypeId TypeRange.ViewBase id) TypeRange.ViewBase = id &&
+            typePayload (makeTypeId TypeRange.RoViewBase id) TypeRange.RoViewBase = id &&
+            typePayload (makeTypeId TypeRange.ListBase id) TypeRange.ListBase = id)
+
+prove phg_for_loop_mode_roundtrip (seqP1: int) =
+    require (seqP1 >= 0 && seqP1 <= 4095)
+    let p0 = packForLoopMode ForLoopMode.RangeUp seqP1
+    let p1 = packForLoopMode ForLoopMode.RangeDown seqP1
+    let p2 = packForLoopMode ForLoopMode.ContigIn seqP1
+    ensure ((p0 &&& 15) = 0 &&
+            (p1 &&& 15) = 1 &&
+            (p2 &&& 15) = 2 &&
+            ((p2 >>> 4) &&& 4095) = seqP1)
+
+prove arr_comp_ex_count_exact =
+    let c1 = arrCompExCount ArrCompKind.Range 0
+    let c2 = arrCompExCount ArrCompKind.RangeStep 0
+    let c3 = arrCompExCount ArrCompKind.ForIn 0
+    let c4 = arrCompExCount ArrCompKind.ForRange 0
+    let c5 = arrCompExCount ArrCompKind.YieldBlock 5
+    let c6 = arrCompExCount ArrCompKind.YieldBlock (-1)
+    ensure (c1 = 2 && c2 = 3 && c3 = 3 && c4 = 4 && c5 = 5 && c6 = 0)
+
+type AbbrevCycleState =
+    | Acyclic = 0
+    | Cyclic = 1
+
+type TupleKind =
+    | Ref = 0
+    | Struct = 1
+
+let toCsOwnerKind (raw: int) : CsOwnerKind =
+    if raw >= 0 && raw <= 4 then enum<CsOwnerKind>(raw)
+    else CsOwnerKind.None
+
+let toSigElemKind (raw: int) : SigElemKind =
+    if raw >= 1 && raw <= 7 then enum<SigElemKind>(raw)
+    else SigElemKind.Unknown
+
+let packSigErasedAux (retTyNode: int) (revExprN: int) : int =
+    require (-1 <= retTyNode && retTyNode < 16777215 && -1 <= revExprN && revExprN < 16777215)
+    ensure fun p -> p >= 0 && p = (retTyNode + 1) + (revExprN + 1) * 16777216
+    (retTyNode + 1) + (revExprN + 1) * 16777216
+
+let sigErasedRetNode (aux: int) : int =
+    ensure fun r -> r >= -1
+    if aux < 0 then -1 else (aux % 16777216) - 1
+
+let sigErasedRevExpr (aux: int) : int =
+    ensure fun r -> r >= -1
+    if aux < 0 then -1 else ((aux / 16777216) % 16777216) - 1
+
+prove phg_sig_erased_aux_roundtrip (r1: int) (e1: int) (r2: int) (e2: int) =
+    require (-1 <= r1 && r1 < 16777215 && -1 <= e1 && e1 < 16777215)
+    require (-1 <= r2 && r2 < 16777215 && -1 <= e2 && e2 < 16777215)
+    require (packSigErasedAux r1 e1 = packSigErasedAux r2 e2)
+    ensure (r1 = r2 && e1 = e2)
+    prove ((r1 + 1) + (e1 + 1) * 16777216 = (r2 + 1) + (e2 + 1) * 16777216)
+    prove (for rr in -1 .. 4 -> (for ee in -1 .. 4 -> (((rr + 1) + (ee + 1) * 16777216) % 16777216) - 1 = rr && ((((rr + 1) + (ee + 1) * 16777216) / 16777216) % 16777216) - 1 = ee))
+    if e1 < e2 then
+        prove ((r1 + 1) - (r2 + 1) = (e2 - e1) * 16777216 && (e2 - e1) * 16777216 >= 16777216 && (r1 + 1) - (r2 + 1) < 16777216)
+        prove (r1 = r2 && e1 = e2)
+    elif e1 > e2 then
+        prove ((r2 + 1) - (r1 + 1) = (e1 - e2) * 16777216 && (e1 - e2) * 16777216 >= 16777216 && (r2 + 1) - (r1 + 1) < 16777216)
+        prove (r1 = r2 && e1 = e2)
+    else
+        prove (e1 = e2 && r1 = r2)
+
+let packSigTypeAux (constrCnt: int) (invBlk: int) : int =
+    require (0 <= constrCnt && constrCnt < 256 && -1 <= invBlk && invBlk < 16777215)
+    ensure fun r -> r >= 0 && r = constrCnt + (invBlk + 1) * 256
+    constrCnt + (invBlk + 1) * 256
+
+let sigTypeConstrCnt (aux: int) : int =
+    if aux < 0 then 0 else aux % 256
+
+let sigTypeInvBlk (aux: int) : int =
+    ensure fun r -> r >= -1
+    if aux < 0 then -1 else (aux / 256) - 1
+
+prove phg_sig_type_aux_roundtrip =
+    ensure (for c in 0 .. 4 -> (for inv in -1 .. 4 -> ((c + (inv + 1) * 256) % 256) = c && (((c + (inv + 1) * 256) / 256) - 1) = inv))
+
+let toGenericTypeKind (raw: int) : GenericTypeKind =
+    if (raw &&& (int GTypeFlag.IsUnion)) <> 0 then GenericTypeKind.Union
+    else GenericTypeKind.Record
+
+let toCsArmOverlapRel (raw: int) : CsArmOverlapRel =
+    if raw >= 0 && raw <= 4 then enum<CsArmOverlapRel>(raw)
+    else CsArmOverlapRel.Disjoint
+
+let toAbbrevCycleState (raw: int) : AbbrevCycleState =
+    if raw <> 0 then AbbrevCycleState.Cyclic
+    else AbbrevCycleState.Acyclic
+
+let toTupleKind (raw: int) : TupleKind =
+    if raw = 1 then TupleKind.Struct
+    else TupleKind.Ref
+
+prove phg_cs_enum_wire_tags_core =
+    ensure (int CsOwnerKind.None = 0 && int CsOwnerKind.Fn = 1 && int CsOwnerKind.GenericType = 2 && int CsOwnerKind.SigElem = 3 && int CsOwnerKind.Abbrev = 4 &&
+            int CsPromoteMode.NonHeader = 0 && int CsPromoteMode.HeaderPhase1Bare = 1 && int CsPromoteMode.HeaderPhase2Validate = 2 &&
+            int CsGuardVerdict.Unknown = -1 && int CsGuardVerdict.False = 0 && int CsGuardVerdict.True = 1 &&
+            int CsEvalKind.Guard = 0 && int CsEvalKind.IntVal = 1 &&
+            int CsPlatMode.Any = 0 && int CsPlatMode.Bits32 = 1 && int CsPlatMode.Bits64 = 2)
+
+prove phg_cs_enum_wire_tags_ce_parser =
+    ensure (int CeScore.Mismatch = 0 && int CeScore.Unconstrained = 1 && int CeScore.ClosedSet = 2 && int CeScore.Parametric = 3 && int CeScore.Concrete = 4 &&
+            int TypePatMode.Or = 0 && int TypePatMode.Tuple = 1 && int TypePatMode.And = 2 && int TypePatMode.Atom = 3 &&
+            int SigElemKind.Val = 1 && int SigElemKind.TypeDef = 2 && int SigElemKind.AbstractType = 3 && int SigElemKind.ProveLaw = 4 &&
+            int SigElemKind.RequirePred = 5 && int SigElemKind.RequireLet = 6 && int SigElemKind.ProveLet = 7)
+
+prove phg_cs_enum_wire_tags_meta =
+    ensure (int GenericTypeKind.Record = 0 && int GenericTypeKind.Union = 1 &&
+            int CsHeadFilterStatus.Unconstrained = 0 && int CsHeadFilterStatus.NoMatch = 1 && int CsHeadFilterStatus.Unique = 2 && int CsHeadFilterStatus.Ambiguous = 3 &&
+            int CsArmOverlapRel.Disjoint = 0 && int CsArmOverlapRel.StrictPriority = 1 && int CsArmOverlapRel.MisorderedShadow = 2 && int CsArmOverlapRel.Identical = 3 && int CsArmOverlapRel.Incomparable = 4 &&
+            int AbbrevCycleState.Acyclic = 0 && int AbbrevCycleState.Cyclic = 1 &&
+            int TupleKind.Ref = 0 && int TupleKind.Struct = 1)
+
+// Function symbol flag bits (`sym.[SYM_FN_BASE + fi * 8 + 6]`, bits 0..15; bits 16+ = ownerTag)
+
+// Live Clef proof guard: function flag bits (including ABI bits 8..11 and ownerTag bits 16+) are mutually disjoint
+prove fn_flag_bits_disjoint =
+    ensure (
+        ((int FnFlag.Unreachable) &&& (int FnFlag.Erased)) = 0
+        && ((int FnFlag.GradeZero) &&& (int FnFlag.JsExtern)) = 0
+        && ((int FnFlag.JsExtern) &&& (int FnFlag.JsTier0)) = 0
+        && ((int FnFlag.JsTier0) &&& (int FnFlag.JsGlobal)) = 0
+        && (((int FnFlag.GradeZero) ||| (int FnFlag.JsExtern) ||| (int FnFlag.JsTier0) ||| (int FnFlag.JsGlobal)) &&& 4095) = 0
+        && (((int FnFlag.GradeZero) ||| (int FnFlag.JsExtern) ||| (int FnFlag.JsTier0) ||| (int FnFlag.JsGlobal)) &&& 65535)
+            = ((int FnFlag.GradeZero) ||| (int FnFlag.JsExtern) ||| (int FnFlag.JsTier0) ||| (int FnFlag.JsGlobal))
+    )
+
+// Token / operator tags
+type TokenKind =
+    | Eof = 0
+    | Ident = 1
+    | Int = 2
+    | Str = 6
+    | Char = 7
+    | Module = 10
+    | Let = 11
+    | Rec = 12
+    | Mutable = 13
+    | If = 14
+    | Then = 15
+    | Elif = 16
+    | Else = 17
+    | While = 18
+    | Do = 19
+    | In = 20
+    | True = 21
+    | False = 22
+    | Not = 23
+    | Open = 24
+    | Type = 25
+    | Of = 26
+    | Match = 27
+    | With = 28
+    | When = 29
+    | Lparen = 30
+    | Rparen = 31
+    | Lbrack = 32
+    | Rbrack = 33
+    | Lattr = 34
+    | Rattr = 35
+    | Colon = 36
+    | Semi = 37
+    | Comma = 38
+    | Dot = 39
+    | Fun = 40
+    | Val = 41
+    | Begin = 42
+    | End = 43
+    | Lbrace = 44
+    | Rbrace = 45
+    | Bar = 46
+    | Rarrow = 47
+    | Pipe = 48
+    | Larrow = 50
+    | Or = 51
+    | And = 52
+    | Eq = 53
+    | Neq = 54
+    | Lt = 55
+    | Le = 56
+    | Gt = 57
+    | Ge = 58
+    | Band = 59
+    | Bor = 60
+    | Bxor = 61
+    | Shl = 62
+    | Shr = 63
+    | Plus = 64
+    | Minus = 65
+    | Star = 66
+    | Slash = 67
+    | Mod = 68
+    | Bnot = 69
+    | For = 70
+    | To = 71
+    | Downto = 72
+    | Lbarr = 73
+    | Rbarr = 74
+    | Require = 75
+    | Ensure = 76
+    | Prove = 77
+    | Check = 78
+    | Invariant = 79
+    | Decreases = 80
+    | Dotdot = 81
+    | Float = 82
+    | Caret = 83
+    | LetBang = 84
+    | DoBang = 85
+    | Use = 86
+    | UseBang = 87
+    | MatchBang = 88
+    | AndBang = 89
+    | Return = 90
+    | ReturnBang = 91
+    | Yield = 92
+    | YieldBang = 93
+    | Try = 94
+    | InterpFull = 95
+    | InterpStart = 96
+    | InterpMid = 97
+    | InterpEnd = 98
+    | Eager = 99
+    | Amp = 100
+    | Typar = 101
+    | Coloncolon = 102
+    | LexErr = 103
+
+let toTokenKind (raw: int) : TokenKind =
+    if raw >= 0 && raw <= 103 then enum<TokenKind>(raw)
+    else TokenKind.Eof
+
+// Type tags (pure NTU)
+type PrimType =
+    | Unknown = 0
+    | Int = 1
+    | Bool = 2
+    | Unit = 3
+    | Char = 4
+    | Str = 5
+    | IntArr = 6
+    | StrArr = 7
+    | OctetArr = 8
+    | JsValue = 9
+    | OctetView = 10
+    | OctetRoView = 11
+    | Arena = 12
+    | Float = 8000
+
+type TypeRangeMax =
+    | FloatDimMax = 8999
+    | JsRefMax = 9999
+    | ArrMax = 10999
+    | EnumMax = 11999
+    | ViewMax = 12999
+    | RoViewMax = 13999
+    | ListMax = 14999
+
+let toPrimType (raw: int) : PrimType =
+    if raw >= 0 && raw <= 12 then enum<PrimType>(raw)
+    elif raw = 8000 then PrimType.Float
+    else PrimType.Unknown
+
+// Live Clef proof guards for PHG SoA contract disjointness (zero runtime MLIR ops).
+prove phg_contract_type_ranges_disjoint =
+    ensure (
+        (int PrimType.OctetArr) = 8 && (int PrimType.JsValue) = 9 && (int PrimType.OctetView) = 10 && (int PrimType.OctetRoView) = 11 && (int PrimType.Arena) = 12 && (int PrimType.Arena) < (int TypeRange.RecBase)
+        && (int TypeRange.RecBase) < (int TypeRange.DuBase) && (int TypeRange.DuBase) < (int TypeRange.TupBase) && (int TypeRange.TupBase) < (int TypeRange.OptBase)
+        && (int TypeRange.OptBase) < (int TypeRange.ResBase) && (int TypeRange.ResBase) < (int TypeRange.FnBase) && (int TypeRange.FnBase) < (int TypeRange.TvarBase)
+        && (int TypeRange.TvarBase) < (int TypeRange.FloatDimBase) && (int PrimType.Float) = (int TypeRange.FloatDimBase)
+        && (int TypeRangeMax.FloatDimMax) < (int TypeRange.JsRefBase) && (int TypeRangeMax.JsRefMax) < (int TypeRange.ArrBase)
+        && (int TypeRangeMax.ArrMax) < (int TypeRange.EnumBase) && (int TypeRangeMax.EnumMax) < (int TypeRange.ViewBase)
+        && (int TypeRangeMax.ViewMax) < (int TypeRange.RoViewBase) && (int TypeRangeMax.RoViewMax) < (int TypeRange.ListBase)
+        && (int TypeRangeMax.ListMax) < 32768
+    )
+
+// Live Clef proof guard for flat closure layout (slot 0 = selector, slots 1..capCnt = captures; Rocq closure_capture_layout_sound).
+prove phg_closure_env_slots_disjoint (capCnt: int) (ci: int) =
+    require (capCnt >= 0 && ci >= 0 && ci < capCnt)
+    let totalSlots = 1 + capCnt
+    let slotIdx = 1 + ci
+    ensure (totalSlots >= 2 && slotIdx >= 1 && slotIdx < totalSlots && slotIdx <> 0)
+
+// Extern return ABI tags
+
+// Settled PHG/IR node kinds (stride 8: kind, a, b, c, d, e, ty, aux)
+type NodeKind =
+    | None = 0
+    | DeclLit = 1
+    | DeclFn = 2
+    | Param = 3
+    | DeclRec = 4
+    | DeclDu = 5
+    | DeclMod = 6
+    | DeclSig = 7
+    | RecFldDecl = 8
+    | DuCaseDecl = 9
+    | Int = 10
+    | Bool = 11
+    | Unit = 12
+    | Str = 13
+    | Var = 14
+    | Qname = 15
+    | Unary = 16
+    | Binop = 17
+    | Call = 18
+    | Index = 19
+    | ArrLength = 20
+    | Let = 21
+    | AssignVar = 22
+    | AssignIdx = 23
+    | If = 24
+    | While = 25
+    | Block = 26
+    | Field = 27
+    | Record = 28
+    | Tuple = 29
+    | LetTup = 30
+    | Match = 31
+    | MatchArm = 32
+    | Lambda = 33
+    | For = 34
+    | ArrLit = 35
+    | AssignField = 36
+    | Float = 37
+    | DeclMeasure = 38
+    | Require = 70
+    | Ensure = 71
+    | Prove = 72
+    | Check = 73
+    | Invariant = 74
+    | Decreases = 75
+    | DeclRequire = 76
+    | DeclProve = 77
+    | Forall = 78
+    | ProveLet = 79
+    | DeclEnum = 80
+    | EnumCast = 81
+    | CeExpr = 82
+    | CeLetBang = 83
+    | CeDoBang = 84
+    | CeUse = 85
+    | CeMatchBang = 86
+    | CeReturn = 87
+    | CeYield = 88
+    | CeSeqFor = 89
+    | CeAsyncAll = 90
+    | DeclOpen = 91
+    | DeclModHdr = 92
+    | TyAnnot = 93
+    | DeclDocAttr = 94
+    | InterpStr = 95
+    | Eager = 96
+    | DeclAbbrev = 97
+    | PatAnd = 98
+    | TypeMatch = 99
+    | TypeMatchArm = 100
+    | TyConstr = 101
+    | TyPatOr = 102
+    | TyPatAnd = 103
+    | TyPatTup = 104
+    | TyPatWild = 105
+    | TyLawRef = 106
+    | Slice = 107
+    | ArrComp = 108
+    | PatArr = 109
+    | PatCons = 110
+    | DeclRequireLet = 111
+    | DeclProveLet = 112
+    | RequireLet = 113
+    | RequireLetTup = 114
+    | ProveLetTup = 115
+    | ParseErr = 116
+    | DeclDo = 117
+    | SigElem = 40
+    | TyNamed = 41
+    | TyArr = 42
+    | TyOpt = 43
+    | TyTup = 44
+    | TyFn = 45
+    | TyRfn = 46
+    | PatWild = 50
+    | PatVar = 51
+    | PatInt = 52
+    | PatBool = 53
+    | PatStr = 54
+    | PatTup = 55
+    | PatCtor = 56
+    | PatOr = 57
+    | PatQual = 58
+
+let toNodeKind (raw: int) : NodeKind =
+    if raw >= 1 && raw <= 117 then enum<NodeKind>(raw)
+    else NodeKind.None
+
+prove phg_rfc0006_phase2_node_kinds =
+    ensure (int NodeKind.DeclRequireLet = 111 && int NodeKind.DeclProveLet = 112 &&
+            int NodeKind.RequireLet = 113 && int NodeKind.RequireLetTup = 114 && int NodeKind.ProveLetTup = 115 &&
+            int LocKind.LocalErased = 7 &&
+            ((int LocSlotBit.ProveLet) &&& (int LocSlotBit.RequireLet)) = 0)
+// RFC 0004 Erasable Contract node kinds
+// M2 Statically-Sized Enums
+// User-Defined Computation Expressions (Pure-NTU)
+// RFC 0005 Native Contiguous Array, Slice, Comprehension & Pattern node kinds (all < 128)
+
+// Call target kinds (stored in node.[n*8 + 4] for NK_CALL)
+type CallKind =
+    | User = 0
+    | CastInt = 1
+    | CastChar = 2
+    | ArrZero = 10
+    | ArrBlit = 11
+    | ConWriteln = 12
+    | ConWrite = 13
+    | ConEwriteln = 14
+    | ConEwrite = 15
+    | FmtInt = 16
+    | StrTobytes = 17
+    | StrFrombytes = 18
+    | StrLen = 19
+    | StrCat2 = 20
+    | NativeZeroed = 21
+    | BitsShrU = 22
+    | BitsDivU = 23
+    | BitsRemU = 24
+    | BitsLtU = 25
+    | BitsLeU = 26
+    | BitsGtU = 27
+    | BitsGeU = 28
+    | OptDefault = 29
+    | OptIssome = 30
+    | OptIsnone = 31
+    | ResIsok = 32
+    | ResIserr = 33
+    | CtorSome = 34
+    | CtorOk = 35
+    | CtorErr = 36
+    | CtorDu = 37
+    | FnIndirect = 38
+    | FnLambda = 39
+    | Fst = 40
+    | Snd = 41
+    | ArrLen = 42
+    | ArrCreate = 43
+    | ProofEquals = 44
+    | ProofAtmost = 45
+    | Ignore = 46
+    | Abs = 47
+    | TraceOf = 48
+    | TraceSameBranches = 49
+    | TraceSameMem = 50
+    | TraceSameResult = 51
+    | TraceAlignLoops = 52
+    | DistOf = 53
+    | DistDivergence = 54
+    | BitsCtz = 55
+    | BitsPopcount = 56
+    | SimdMatchEq4 = 57
+    | SimdAnyNz4 = 58
+    | SimdOr4 = 59
+    | SimdAnd4 = 60
+    | BitsSelect = 61
+    | DistCompose = 62
+    | FmtFloat = 63
+    | FloatConv = 64
+    | FloatFloor = 65
+    | FloatCeil = 66
+    | FloatRound = 67
+    | FloatTrunc = 68
+    | Min = 69
+    | Max = 70
+    | Sign = 71
+    | Clamp = 72
+    | ContractOld = 73
+    | ArrInit = 74
+    | ArrMap = 75
+    | ArrFilter = 76
+    | ListMap = 77
+    | ListFilter = 78
+    | DistGaussian = 79
+    | DistRenyi = 80
+    | ProofEqualsPointwise = 81
+    | ArrExists = 82
+    | ListExists = 83
+    | Sin = 84
+    | Cos = 85
+    | Exp = 86
+    | Log = 87
+    | Sqrt = 88
+    | SimdFindEq4 = 89
+    | PromiseAwait = 90
+    | PromiseAwaitResult = 91
+    | JsNarrowInt = 92
+    | JsNarrowString = 93
+    | JsNarrowBool = 94
+    | JsNowMs = 95
+    | PromiseResolve = 96
+    | CeAsyncAll = 97
+    | FmtChar = 98
+    | Id = 99
+    | SimdMatchEq16 = 99
+    | SimdMatchEq32 = 100
+    | ViewOfArray = 101
+    | ViewAsRo = 102
+    | ViewLength = 103
+    | ViewSlice = 104
+    | ViewToArray = 105
+    | ArrSlice = 106
+    | ArrTake = 107
+    | ArrSkip = 108
+    | ArrCopy = 109
+    | ListOf = 110
+    | ListLen = 111
+    | ArenaArray = 112
+    | ArenaCreate = 113
+    | ArenaFromArray = 114
+    | ViewDisjoint = 115
+    | ArenaAlloc = 116
+    | ArenaAllocFill = 117
+    | ArenaAllocInit = 118
+    | ArenaRemaining = 119
+    | ArenaReset = 120
+
+let toCallKind (raw: int) : CallKind =
+    if raw >= 0 && raw <= 120 then enum<CallKind>(raw)
+    else CallKind.User
+// RFC 0005/0007 View, Owned Array Slice, Built-in List & Arena call kinds (disjoint 101..120)
+
+prove ck_simd_promise_disjoint =
+    ensure (
+        (int CallKind.SimdFindEq4) = 89
+        && (int CallKind.PromiseResolve) = 96
+        && (int CallKind.CeAsyncAll) = 97
+        && (int CallKind.FmtChar) = 98
+        && (int CallKind.SimdMatchEq16) = 99
+        && (int CallKind.SimdMatchEq32) = 100
+        && (int CallKind.SimdMatchEq16) <> (int CallKind.PromiseResolve)
+        && (int CallKind.SimdMatchEq32) <> (int CallKind.CeAsyncAll)
+        && (int CallKind.SimdMatchEq16) <> (int CallKind.SimdMatchEq32)
+        && (int CallKind.ViewOfArray) = 101
+        && (int CallKind.ViewAsRo) = 102
+        && (int CallKind.ViewLength) = 103
+        && (int CallKind.ViewSlice) = 104
+        && (int CallKind.ViewToArray) = 105
+        && (int CallKind.ArrSlice) = 106
+        && (int CallKind.ArrTake) = 107
+        && (int CallKind.ArrSkip) = 108
+        && (int CallKind.ArrCopy) = 109
+        && (int CallKind.ListOf) = 110
+        && (int CallKind.ListLen) = 111
+        && (int CallKind.ArenaArray) = 112
+        && (int CallKind.ArenaCreate) = 113
+        && (int CallKind.ArenaFromArray) = 114
+        && (int CallKind.ViewDisjoint) = 115
+        && (int CallKind.ArenaAlloc) = 116
+        && (int CallKind.ArenaAllocFill) = 117
+        && (int CallKind.ArenaAllocInit) = 118
+        && (int CallKind.ArenaRemaining) = 119
+        && (int CallKind.ArenaReset) = 120
+    )
+
+let isFloatTy (t: int) : bool =
+    t >= (int TypeRange.FloatDimBase) && t <= (int TypeRangeMax.FloatDimMax)
+
+let isEnumTy (t: int) : bool =
+    t >= (int TypeRange.EnumBase) && t <= (int TypeRangeMax.EnumMax)
+
+let isTyVarTy (t: int) : bool =
+    t >= (int TypeRange.TvarBase) && t < (int TypeRange.FloatDimBase)
+
+let isViewTy (t: int) : bool =
+    t = (int PrimType.OctetView) || (t >= (int TypeRange.ViewBase) && t <= (int TypeRangeMax.ViewMax))
+
+let isRoViewTy (t: int) : bool =
+    t = (int PrimType.OctetRoView) || (t >= (int TypeRange.RoViewBase) && t <= (int TypeRangeMax.RoViewMax))
+
+let isAnyViewTy (t: int) : bool =
+    isViewTy t || isRoViewTy t
+
+let isOctetViewTy (t: int) : bool =
+    t = (int PrimType.OctetView) || t = (int PrimType.OctetRoView)
+
+let isStridedI64ViewTy (t: int) : bool =
+    (t >= (int TypeRange.ViewBase) && t <= (int TypeRangeMax.ViewMax)) || (t >= (int TypeRange.RoViewBase) && t <= (int TypeRangeMax.RoViewMax))
+
+let isBuiltinListTy (t: int) : bool =
+    t >= (int TypeRange.ListBase) && t <= (int TypeRangeMax.ListMax)
+
+let isAnyArrTyPhg (t: int) : bool =
+    t = (int PrimType.IntArr) || t = (int PrimType.StrArr) || t = (int PrimType.OctetArr) || (t >= (int TypeRange.ArrBase) && t <= (int TypeRangeMax.ArrMax))
+
+let isContiguousTy (t: int) : bool =
+    isAnyArrTyPhg t || isAnyViewTy t
+
+// RFC 0007 Settled Layout, BitPacked, ZeroInhabited, Two-Tier SoA & Arena Alignment Contracts
+let [<Literal>] REC_LAYOUT_STRIDE = 4
+let [<Literal>] REC_BITFLD_STRIDE = 4
+let [<Literal>] BITPACKED_CPU_MAX_BITS = 64
+
+type LayoutKind =
+    | Sequential = 0
+    | Explicit = 1
+    | BitPacked = 2
+
+type AlignmentKind =
+    | Natural = 0
+    | CacheLine = 1
+    | Page = 2
+
+type SoaTier =
+    | None = 0
+    | SharedLength = 1
+    | DisjointColumns = 2
+
+type RecLayoutSlot =
+    | LayoutKind = 0
+    | AlignAndMeta = 1
+    | TotalBits = 2
+    | CarrierBits = 3
+
+type RecBitFldSlot =
+    | BitOff = 0
+    | BitWidth = 1
+    | Bias = 2
+    | Flags = 3
+
+type RecLayoutFlag =
+    | None = 0
+    | InvalidArg = 1
+    | BadPack = 2
+    | NonStructBitPacked = 4
+    | HasPack1 = 8
+
+type RecBitFldFlag =
+    | None = 0
+    | Settled = 1
+    | Biased = 2
+    | Singleton = 4
+    | NestedBitPacked = 8
+    | BoolField = 16
+    | EnumField = 32
+
+let toLayoutKind (raw: int) : LayoutKind =
+    ensure fun r -> 0 <= int r && int r <= 2
+    if raw >= 0 && raw <= 2 then enum<LayoutKind>(raw) else LayoutKind.Sequential
+
+let toAlignmentKind (raw: int) : AlignmentKind =
+    ensure fun r -> 0 <= int r && int r <= 2
+    if raw >= 0 && raw <= 2 then enum<AlignmentKind>(raw) else AlignmentKind.Natural
+
+let toSoaTier (raw: int) : SoaTier =
+    ensure fun r -> 0 <= int r && int r <= 2
+    if raw >= 0 && raw <= 2 then enum<SoaTier>(raw) else SoaTier.None
+
+let recLayoutSlotOff (s: RecLayoutSlot) : int =
+    require (int s >= 0 && int s < REC_LAYOUT_STRIDE)
+    ensure fun r -> r >= 0 && r < REC_LAYOUT_STRIDE && r = int s
+    int s
+
+let recBitFldSlotOff (s: RecBitFldSlot) : int =
+    require (int s >= 0 && int s < REC_BITFLD_STRIDE)
+    ensure fun r -> r >= 0 && r < REC_BITFLD_STRIDE && r = int s
+    int s
+
+/// Pack `[<Struct; StructLayout(...)>]` declaration attributes into `DeclRec` slot `+4` before TypeChecker assigns `ri`.
+let packDeclRecAttrWord (isStruct: int) (layoutKind: int) (alignKind: int) (hasPack1: int) (invalidArg: int) (badPack: int) : int =
+    require (0 <= isStruct && isStruct <= 1 && 0 <= layoutKind && layoutKind <= 2 && 0 <= alignKind && alignKind <= 2 && 0 <= hasPack1 && hasPack1 <= 1 && 0 <= invalidArg && invalidArg <= 1 && 0 <= badPack && badPack <= 1)
+    ensure fun r ->
+        (r &&& 1) = isStruct
+        && ((r >>> 1) &&& 3) = layoutKind
+        && ((r >>> 3) &&& 3) = alignKind
+        && ((r >>> 5) &&& 1) = hasPack1
+        && ((r >>> 6) &&& 1) = invalidArg
+        && ((r >>> 7) &&& 1) = badPack
+    isStruct ||| (layoutKind <<< 1) ||| (alignKind <<< 3) ||| (hasPack1 <<< 5) ||| (invalidArg <<< 6) ||| (badPack <<< 7)
+
+let declRecIsStruct (w: int) : bool = (w &&& 1) <> 0
+let declRecLayoutKind (w: int) : LayoutKind =
+    ensure fun r -> 0 <= int r && int r <= 2
+    toLayoutKind ((w >>> 1) &&& 3)
+let declRecAlignKind (w: int) : AlignmentKind =
+    ensure fun r -> 0 <= int r && int r <= 2
+    toAlignmentKind ((w >>> 3) &&& 3)
+let declRecHasPack1 (w: int) : bool = ((w >>> 5) &&& 1) <> 0
+let declRecHasInvalidArg (w: int) : bool = ((w >>> 6) &&& 1) <> 0
+let declRecHasBadPack (w: int) : bool = ((w >>> 7) &&& 1) <> 0
+
+/// Pack `RecLayoutSlot.AlignAndMeta`: bits 0..3 = alignKind, bits 4..7 = packBytes, bits 8..11 = soaTier, bits 12..19 = soaColCnt, bits 20..23 = layoutFlags.
+let packRecLayoutMeta (alignKind: int) (packBytes: int) (soaTier: int) (soaColCnt: int) (flags: int) : int =
+    require (0 <= alignKind && alignKind <= 15 && 0 <= packBytes && packBytes <= 15 && 0 <= soaTier && soaTier <= 15 && 0 <= soaColCnt && soaColCnt <= 255 && 0 <= flags && flags <= 15)
+    ensure fun r ->
+        (r &&& 15) = alignKind
+        && ((r >>> 4) &&& 15) = packBytes
+        && ((r >>> 8) &&& 15) = soaTier
+        && ((r >>> 12) &&& 255) = soaColCnt
+        && ((r >>> 20) &&& 15) = flags
+    alignKind ||| (packBytes <<< 4) ||| (soaTier <<< 8) ||| (soaColCnt <<< 12) ||| (flags <<< 20)
+
+type ArenaAlignFlag =
+    | None = 0
+    | Natural = 1
+    | CacheLine = 2
+    | Page = 4
+    | FromArray = 8
+
+let arenaAlignFlagForKind (ak: AlignmentKind) : int =
+    match ak with
+    | AlignmentKind.Page -> int ArenaAlignFlag.Page
+    | AlignmentKind.CacheLine -> int ArenaAlignFlag.CacheLine
+    | _ -> int ArenaAlignFlag.Natural
+
+let arenaAlignBytesOfMask (mask: int) : int =
+    ensure fun r -> r = 8 || r = 64 || r = 4096
+    if (mask &&& (int ArenaAlignFlag.Page)) <> 0 then 4096
+    elif (mask &&& (int ArenaAlignFlag.CacheLine)) <> 0 then 64
+    else 8
+
+let arenaAlignSlotsOfMask (mask: int) : int =
+    ensure fun r -> r = 1 || r = 8 || r = 512
+    if (mask &&& (int ArenaAlignFlag.Page)) <> 0 then 512
+    elif (mask &&& (int ArenaAlignFlag.CacheLine)) <> 0 then 8
+    else 1
+
+/// Pure-NTU native carrier width & unsignedness from an interval `[lo, hi]` (`spec/width-inference.md` §3).
+/// Returns `bits ||| (if lo >= 0 then 256 else 0)` where `bits in {8, 16, 32, 64}`.
+let phgSelectNtuCarrierBits (lo: int) (hi: int) : int =
+    ensure fun r ->
+        ((r &&& 255) = 8 || (r &&& 255) = 16 || (r &&& 255) = 32 || (r &&& 255) = 64)
+        && ((r &&& 256) = 0 || lo >= 0)
+        && (lo < 0 || (r &&& 256) = 256)
+    if lo >= 0 then
+        if hi <= 255 then 8 ||| 256
+        elif hi <= 65535 then 16 ||| 256
+        elif hi <= 4294967295 then 32 ||| 256
+        else 64 ||| 256
+    else
+        if lo >= -128 && hi <= 127 then 8
+        elif lo >= -32768 && hi <= 32767 then 16
+        elif lo >= -2147483648 && hi <= 2147483647 then 32
+        else 64
+
+let phgClampCarrierBits (cb: int) : int =
+    ensure fun r -> r = 8 || r = 16 || r = 32 || r = 64
+    if cb = 8 || cb = 16 || cb = 32 || cb = 64 then cb else 64
+
+prove ntu_carrier_bits_and_stride_exact =
+    ensure (
+        phgSelectNtuCarrierBits 0 255 = (8 ||| 256)
+        && phgSelectNtuCarrierBits (-128) 127 = 8
+        && phgSelectNtuCarrierBits 1 4095 = (16 ||| 256)
+        && phgSelectNtuCarrierBits (-30000) 30000 = 16
+        && phgSelectNtuCarrierBits 0 4294967295 = (32 ||| 256)
+        && phgSelectNtuCarrierBits (-2147483648) 2147483647 = 32
+        && (8 >>> 3) * 8 = 8 && (16 >>> 3) * 8 = 16 && (32 >>> 3) * 8 = 32 && (64 >>> 3) * 8 = 64
+    )
+
+/// Target-legal byte-aligned carrier width in `{8, 16, 32, 64}` for bit-width `w` (`0..64`); returns `0` if `w > 64`.
+let bitPackedCarrierForBits (w: int) : int =
+    require (w >= 0)
+    ensure fun c -> c = 0 || c = 8 || c = 16 || c = 32 || c = 64
+    if w <= 8 then 8
+    elif w <= 16 then 16
+    elif w <= 32 then 32
+    elif w <= BITPACKED_CPU_MAX_BITS then 64
+    else 0
+
+/// Minimal bit count `ceil(log2(span))` for a finite range cardinality `span >= 1` (`0` for singleton `span = 1`).
+let bitWidthForCardinality (span: int) : int =
+    require (span >= 1)
+    ensure fun w -> 0 <= w && w <= 63
+    if span <= 1 then 0
+    else
+        let mutable bits = 0
+        while bits < 62 && (1 <<< bits) < span do
+            invariant (0 <= bits && bits <= 62)
+            decreases (62 - bits)
+            bits <- bits + 1
+        if (1 <<< bits) < span then 63 else bits
+
+/// Safe `w`-bit unsigned mask (`(1 <<< w) - 1` for `0 <= w <= 62`, max-i64 for 63, `-1` for 64; zero shift-by-64 UB).
+let bitMaskForWidth (w: int) : int =
+    require (0 <= w && w <= 64)
+    if w <= 0 then 0
+    elif w <= 62 then (1 <<< w) - 1
+    elif w = 63 then 9223372036854775807
+    else -1
+
+let alignBytesForKind (ak: AlignmentKind) : int =
+    ensure fun b -> b = 8 || b = 64 || b = 4096
+    match ak with
+    | AlignmentKind.CacheLine -> 64
+    | AlignmentKind.Page -> 4096
+    | _ -> 8
+
+let [<Literal>] ENUM_META_FLAGS_BIT = 1073741824
+
+// RFC 0007 Dogfooding: Bit-packed `EnumMetaPacked` (29/32 bits, exact match to `SYM_ENUM_BASE + 6` word layout).
+let [<Literal>] ENUM_OWNER_MOD_MAX = 4095
+let [<Literal>] ENUM_EXACT_BITS_MAX = 127
+let [<Literal>] ENUM_CARRIER_BITS_MAX = 255
+
+require let enumMetaFieldsValid (carrierBits: int) (exactBits: int) (ownerMod: int) : bool =
+    0 <= carrierBits && carrierBits <= ENUM_CARRIER_BITS_MAX
+    && 0 <= exactBits && exactBits <= ENUM_EXACT_BITS_MAX
+    && 0 <= ownerMod && ownerMod <= ENUM_OWNER_MOD_MAX
+
+prove let enumMetaBitWidthTotal : int =
+    12 + 1 + 7 + 1 + 8
+
+prove enum_meta_bitpacked_fits_i32 =
+    ensure (enumMetaBitWidthTotal = 29 && enumMetaBitWidthTotal <= 32)
+
+[<Struct; StructLayout(LayoutKind.BitPacked)>]
+type EnumMetaPacked = {
+    OwnerMod    : int
+    IsChar      : bool
+    ExactBits   : int
+    IsUnsigned  : bool
+    CarrierBits : int
+} invariant (enumMetaFieldsValid CarrierBits ExactBits OwnerMod)
+
+let packEnumMetaRecord (m: EnumMetaPacked) : int =
+    ensure fun r -> (r &&& ENUM_CARRIER_BITS_MAX) = m.CarrierBits && ((r >>> 9) &&& ENUM_EXACT_BITS_MAX) = m.ExactBits && ((r >>> 17) &&& ENUM_OWNER_MOD_MAX) = m.OwnerMod
+    let uBit = if m.IsUnsigned then 1 else 0
+    let cBit = if m.IsChar then 1 else 0
+    m.CarrierBits ||| (uBit <<< 8) ||| (m.ExactBits <<< 9) ||| (cBit <<< 16) ||| (m.OwnerMod <<< 17)
+
+let unpackEnumMeta (meta: int) : EnumMetaPacked =
+    {
+        OwnerMod    = (meta >>> 17) &&& ENUM_OWNER_MOD_MAX
+        IsChar      = ((meta >>> 16) &&& 1) <> 0
+        ExactBits   = (meta >>> 9) &&& ENUM_EXACT_BITS_MAX
+        IsUnsigned  = ((meta >>> 8) &&& 1) <> 0
+        CarrierBits = meta &&& ENUM_CARRIER_BITS_MAX
+    }
+
+let enumMetaCarrierBits (meta: int) : int = (unpackEnumMeta meta).CarrierBits
+let enumMetaIsUnsigned (meta: int) : bool = (unpackEnumMeta meta).IsUnsigned
+let enumMetaExactBits (meta: int) : int = (unpackEnumMeta meta).ExactBits
+let enumMetaIsChar (meta: int) : bool = (unpackEnumMeta meta).IsChar
+let enumMetaIsFlags (meta: int) : bool = (meta &&& ENUM_META_FLAGS_BIT) <> 0
+
+let packEnumMeta (carrierBits: int) (isU: int) (exactBits: int) (isChar: int) (ownerMod: int) : int =
+    require (0 <= carrierBits && carrierBits <= ENUM_CARRIER_BITS_MAX && 0 <= isU && isU <= 1 && 0 <= exactBits && exactBits <= 64 && 0 <= isChar && isChar <= 1 && 0 <= ownerMod && ownerMod <= ENUM_OWNER_MOD_MAX)
+    ensure fun r -> (r &&& ENUM_CARRIER_BITS_MAX) = carrierBits && ((r >>> 8) &&& 1) = isU && ((r >>> 9) &&& ENUM_EXACT_BITS_MAX) = exactBits && ((r >>> 16) &&& 1) = isChar && ((r >>> 17) &&& ENUM_OWNER_MOD_MAX) = ownerMod
+    carrierBits ||| (isU <<< 8) ||| (exactBits <<< 9) ||| (isChar <<< 16) ||| (ownerMod <<< 17)
+
+// =========================================================================
+// Conditional Bounds Premise & Mode-Shift Sidecar Layout (Zero FPHGIDX4 drift)
+// Decidable Octagon/Affine Slice fragment (`Width Inference §2.1, §2.3, §6`;
+// `Conformance §6.1` mode-shift composition L : forall p. P(p) -> Q(p)).
+// =========================================================================
+let toCondPremKind (raw: int) : CondPremKind =
+    match raw with
+    | 1 -> CondPremKind.GeZero
+    | 2 -> CondPremKind.LtLen
+    | 3 -> CondPremKind.SumLeLen
+    | 4 -> CondPremKind.LeLen
+    | _ -> CondPremKind.None
+
+let toModeShiftState (raw: int) : ModeShiftState =
+    match raw with
+    | 1 -> ModeShiftState.OpenPending
+    | 2 -> ModeShiftState.ClosedDischarged
+    | 3 -> ModeShiftState.ClosedBlocked
+    | _ -> ModeShiftState.None
+
+// PhgHdr slots (int array, length 32)
+type PhgHdrSlot =
+    | NodeCnt = 0
+    | EdgeCnt = 1
+    | ObCnt = 2
+    | CtCnt = 3
+    | Fp = 4
+    | RevId = 5
+    | StrBytes = 6
+    | ReachCnt = 7
+    | ObStatic = 8
+    | ObPending = 9
+    | ObSolver = 10
+    | ObViolated = 11
+    | T3KernelCnt = 12
+    | T4Flags = 13
+    | T3CacheHits = 14
+    | T4ProvedCnt = 15
+    | ThmCnt = 16
+    | HasContracts = 17
+    | DpBitmask = 18
+    | DpSimd4 = 19
+    | DpSwitch = 20
+    | DpLut = 21
+    | DpAlloca = 22
+    | DpLoopSimd4 = 23
+    | DpLoopScalar = 24
+    | EnumCnt = 25
+    | TagDuCnt = 26
+    | StackDuCnt = 27
+    | SatCnt = 28
+    | SatMask = 29
+    | HasClosedSets = 30
+
+let phgHdrSlot (s: PhgHdrSlot) : int =
+    require (int s >= 0 && int s < 32)
+    ensure fun r -> r >= 0 && r < 32 && r = int s
+    int s
+
+// Proof-table saturation bitmask flags (M6 Phase 3B explicit saturation telemetry)
+type SatMaskBit =
+    | FEnv = 1
+    | Rel = 2
+    | Lin = 4
+    | Qf = 8
+    | Neq = 16
+    | Eg = 32
+    | Pool = 64
+    | Thm = 128
+    | Aux = 256
+    | QfBudget = 512
+
+prove phg_hdr_dispatch_slots_in_bounds =
+    ensure (int PhgHdrSlot.HasContracts < int PhgHdrSlot.DpBitmask && int PhgHdrSlot.DpLoopScalar < int PhgHdrSlot.EnumCnt && int PhgHdrSlot.StackDuCnt < int PhgHdrSlot.SatCnt && int PhgHdrSlot.SatCnt < int PhgHdrSlot.SatMask && int PhgHdrSlot.SatMask < int PhgHdrSlot.HasClosedSets && int PhgHdrSlot.HasClosedSets < 32)
+
+prove phg_sat_mask_bits_disjoint =
+    ensure (int SatMaskBit.FEnv = 1 && int SatMaskBit.Rel = 2 && int SatMaskBit.Lin = 4 && int SatMaskBit.Qf = 8 && int SatMaskBit.Neq = 16 && int SatMaskBit.Eg = 32 && int SatMaskBit.Pool = 64 && int SatMaskBit.Thm = 128 && int SatMaskBit.Aux = 256 && int SatMaskBit.QfBudget = 512 &&
+            (int SatMaskBit.FEnv ||| int SatMaskBit.Rel ||| int SatMaskBit.Lin ||| int SatMaskBit.Qf ||| int SatMaskBit.Neq ||| int SatMaskBit.Eg ||| int SatMaskBit.Pool ||| int SatMaskBit.Thm ||| int SatMaskBit.Aux ||| int SatMaskBit.QfBudget) = 1023)
+
+// T4 lowering preservation flags (ErasableContracts.v `T4LoweringFlags`)
+type PhgT4Flag =
+    | NoFastMath = 1
+    | Branchless = 2
+
+// PhgNodes stride 12 per node (0 .. n-1)
+let [<Literal>] PN_STRIDE = 12
+
+type PhgNodeField =
+    | Kind = 0
+    | Parent = 1
+    | Scope = 2
+    | RefTgt = 3
+    | Type = 4
+    | Esc = 5
+    | Plc = 6
+    | Reach = 7
+    | RValid = 8
+    | RMin = 9
+    | RMax = 10
+    | Selw = 11
+
+let pnFieldOff (f: PhgNodeField) : int =
+    require (int f >= 0 && int f < PN_STRIDE)
+    ensure fun r -> r >= 0 && r < PN_STRIDE && r = int f
+    int f
+
+type PlacementKind =
+    | Stack = 0
+    | Arena = 1
+    | Heap = 2
+
+type EscapeKind =
+    | Local = 0
+    | Return = 1
+    | Global = 2
+
+type DispatchPlanKind =
+    | None = 0
+    | BitmaskO1 = 1
+    | Simd4Eq = 2
+    | IndexSwitch = 3
+    | LutO1 = 4
+    | BranchlessSelect = 5
+    | DirectChain = 6
+    | AllocaFallback = 7
+    | LoopSimd4 = 8
+    | LoopScalar = 9
+
+type ObligationKind =
+    | None = 0
+    | DivNonZero = 1
+    | ArrBounds = 2
+    | RangeBounds = 3
+    | MatchExhaustive = 4
+    | RegionLifetime = 5
+    | BitwiseBounds = 6
+    | RealRange = 7
+    | ContractCheck = 8
+
+type ObligationStatus =
+    | Static = 0
+    | Pending = 1
+    | Solver = 2
+    | Violated = 3
+
+type ContractKind =
+    | Require = 0
+    | Ensure = 1
+    | Prove = 2
+    | Check = 3
+    | Invariant = 4
+    | Decreases = 5
+    | TheoremDecl = 6
+    | TheoremApp = 7
+    | ForallQuant = 8
+    | RelationalEq = 9
+    | TraceProp = 10
+    | DistBound = 11
+    | TypeInvariant = 12
+
+type ContractDischarge =
+    | Proved = 0
+    | Dynamic = 1
+    | Refuted = 2
+    | Unsettled = 3
+    | Assumed = 4
+    | Kernel = 5
+    | Product = 6
+
+// =========================================================================
+// Settled PHG `MatchDispatch` & Loop-Vectorization Plan Tags
+// Packed into upper bits 12..43 of `PN_SELW` (preserving bits 0..7 widthBits
+// and bit 8 isUnsigned = 256 untouched; zero FPHGIDX4 binary breakage!).
+//   bits  0..8  : wWord    (0..511: 0..7 = widthBits, bit 8 = isUnsigned)
+//   bits 12..15 : dp       (0..15: DP_* dispatch / loop plan)
+//   bits 16..19 : rsn      (0..15: DPR_* fallback / diagnostic reason)
+//   bits 20..27 : meta     (0..255: arm count / leaf count / metadata)
+//   bits 28..43 : planIdx1 (0 = none, 1..2048 = 1-based slot into SYM_MATCH_PLAN_BASE)
+// =========================================================================
+type DispatchFallbackReason =
+    | None = 0
+    | WhenGuard = 1
+    | NonConstPat = 2
+    | SpanGt64 = 3
+    | NonExhaustiveTail = 4
+    | EffectfulArm = 5
+    | DivergentArms = 6
+    | LoopCarriedDep = 7
+    | ArmCntLimit = 8
+
+let toPlacementKind (raw: int) : PlacementKind =
+    if raw >= 0 && raw <= 2 then enum<PlacementKind>(raw) else PlacementKind.Stack
+
+let toEscapeKind (raw: int) : EscapeKind =
+    if raw >= 0 && raw <= 2 then enum<EscapeKind>(raw) else EscapeKind.Local
+
+let toDispatchPlanKind (raw: int) : DispatchPlanKind =
+    if raw >= 0 && raw <= 9 then enum<DispatchPlanKind>(raw) else DispatchPlanKind.None
+
+let toFallbackReason (raw: int) : DispatchFallbackReason =
+    if raw >= 0 && raw <= 8 then enum<DispatchFallbackReason>(raw) else DispatchFallbackReason.None
+
+let toObligationKind (raw: int) : ObligationKind =
+    if raw >= 1 && raw <= 8 then enum<ObligationKind>(raw) else ObligationKind.None
+
+let toObligationStatus (raw: int) : ObligationStatus =
+    if raw >= 0 && raw <= 3 then enum<ObligationStatus>(raw) else ObligationStatus.Pending
+
+let toContractKind (raw: int) : ContractKind =
+    if raw >= 0 && raw <= 12 then enum<ContractKind>(raw) else ContractKind.Prove
+
+let toContractDischarge (raw: int) : ContractDischarge =
+    if raw >= 0 && raw <= 6 then enum<ContractDischarge>(raw) else ContractDischarge.Unsettled
+
+type MatchPlanFlag =
+    | ArmLut = 1
+
+// Live compile-time proofs for PN_SELW dispatch bitfields, T4-safe bitmask shifts, and SIMD4 lane padding
+prove phg_selw_dispatch_bitfields_disjoint (wWord: int) (dp: int) (rsn: int) (meta: int) (planIdx1: int) =
+    require (0 <= wWord && wWord <= 511 && 0 <= dp && dp <= 15 && 0 <= rsn && rsn <= 15 && 0 <= meta && meta <= 255 && 0 <= planIdx1 && planIdx1 <= 65535)
+    let packed = wWord ||| (dp <<< 12) ||| (rsn <<< 16) ||| (meta <<< 20) ||| (planIdx1 <<< 28)
+    ensure ((packed &&& 511) = wWord && (packed &&& 255) = (wWord &&& 255) && ((packed >>> 12) &&& 15) = dp && ((packed >>> 16) &&& 15) = rsn && ((packed >>> 20) &&& 255) = meta && ((packed >>> 28) &&& 65535) = planIdx1)
+
+prove phg_selw_width_unsigned_disjoint (bits: int) (isU: int) (dp: int) (rsn: int) (meta: int) (planIdx1: int) =
+    require (0 <= bits && bits <= 255 && 0 <= isU && isU <= 1 && 0 <= dp && dp <= 15 && 0 <= rsn && rsn <= 15 && 0 <= meta && meta <= 255 && 0 <= planIdx1 && planIdx1 <= 65535)
+    let packed = bits ||| (isU <<< 8) ||| (dp <<< 12) ||| (rsn <<< 16) ||| (meta <<< 20) ||| (planIdx1 <<< 28)
+    ensure ((packed &&& 255) = bits && ((packed >>> 8) &&& 1) = isU && ((packed >>> 12) &&& 15) = dp && ((packed >>> 16) &&& 15) = rsn && ((packed >>> 20) &&& 255) = meta && ((packed >>> 28) &&& 65535) = planIdx1)
+
+prove phg_bitmask_span_and_t4_shift_safe (lo: int) (hi: int) (k: int) (off: int) =
+    require (lo <= hi && hi - lo < 64 && lo <= k && k <= hi)
+    let d = k - lo
+    ensure (0 <= d && d <= 63 && 0 <= (off &&& 63) && (off &&& 63) <= 63 && (d &&& 63) = d)
+
+prove phg_simd4_pad_idempotent (x: int) (v0: int) (v1: int) (v2: int) =
+    if x = v0 then
+        prove ((x = v0 || x = v1 || x = v2 || x = v0) && (x = v0 || x = v1 || x = v2))
+    elif x = v1 then
+        prove ((x = v0 || x = v1 || x = v2 || x = v0) && (x = v0 || x = v1 || x = v2))
+    elif x = v2 then
+        prove ((x = v0 || x = v1 || x = v2 || x = v0) && (x = v0 || x = v1 || x = v2))
+    else
+        prove (not (x = v0 || x = v1 || x = v2 || x = v0) && not (x = v0 || x = v1 || x = v2))
+
+// RFC 0007 Dogfooding: Bit-packed `PhgSelwMeta` (44/64 bits, bit-for-bit identical to `PN_SELW` / `FPHGIDX4` layout!)
+// and Tier-2 Inferred `StructOfArrays` (`PhgTheoremSoA`) over the 8-column `PhgTheoremStore`.
+let [<Literal>] SELW_WIDTH_WORD_MAX = 511
+let [<Literal>] SELW_NIBBLE_MAX = 15
+let [<Literal>] SELW_META_MAX = 255
+let [<Literal>] SELW_PLAN_IDX_MAX = 65535
+let [<Literal>] SELW_RESERVED_MAX = 7
+
+require let phgSelwFieldsValid (wWord: int) (dp: int) (rsn: int) (meta: int) (planIdx1: int) : bool =
+    0 <= wWord && wWord <= SELW_WIDTH_WORD_MAX
+    && 0 <= dp && dp <= SELW_NIBBLE_MAX
+    && 0 <= rsn && rsn <= SELW_NIBBLE_MAX
+    && 0 <= meta && meta <= SELW_META_MAX
+    && 0 <= planIdx1 && planIdx1 <= SELW_PLAN_IDX_MAX
+
+prove let phgSelwBitWidthTotal : int =
+    16 + 8 + 4 + 4 + 3 + 9
+
+prove phg_selw_bitpacked_fits_i64 =
+    ensure (phgSelwBitWidthTotal = 44 && phgSelwBitWidthTotal <= 64)
+
+[<Struct; StructLayout(LayoutKind.BitPacked)>]
+type PhgSelwMeta = {
+    PlanIdx1  : int
+    Meta      : int
+    Reason    : int
+    Plan      : int
+    Reserved  : int
+    WidthWord : int
+} invariant (
+    phgSelwFieldsValid WidthWord Plan Reason Meta PlanIdx1
+    && 0 <= Reserved && Reserved <= SELW_RESERVED_MAX
+)
+
+let packPhgSelwMeta (m: PhgSelwMeta) : int =
+    ensure fun r -> (r &&& SELW_WIDTH_WORD_MAX) = m.WidthWord && ((r >>> 12) &&& SELW_NIBBLE_MAX) = m.Plan && ((r >>> 16) &&& SELW_NIBBLE_MAX) = m.Reason && ((r >>> 20) &&& SELW_META_MAX) = m.Meta && ((r >>> 28) &&& SELW_PLAN_IDX_MAX) = m.PlanIdx1
+    m.WidthWord ||| (m.Plan <<< 12) ||| (m.Reason <<< 16) ||| (m.Meta <<< 20) ||| (m.PlanIdx1 <<< 28)
+
+let unpackPhgSelwMeta (word: int) : PhgSelwMeta =
+    {
+        PlanIdx1  = (word >>> 28) &&& SELW_PLAN_IDX_MAX
+        Meta      = (word >>> 20) &&& SELW_META_MAX
+        Reason    = (word >>> 16) &&& SELW_NIBBLE_MAX
+        Plan      = (word >>> 12) &&& SELW_NIBBLE_MAX
+        Reserved  = (word >>> 9) &&& SELW_RESERVED_MAX
+        WidthWord = word &&& SELW_WIDTH_WORD_MAX
+    }
+
+/// Pure contracted packer for PN_SELW combining existing NTU width word (bits 0..8) with settled dispatch plan (bits 12..43).
+let phgPackSelwDispatch (wWord: int) (dp: int) (rsn: int) (meta: int) (planIdx1: int) : int =
+    require (phgSelwFieldsValid wWord dp rsn meta planIdx1)
+    ensure fun r -> (r &&& SELW_WIDTH_WORD_MAX) = wWord && (r &&& SELW_META_MAX) = (wWord &&& SELW_META_MAX) && ((r >>> 12) &&& SELW_NIBBLE_MAX) = dp && ((r >>> 16) &&& SELW_NIBBLE_MAX) = rsn && ((r >>> 20) &&& SELW_META_MAX) = meta && ((r >>> 28) &&& SELW_PLAN_IDX_MAX) = planIdx1
+    wWord ||| (dp <<< 12) ||| (rsn <<< 16) ||| (meta <<< 20) ||| (planIdx1 <<< 28)
+
+// =========================================================================
+// Pure-NTU Static Width Derivation & Exact-Bits PN_SELW Accessors (M2)
+// PN_SELW bit 8 = isUnsigned (256), bits 44..50 = exactBits (0..64, 7 bits)
+// =========================================================================
+
+prove phg_selw_exact_bits_disjoint (wWord: int) (inLoop: int) (dp: int) (rsn: int) (meta: int) (planIdx1: int) (exactBits: int) =
+    require (0 <= wWord && wWord <= 511 && 0 <= inLoop && inLoop <= 1 && 0 <= dp && dp <= 15 && 0 <= rsn && rsn <= 15 && 0 <= meta && meta <= 255 && 0 <= planIdx1 && planIdx1 <= 65535 && 0 <= exactBits && exactBits <= 64)
+    let packed = wWord ||| (inLoop <<< 10) ||| (dp <<< 12) ||| (rsn <<< 16) ||| (meta <<< 20) ||| (planIdx1 <<< 28) ||| (exactBits <<< 44)
+    ensure ((packed &&& 511) = wWord && ((packed >>> 10) &&& 1) = inLoop && ((packed >>> 12) &&& 15) = dp && ((packed >>> 16) &&& 15) = rsn && ((packed >>> 20) &&& 255) = meta && ((packed >>> 28) &&& 65535) = planIdx1 && ((packed >>> 44) &&& 127) = exactBits)
+
+/// Exact minimal unsigned bit-width `max(1, ceil(log2(maxVal + 1)))` (`width-inference.md` §3).
+let phgExactBitsUnsigned (maxVal: int) : int =
+    require (maxVal >= 0)
+    ensure fun r -> 1 <= r && r <= 64
+    if maxVal <= 1 then 1
+    else
+        let mutable bits = 1
+        let mutable v = maxVal
+        while v > 1 && bits < 64 do
+            invariant (1 <= bits && bits <= 64)
+            decreases (64 - bits)
+            v <- Bits.shrUnsigned v 1
+            bits <- bits + 1
+        bits
+
+/// Exact minimal bit-width covering integer interval `[lo, hi]` (`width-inference.md` §3).
+let phgExactBitsRange (lo: int) (hi: int) : int =
+    require (lo <= hi)
+    ensure fun r -> 1 <= r && r <= 64
+    if lo >= 0 then
+        phgExactBitsUnsigned hi
+    else
+        let negMag = if lo = -9223372036854775808 then 9223372036854775807 else (0 - lo) - 1
+        let posMag = if hi >= 0 then hi else 0
+        let m = if negMag > posMag then negMag else posMag
+        if m = 0 then 1
+        else
+            let b = phgExactBitsUnsigned m
+            if b < 64 then b + 1 else 64
+
+/// Smallest native CPU/MCU power-of-two carrier covering `exactBits` (`8, 16, 32, 64`).
+let phgNativeCarrierBits (exactBits: int) : int =
+    require (1 <= exactBits && exactBits <= 64)
+    ensure fun r -> 8 <= r && r <= 64 && r >= exactBits && (r = 8 || r = 16 || r = 32 || r = 64)
+    if exactBits <= 8 then 8
+    elif exactBits <= 16 then 16
+    elif exactBits <= 32 then 32
+    else 64
+
+/// Minimum DU discriminant tag width in bytes (`discriminated-union-representation.md` §3.3).
+let phgDuTagBytes (caseCnt: int) : int =
+    require (caseCnt >= 1)
+    ensure fun r -> r = 1 || r = 2 || r = 4
+    if caseCnt <= 256 then 1
+    elif caseCnt <= 65536 then 2
+    else 4
+
+prove phg_native_carrier_monotone =
+    ensure (phgNativeCarrierBits 1 = 8 && phgNativeCarrierBits 8 = 8 &&
+            phgNativeCarrierBits 9 = 16 && phgNativeCarrierBits 16 = 16 &&
+            phgNativeCarrierBits 17 = 32 && phgNativeCarrierBits 32 = 32 &&
+            phgNativeCarrierBits 33 = 64 && phgNativeCarrierBits 64 = 64)
+
+prove phg_du_tag_bytes_policy =
+    ensure (phgDuTagBytes 1 = 1 && phgDuTagBytes 256 = 1 && phgDuTagBytes 257 = 2 && phgDuTagBytes 65536 = 2 && phgDuTagBytes 65537 = 4)
+
+let phgDispatchPlanName (dp: int) : string =
+    match toDispatchPlanKind dp with
+    | DispatchPlanKind.BitmaskO1 -> "bitmask_o1"
+    | DispatchPlanKind.Simd4Eq -> "simd4_eq"
+    | DispatchPlanKind.IndexSwitch -> "index_switch"
+    | DispatchPlanKind.LutO1 -> "lut_o1"
+    | DispatchPlanKind.BranchlessSelect -> "branchless_select"
+    | DispatchPlanKind.DirectChain -> "direct_chain"
+    | DispatchPlanKind.AllocaFallback -> "alloca_fallback"
+    | DispatchPlanKind.LoopSimd4 -> "loop_simd4"
+    | DispatchPlanKind.LoopScalar -> "loop_scalar"
+    | _ -> "none"
+
+let phgFallbackReasonName (rsn: int) : string =
+    match toFallbackReason rsn with
+    | DispatchFallbackReason.WhenGuard -> "when guard"
+    | DispatchFallbackReason.NonConstPat -> "non-const pattern"
+    | DispatchFallbackReason.SpanGt64 -> "tag span > 64"
+    | DispatchFallbackReason.NonExhaustiveTail -> "non-exhaustive tail"
+    | DispatchFallbackReason.EffectfulArm -> "effectful arm"
+    | DispatchFallbackReason.DivergentArms -> "divergent match arms"
+    | DispatchFallbackReason.LoopCarriedDep -> "loop-carried dependency"
+    | DispatchFallbackReason.ArmCntLimit -> "arm/pool limit"
+    | _ -> "none"
+
+let [<Literal>] CT_STRIDE = 6
+
+// Compile-time theorem directly beside contract bit-packing (inlined from Rocq `PhgRevisionBinary.v`; zero runtime MLIR ops).
+prove phgContractPackRoundtrip (clauseKind: int) (discharge: int) (flags: int) =
+    require (0 <= clauseKind && clauseKind <= 255)
+    require (0 <= discharge && discharge <= 255)
+    require (0 <= flags && flags <= 255)
+    let packed = (clauseKind &&& 255) ||| ((discharge &&& 255) <<< 8) ||| ((flags &&& 255) <<< 16)
+    ensure ((packed &&& 255) = clauseKind && ((packed >>> 8) &&& 255) = discharge && ((packed >>> 16) &&& 255) = flags)

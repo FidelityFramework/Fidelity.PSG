@@ -1,0 +1,290 @@
+module Fidelity.PHG.PhgCsrGraph
+open Fidelity.PHG.PhgTypes
+open Fidelity.PHG.PhgCompilerSlots
+open Fidelity.PHG.PhgSoaLayout
+
+// =========================================================================
+// PHG Hyperedges, Obligations, Contracts & Vectorized 4-Wide Bitsets/Scans
+// =========================================================================
+let phgAddEdge (phgHdr: int array) (phgEdges: PhgEdgesSoA) (cro: int) (target: int) (srcStart: int) (srcCount: int) : int =
+    let idx = phgHdr.[(phgHdrSlot PhgHdrSlot.EdgeCnt)]
+    check (phgEdgeSlotValid phgEdges idx) then
+        phgEdges.Cro.[idx] <- nodeIndex cro
+        phgEdges.Target.[idx] <- nodeIndex target
+        phgEdges.SrcStart.[idx] <- nodeIndex srcStart
+        phgEdges.SrcCount.[idx] <- nodeIndex srcCount
+        phgHdr.[(phgHdrSlot PhgHdrSlot.EdgeCnt)] <- idx + 1
+        idx
+    else -1
+
+let phgAddObligation (phgHdr: int array) (phgObs: PhgObsSoA) (siteNodeId: int) (kind: int) (status: int) (lo: int) (hi: int) (auxBits: int) : int =
+    let idx = phgHdr.[(phgHdrSlot PhgHdrSlot.ObCnt)]
+    check (phgObsSlotValid phgObs idx) then
+        phgObs.Site.[idx] <- nodeIndex siteNodeId
+        phgObs.Kind.[idx] <- toObligationKind kind
+        phgObs.Status.[idx] <- toObligationStatus status
+        phgObs.Lo.[idx] <- lo
+        phgObs.Hi.[idx] <- hi
+        phgObs.Aux.[idx] <- nodeIndex auxBits
+        phgHdr.[(phgHdrSlot PhgHdrSlot.ObCnt)] <- idx + 1
+        idx
+    else -1
+
+let phgSetObligationStatus (phgHdr: int array) (phgObs: PhgObsSoA) (idx: int) (newStatus: int) : unit =
+    if idx >= 0 && idx < phgHdr.[(phgHdrSlot PhgHdrSlot.ObCnt)] && idx < phgObs.Status.Length then
+        phgObs.Status.[idx] <- toObligationStatus newStatus
+
+let phgRecountObligations (phgHdr: int array) (phgObs: PhgObsSoA) : unit =
+    let rawCnt = phgHdr.[(phgHdrSlot PhgHdrSlot.ObCnt)]
+    let cnt = if rawCnt <= 0 then 0 elif rawCnt <= phgObs.Status.Length then rawCnt else phgObs.Status.Length
+    let mutable s0 = 0
+    let mutable s1 = 0
+    let mutable s2 = 0
+    let mutable s3 = 0
+    let mutable i = 0
+    while i < cnt do
+        invariant (0 <= i && i <= cnt)
+        decreases (cnt - i)
+        match phgObs.Status.[i] with
+        | ObligationStatus.Static -> s0 <- s0 + 1
+        | ObligationStatus.Pending -> s1 <- s1 + 1
+        | ObligationStatus.Solver -> s2 <- s2 + 1
+        | ObligationStatus.Violated -> s3 <- s3 + 1
+        | _ -> ()
+        i <- i + 1
+    phgHdr.[(phgHdrSlot PhgHdrSlot.ObStatic)] <- s0
+    phgHdr.[(phgHdrSlot PhgHdrSlot.ObPending)] <- s1
+    phgHdr.[(phgHdrSlot PhgHdrSlot.ObSolver)] <- s2
+    phgHdr.[(phgHdrSlot PhgHdrSlot.ObViolated)] <- s3
+
+let phgAddContract (phgHdr: int array) (phgCts: PhgCtsSoA) (ownerId: int) (clauseId: int) (predId: int) (elseId: int) (clauseKind: int) (discharge: int) (flags: int) (auxId: int) : int =
+    let idx = phgHdr.[(phgHdrSlot PhgHdrSlot.CtCnt)]
+    check (phgCtsSlotValid phgCts idx) then
+        phgCts.Owner.[idx] <- nodeIndex ownerId
+        phgCts.Clause.[idx] <- nodeIndex clauseId
+        phgCts.Pred.[idx] <- nodeIndex predId
+        phgCts.Else.[idx] <- nodeIndex elseId
+        phgCts.Packed.[idx] <- nodeIndex ((clauseKind &&& 255) ||| ((discharge &&& 255) <<< 8) ||| ((flags &&& 255) <<< 16))
+        phgCts.Aux.[idx] <- nodeIndex auxId
+        phgHdr.[(phgHdrSlot PhgHdrSlot.CtCnt)] <- idx + 1
+        idx
+    else -1
+
+let phgContractOwner (phgCts: PhgCtsSoA) (idx: int) : int = phgCts.Owner.[idx].Idx
+let phgContractSite (phgCts: PhgCtsSoA) (idx: int) : int = phgCts.Clause.[idx].Idx
+let phgContractKind (phgCts: PhgCtsSoA) (idx: int) : int = phgCts.Packed.[idx].Idx &&& 255
+let phgContractDischarge (phgCts: PhgCtsSoA) (idx: int) : int = (phgCts.Packed.[idx].Idx >>> 8) &&& 255
+
+// =========================================================================
+// Vectorized PhgBitset & PhgSimdScan Primitives (64-bit word-packed, 4-wide SIMD)
+// Zero scalar full-graph sparse scans; all word buffers padded to multiples of 4 words (256 bits).
+// =========================================================================
+
+/// Word count required for `n` bits, padded to a multiple of 4 words (256 bits) for safe 4-wide SIMD ops.
+let phgBitsetWords (n: int) : int =
+    ensure fun r -> r >= 0
+    if n <= 0 then 0
+    else
+        let w = (((n + 63) / 64) + 3) &&& (~~~3)
+        if w > 0 then w else 0
+
+// Compile-time sanity check directly beside `phgBitsetWords` (inlined from bitset SIMD 4-word padding invariant; zero runtime MLIR ops).
+prove (for n in 1 .. 256 -> ((((n + 63) / 64) + 3) &&& (~~~3)) % 4 = 0 && ((((n + 63) / 64) + 3) &&& (~~~3)) * 64 >= n)
+
+let phgBitsetSet (bits: int array) (idx: int) : unit =
+    require (idx >= 0)
+    let w = idx >>> 6
+    if w < bits.Length then
+        bits.[w] <- bits.[w] ||| (1 <<< (idx &&& 63))
+
+let phgBitsetClear (bits: int array) (idx: int) : unit =
+    require (idx >= 0)
+    let w = idx >>> 6
+    if w < bits.Length then
+        bits.[w] <- bits.[w] &&& (~~~(1 <<< (idx &&& 63)))
+
+let phgBitsetTest (bits: int array) (idx: int) : int =
+    require (idx >= 0)
+    let w = idx >>> 6
+    if w < bits.Length then
+        if (bits.[w] &&& (1 <<< (idx &&& 63))) <> 0 then 1 else 0
+    else 0
+
+/// 4-wide 256-bit vectorized bitset union (`dst |= src`) using `Simd.or4` (`vector<4xi64>`).
+let phgBitsetOr4 (dst: int array) (src: int array) (wordCount: int) : unit =
+    require (wordCount >= 0)
+    let mutable w = 0
+    while w + 4 <= wordCount && w + 4 <= dst.Length && w + 4 <= src.Length do
+        Simd.or4 dst src w
+        w <- w + 4
+    while w < wordCount && w < dst.Length && w < src.Length do
+        dst.[w] <- dst.[w] ||| src.[w]
+        w <- w + 1
+
+/// 4-wide 256-bit vectorized bitset intersection (`dst &= src`) using `Simd.and4` (`vector<4xi64>`).
+let phgBitsetAnd4 (dst: int array) (src: int array) (wordCount: int) : unit =
+    require (wordCount >= 0)
+    let mutable w = 0
+    while w + 4 <= wordCount && w + 4 <= dst.Length && w + 4 <= src.Length do
+        Simd.and4 dst src w
+        w <- w + 4
+    while w < wordCount && w < dst.Length && w < src.Length do
+        dst.[w] <- dst.[w] &&& src.[w]
+        w <- w + 1
+
+/// 4-wide vectorized bitset copy (`dst := src`).
+let phgBitsetCopy (dst: int array) (src: int array) (wordCount: int) : unit =
+    require (wordCount >= 0)
+    let mutable w = 0
+    while w + 4 <= wordCount && w + 4 <= dst.Length && w + 4 <= src.Length do
+        dst.[w] <- src.[w]
+        dst.[w + 1] <- src.[w + 1]
+        dst.[w + 2] <- src.[w + 2]
+        dst.[w + 3] <- src.[w + 3]
+        w <- w + 4
+    while w < wordCount && w < dst.Length && w < src.Length do
+        dst.[w] <- src.[w]
+        w <- w + 1
+
+/// 4-wide vectorized bitset difference (`dst &= ~src`, optionally accelerated by `Simd.andNot4`).
+let phgBitsetAndNot4 (dst: int array) (src: int array) (wordCount: int) : unit =
+    require (wordCount >= 0)
+    let mutable w = 0
+    while w + 4 <= wordCount && w + 4 <= dst.Length && w + 4 <= src.Length do
+        dst.[w] <- dst.[w] &&& (~~~src.[w])
+        dst.[w + 1] <- dst.[w + 1] &&& (~~~src.[w + 1])
+        dst.[w + 2] <- dst.[w + 2] &&& (~~~src.[w + 2])
+        dst.[w + 3] <- dst.[w + 3] &&& (~~~src.[w + 3])
+        w <- w + 4
+    while w < wordCount && w < dst.Length && w < src.Length do
+        dst.[w] <- dst.[w] &&& (~~~src.[w])
+        w <- w + 1
+
+/// Whole-bitset non-zero test scanning 4-word (256-bit) blocks via `Simd.anyNonZero4`.
+let phgBitsetAnyNonZero4 (bits: int array) (wordCount: int) : bool =
+    require (wordCount >= 0)
+    let mutable w = 0
+    let mutable found = false
+    while not found && w + 4 <= wordCount && w + 4 <= bits.Length do
+        if Simd.anyNonZero4 bits w <> 0 then found <- true
+        w <- w + 4
+    while not found && w < wordCount && w < bits.Length do
+        if bits.[w] <> 0 then found <- true
+        w <- w + 1
+    found
+
+/// Zero a 4-word-aligned ephemeral scratch bitset buffer (released at rest per EDITOR-PLAIN-SNAPSHOT).
+let phgCsZeroBitset (bits: int array) (wordCount: int) : unit =
+    require (wordCount >= 0)
+    let mutable w = 0
+    while w + 4 <= wordCount && w + 4 <= bits.Length do
+        bits.[w] <- 0
+        bits.[w + 1] <- 0
+        bits.[w + 2] <- 0
+        bits.[w + 3] <- 0
+        w <- w + 4
+    while w < wordCount && w < bits.Length do
+        bits.[w] <- 0
+        w <- w + 1
+
+/// Extract the lowest set bit index via 4-word `Simd.anyNonZero4` block skip + `Bits.ctz`, or -1 if empty.
+let phgCsFirstSetBit (bits: int array) (wordCount: int) : int =
+    require (wordCount >= 0)
+    let mutable w = 0
+    let mutable res = -1
+    while res < 0 && w + 4 <= wordCount && w + 4 <= bits.Length do
+        if Simd.anyNonZero4 bits w <> 0 then
+            if bits.[w] <> 0 then res <- (w <<< 6) + Bits.ctz bits.[w]
+            elif bits.[w + 1] <> 0 then res <- ((w + 1) <<< 6) + Bits.ctz bits.[w + 1]
+            elif bits.[w + 2] <> 0 then res <- ((w + 2) <<< 6) + Bits.ctz bits.[w + 2]
+            elif bits.[w + 3] <> 0 then res <- ((w + 3) <<< 6) + Bits.ctz bits.[w + 3]
+        w <- w + 4
+    while res < 0 && w < wordCount && w < bits.Length do
+        if bits.[w] <> 0 then res <- (w <<< 6) + Bits.ctz bits.[w]
+        w <- w + 1
+    res
+
+/// Vectorized bitset popcount: skips 256-bit zero blocks with `Simd.anyNonZero4` and counts via `Bits.popcount`.
+let phgBitsetPopcount (bits: int array) (wordCount: int) : int =
+    require (wordCount >= 0)
+    let mutable total = 0
+    let mutable w = 0
+    while w + 4 <= wordCount && w + 4 <= bits.Length do
+        if Simd.anyNonZero4 bits w <> 0 then
+            total <- total + Bits.popcount bits.[w] + Bits.popcount bits.[w + 1] + Bits.popcount bits.[w + 2] + Bits.popcount bits.[w + 3]
+        w <- w + 4
+    while w < wordCount && w < bits.Length do
+        let v = bits.[w]
+        if v <> 0 then total <- total + Bits.popcount v
+        w <- w + 1
+    total
+
+/// Collect all set bit indices `< maxNodes` into pooled `outIdx` in O(words/4 + popcount) via `Simd.anyNonZero4` + `Bits.ctz`.
+let phgBitsetCollectSet (bits: int array) (wordCount: int) (maxNodes: int) (outIdx: int array) : int =
+    require (wordCount >= 0 && maxNodes >= 0)
+    let mutable cnt = 0
+    let mutable w = 0
+    while w + 4 <= wordCount && w + 4 <= bits.Length do
+        if Simd.anyNonZero4 bits w <> 0 then
+            let mutable lane = 0
+            while lane < 4 do
+                let mutable v = bits.[w + lane]
+                let baseIdx = (w + lane) * 64
+                while v <> 0 do
+                    let b = Bits.ctz v
+                    let ni = baseIdx + b
+                    if ni < maxNodes && cnt < outIdx.Length then
+                        outIdx.[cnt] <- ni
+                        cnt <- cnt + 1
+                    v <- v &&& (v - 1)
+                lane <- lane + 1
+        w <- w + 4
+    while w < wordCount && w < bits.Length do
+        let mutable v = bits.[w]
+        let baseIdx = w * 64
+        while v <> 0 do
+            let b = Bits.ctz v
+            let ni = baseIdx + b
+            if ni < maxNodes && cnt < outIdx.Length then
+                outIdx.[cnt] <- ni
+                cnt <- cnt + 1
+            v <- v &&& (v - 1)
+        w <- w + 1
+    cnt
+
+/// 4-wide SIMD scan over a dense columnar `kindCol` using `Simd.matchEq4` + `Bits.ctz` (tail only for final `< 4` nodes).
+let phgSimdCollectKind (kindCol: int array) (n: int) (needle: int) (outIdx: int array) : int =
+    require (n >= 0)
+    let mutable cnt = 0
+    let mutable i = 0
+    while i + 4 <= n && i + 4 <= kindCol.Length do
+        let mutable m = Simd.matchEq4 kindCol i needle
+        while m <> 0 do
+            let lane = Bits.ctz m
+            if cnt < outIdx.Length then
+                outIdx.[cnt] <- i + lane
+                cnt <- cnt + 1
+            m <- m &&& (m - 1)
+        i <- i + 4
+    while i < n && i < kindCol.Length do
+        if kindCol.[i] = needle && cnt < outIdx.Length then
+            outIdx.[cnt] <- i
+            cnt <- cnt + 1
+        i <- i + 1
+    cnt
+
+/// Vectorized closed-set entailment (`s1 ⊆ s2`) using ephemeral `scratch` (`wc % 4 = 0`).
+let phgCsEntails (s1: int array) (s2: int array) (scratch: int array) (wordCount: int) : bool =
+    require (wordCount >= 0 && wordCount <= s1.Length && wordCount <= s2.Length && wordCount <= scratch.Length)
+    phgBitsetCopy scratch s1 wordCount
+    phgBitsetAndNot4 scratch s2 wordCount
+    not (phgBitsetAnyNonZero4 scratch wordCount)
+
+/// Vectorized closed-set meet (`dst := s1 ∩ s2`). Returns 0 if empty, 1 if singleton, 2 if multi-member.
+let phgCsMeet (dst: int array) (s1: int array) (s2: int array) (wordCount: int) : int =
+    require (wordCount >= 0 && wordCount <= dst.Length && wordCount <= s1.Length && wordCount <= s2.Length)
+    phgBitsetCopy dst s1 wordCount
+    phgBitsetAnd4 dst s2 wordCount
+    if not (phgBitsetAnyNonZero4 dst wordCount) then 0
+    elif phgBitsetPopcount dst wordCount = 1 then 1
+    else 2

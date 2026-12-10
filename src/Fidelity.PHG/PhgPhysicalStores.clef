@@ -1,0 +1,745 @@
+module Fidelity.PHG.PhgPhysicalStores
+open Fidelity.PHG.PhgTypes
+open Fidelity.PHG.PhgCompilerSlots
+open Fidelity.PHG.PhgSoaLayout
+open Fidelity.PHG.PhgByteHelpers
+
+// =========================================================================
+// Physical Symbol/Type/Layout Lookup, NTU Storage Carrier & Node Codata
+// =========================================================================
+let hasRecFlag (sym: SymStore) (ri: int) (flag: RecFlag) : bool =
+    ri >= 0 && ri < SYM_REC_FLAGS_CAP && (sym.Raw.[(symSlot SymRegion.RecFlagsBase) + ri] &&& (int flag)) <> 0
+
+let recInvBlk (sym: SymStore) (ri: int) : int =
+    ensure fun r -> r >= -1
+    if ri >= 0 && ri < SYM_REC_INV_CAP && (symSlot SymRegion.RecInvBase) + ri < sym.Raw.Length then
+        let raw = sym.Raw.[(symSlot SymRegion.RecInvBase) + ri]
+        if raw > 0 then raw - 1 else -1
+    else -1
+
+let duInvBlk (sym: SymStore) (di: int) : int =
+    ensure fun r -> r >= -1
+    if di >= 0 && di < SYM_DU_INV_CAP && (symSlot SymRegion.DuInvBase) + di < sym.Raw.Length then
+        let raw = sym.Raw.[(symSlot SymRegion.DuInvBase) + di]
+        if raw > 0 then raw - 1 else -1
+    else -1
+
+let tyDirectInvBlk (sym: SymStore) (ty: int) : int =
+    ensure fun r -> r >= -1
+    if ty >= (int TypeRange.RecBase) && ty < (int TypeRange.DuBase) then
+        recInvBlk sym (ty - (int TypeRange.RecBase))
+    elif ty >= (int TypeRange.DuBase) && ty < (int TypeRange.TupBase) then
+        duInvBlk sym (ty - (int TypeRange.DuBase))
+    else -1
+
+
+
+let isRecFldMutable (sym: SymStore) (fldIdx: int) : bool =
+    let rf = sym.Core.RecFld
+    fldIdx >= 0 && fldIdx < rf.Flags.Length && (rf.Flags.[fldIdx] &&& (int RecFldFlag.Mutable)) <> 0
+
+let phgMonoTypeArg (mt: SymMonoTypeSoA) (mi: int) (ai: int) : int =
+    if mi < 0 || mi >= mt.ArgCnt.Length then (int PrimType.Unknown)
+    elif ai = 0 then mt.A0.[mi]
+    elif ai = 1 then mt.A1.[mi]
+    elif ai = 2 then mt.A2.[mi]
+    else (int PrimType.Unknown)
+
+let phgCsAblawGetArg (ab: SymCsAblawSoA) (row: int) (ai: int) : int =
+    if row < 0 || row >= ab.Head.C0.Length || row >= ab.Tail.C6.Length then (int PrimType.Unknown)
+    elif ai = 0 then ab.Head.C2.[row]
+    elif ai = 1 then ab.Head.C3.[row]
+    elif ai = 2 then ab.Head.C4.[row]
+    elif ai = 3 then ab.Head.C5.[row]
+    elif ai = 4 then ab.Tail.C6.[row]
+    elif ai = 5 then ab.Tail.C7.[row]
+    elif ai = 6 then ab.Tail.C8.[row]
+    elif ai = 7 then ab.Tail.C9.[row]
+    else (int PrimType.Unknown)
+
+let phgCsAblawSetArg (ab: SymCsAblawSoA) (row: int) (ai: int) (v: int) : unit =
+    if row >= 0 && row < ab.Head.C0.Length && row < ab.Tail.C6.Length then
+        match ai with
+        | 0 -> ab.Head.C2.[row] <- v
+        | 1 -> ab.Head.C3.[row] <- v
+        | 2 -> ab.Head.C4.[row] <- v
+        | 3 -> ab.Head.C5.[row] <- v
+        | 4 -> ab.Tail.C6.[row] <- v
+        | 5 -> ab.Tail.C7.[row] <- v
+        | 6 -> ab.Tail.C8.[row] <- v
+        | 7 -> ab.Tail.C9.[row] <- v
+        | _ -> ()
+
+let recLayoutAlignKind (sym: SymStore) (ri: int) : AlignmentKind =
+    let rl = sym.Ext.RecLayout
+    if ri >= 0 && ri < rl.AlignAndMeta.Length then
+        toAlignmentKind (rl.AlignAndMeta.[ri] &&& 15)
+    else AlignmentKind.Natural
+
+let recLayoutKindOf (sym: SymStore) (ri: int) : LayoutKind =
+    let rl = sym.Ext.RecLayout
+    if ri >= 0 && ri < rl.LayoutKind.Length then
+        toLayoutKind rl.LayoutKind.[ri]
+    else LayoutKind.Sequential
+
+let recLayoutSoaTier (sym: SymStore) (ri: int) : SoaTier =
+    let rl = sym.Ext.RecLayout
+    if ri >= 0 && ri < rl.AlignAndMeta.Length then
+        toSoaTier ((rl.AlignAndMeta.[ri] >>> 8) &&& 15)
+    else SoaTier.None
+
+let recLayoutTotalBits (sym: SymStore) (ri: int) : int =
+    let rl = sym.Ext.RecLayout
+    if ri >= 0 && ri < rl.TotalBits.Length then
+        rl.TotalBits.[ri]
+    else 0
+
+let recLayoutCarrierBits (sym: SymStore) (ri: int) : int =
+    let rl = sym.Ext.RecLayout
+    if ri >= 0 && ri < rl.CarrierBits.Length then
+        rl.CarrierBits.[ri]
+    else 0
+
+let recLayoutSoaColCnt (sym: SymStore) (ri: int) : int =
+    let rl = sym.Ext.RecLayout
+    if ri >= 0 && ri < rl.AlignAndMeta.Length then
+        (rl.AlignAndMeta.[ri] >>> 12) &&& 255
+    else 0
+
+let isSoaRec (sym: SymStore) (ri: int) : bool =
+    recLayoutSoaTier sym ri <> SoaTier.None && recLayoutSoaColCnt sym ri >= 2
+
+let isSoaTy (sym: SymStore) (ty: int) : bool =
+    ty >= (int TypeRange.RecBase) && ty < (int TypeRange.DuBase) && isSoaRec sym (ty - (int TypeRange.RecBase))
+
+/// O(1) read of settled `ZeroInhabited` bit for record `ri` (defaults true if unset).
+let recIsZeroInhabitedSettled (sym: SymStore) (ri: int) : bool =
+    if ri >= 0 && ri < SYM_REC_FLAGS_CAP then
+        let rTy = makeTypeId TypeRange.RecBase ri
+        if rTy >= 0 && rTy < SYM_ZI_WORDS * SYM_ZI_BITS_PER_WORD && (symSlot SymRegion.ZiValBase) + SYM_ZI_WORDS <= sym.Raw.Length then
+            let wi = ziWordIdx rTy
+            let bm = ziBitMask rTy
+            if (sym.Raw.[(symSlot SymRegion.ZiSettledBase) + wi] &&& bm) <> 0 then
+                (sym.Raw.[(symSlot SymRegion.ZiValBase) + wi] &&& bm) <> 0
+            else true
+        else true
+    else true
+
+/// True iff `[<Struct>]` record `ri` has `K >= 2` contiguous view/array fields (used for neutral `Sequential Views` projection).
+let recIsAllContigViews (sym: SymStore) (ri: int) : bool =
+    let _sRec = sym.Core.Rec
+    let _sRecFld = sym.Core.RecFld
+    if ri < 0 || ri >= SYM_REC_FLAGS_CAP || not (hasRecFlag sym ri RecFlag.Struct) then false
+    else
+        let ro = ri
+        let fStart = _sRec.FldStart.[ro]
+        let rawFCnt = _sRec.FldCnt.[ro]
+        if rawFCnt < 2 || rawFCnt > 64 then false
+        else
+            let fCnt = rawFCnt
+            let mutable ok = true
+            let mutable i = 0
+            while i < fCnt && ok do
+                invariant (0 <= i && i <= fCnt)
+                decreases (fCnt - i)
+                let fo = fStart + i
+                if fo >= _sRecFld.NameOff.Length || not (isContiguousTy _sRecFld.Ty.[fo]) then ok <- false
+                i <- i + 1
+            ok
+
+let isBitPackedRec (sym: SymStore) (ri: int) : bool =
+    recLayoutKindOf sym ri = LayoutKind.BitPacked && recLayoutCarrierBits sym ri > 0
+
+let isBitPackedTy (sym: SymStore) (ty: int) : bool =
+    ty >= (int TypeRange.RecBase) && ty < (int TypeRange.DuBase) && isBitPackedRec sym (ty - (int TypeRange.RecBase))
+
+/// True iff `[<Struct>]` record `ri` is a single-field immutable `int` wrapper with an NTU invariant-settled carrier width.
+/// `RecLayout.TotalBits.[ri]` encodes signedness (`1` = signed `lo < 0`, `2` = unsigned `lo >= 0`).
+let isBoundedSingleIntStructRec (sym: SymStore) (ri: int) : bool =
+    ri >= 0 && ri < SYM_REC_FLAGS_CAP && recLayoutKindOf sym ri <> LayoutKind.BitPacked && recLayoutCarrierBits sym ri > 0 && (recLayoutTotalBits sym ri = 1 || recLayoutTotalBits sym ri = 2)
+
+let isBoundedSingleIntStructTy (sym: SymStore) (ty: int) : bool =
+    ty >= (int TypeRange.RecBase) && ty < (int TypeRange.DuBase) && isBoundedSingleIntStructRec sym (ty - (int TypeRange.RecBase))
+
+let isBoundedSingleIntStructSigned (sym: SymStore) (ri: int) : bool =
+    isBoundedSingleIntStructRec sym ri && recLayoutTotalBits sym ri = 1
+
+/// Returns `true` iff `ty` is an interned generic array type (`ArrBase .. ArrMax`).
+let isGenericArrTy (ty: int) : bool =
+    ty >= (int TypeRange.ArrBase) && ty <= (int TypeRangeMax.ArrMax)
+
+/// Resolve the element `PrimType` / `TypeRange` ID of an array type (`int array`, `string array`, `byte array`, or `'T array`).
+/// Returns `PrimType.Unknown` for non-array types or out-of-range slots.
+let arrElemTy (ty: int) (sym: SymStore) : int =
+    if ty = (int PrimType.IntArr) || ty = (int PrimType.OctetArr) then (int PrimType.Int)
+    elif ty = (int PrimType.StrArr) then (int PrimType.Str)
+    elif ty >= (int TypeRange.ArrBase) && ty <= (int TypeRangeMax.ArrMax) then
+        let idx = ty - (int TypeRange.ArrBase)
+        if idx >= 0 && idx < SYM_ARR_CAP && (symSlot SymRegion.ArrBase) + idx < sym.Raw.Length then
+            sym.Raw.[(symSlot SymRegion.ArrBase) + idx]
+        else (int PrimType.Unknown)
+    else (int PrimType.Unknown)
+
+let contiguousElemTy (sym: SymStore) (t: int) : int =
+    if t = (int PrimType.IntArr) || t = (int PrimType.OctetArr) || t = (int PrimType.OctetView) || t = (int PrimType.OctetRoView) then (int PrimType.Int)
+    elif t = (int PrimType.StrArr) then (int PrimType.Str)
+    elif t >= (int TypeRange.ArrBase) && t <= (int TypeRangeMax.ArrMax) then
+        let idx = t - (int TypeRange.ArrBase)
+        if idx >= 0 && idx < SYM_ARR_CAP && (symSlot SymRegion.ArrBase) + idx < sym.Raw.Length then sym.Raw.[(symSlot SymRegion.ArrBase) + idx] else (int PrimType.Unknown)
+    elif t >= (int TypeRange.ViewBase) && t <= (int TypeRangeMax.ViewMax) then
+        let idx = t - (int TypeRange.ViewBase)
+        if idx >= 0 && idx < SYM_VIEW_CAP && (symSlot SymRegion.ViewBase) + idx < sym.Raw.Length then sym.Raw.[(symSlot SymRegion.ViewBase) + idx] else (int PrimType.Unknown)
+    elif t >= (int TypeRange.RoViewBase) && t <= (int TypeRangeMax.RoViewMax) then
+        let idx = t - (int TypeRange.RoViewBase)
+        if idx >= 0 && idx < SYM_ROVIEW_CAP && (symSlot SymRegion.RoViewBase) + idx < sym.Raw.Length then sym.Raw.[(symSlot SymRegion.RoViewBase) + idx] else (int PrimType.Unknown)
+    else (int PrimType.Unknown)
+
+let builtinListElemTy (sym: SymStore) (t: int) : int =
+    if t >= (int TypeRange.ListBase) && t <= (int TypeRangeMax.ListMax) then
+        let idx = t - (int TypeRange.ListBase)
+        if idx >= 0 && idx < SYM_LIST_CAP && (symSlot SymRegion.ListBase) + idx < sym.Raw.Length then sym.Raw.[(symSlot SymRegion.ListBase) + idx] else (int PrimType.Unknown)
+    else (int PrimType.Unknown)
+
+let isTagOnlyDuTy (sym: SymStore) (t: int) : bool =
+    if t >= (int TypeRange.DuBase) && t < (int TypeRange.TupBase) then
+        let di = t - (int TypeRange.DuBase)
+        di >= 0 && di < SYM_DU_FLAGS_CAP && (sym.Raw.[(symSlot SymRegion.DuFlagsBase) + di] &&& (int DuFlag.TagOnly)) <> 0
+    else false
+
+let isStructDuTy (sym: SymStore) (t: int) : bool =
+    if t >= (int TypeRange.DuBase) && t < (int TypeRange.TupBase) then
+        let di = t - (int TypeRange.DuBase)
+        di >= 0 && di < SYM_DU_FLAGS_CAP && (sym.Raw.[(symSlot SymRegion.DuFlagsBase) + di] &&& (int DuFlag.Struct)) <> 0
+    else false
+
+/// Lookup refined function-type contract entry index in `SYM_RFN_BASE` for `fnTy` (`-1` if unrefined).
+let findRefinedFnType (sym: SymStore) (fnTy: int) : int =
+    ensure fun r -> r >= -1 && r < SYM_RFN_CAP
+    let _sRfn = sym.Ext.Rfn
+    if fnTy < (int TypeRange.FnBase) || fnTy >= (int TypeRange.TvarBase) then -1
+    else
+        let cnt = sym.Raw.[(symSlot SymRegion.RfnCnt)]
+        if cnt <= 0 then -1
+        else
+            let lim = if cnt < SYM_RFN_CAP then cnt else SYM_RFN_CAP
+            let mutable i = 0
+            let mutable found = -1
+            while i < lim && found < 0 do
+                invariant (0 <= i && i <= lim && found >= -1 && found < SYM_RFN_CAP)
+                if _sRfn.FnTyId.[i] = fnTy then
+                    found <- i
+                i <- i + 1
+            found
+
+/// Inspect a list-shaped DU type (`| Nil | Cons of 'T * List<'T>`) or built-in `list<'T>` (`TY_LIST_BASE..`).
+/// Populates `outLayout.[0]=nilTag, [1]=consTag, [2]=elemTy, [3]=maxPay` and returns `true` iff both cases exist.
+let findListDuLayout (sym: SymStore) (duTy: int) (outLayout: int array) : bool =
+    require (outLayout.Length >= 4)
+    let _sDu = sym.Core.Du
+    let _sDuCase = sym.Core.DuCase
+    if isBuiltinListTy duTy then
+        outLayout.[0] <- 0
+        outLayout.[1] <- 1
+        outLayout.[2] <- builtinListElemTy sym duTy
+        outLayout.[3] <- 2
+        true
+    elif duTy < (int TypeRange.DuBase) || duTy >= (int TypeRange.TupBase) then false
+    else
+        let di = duTy - (int TypeRange.DuBase)
+        if di < 0 || di >= 512 then false
+        else
+            let doo = di
+            let caseStart = _sDu.CaseStart.[doo]
+            let cCnt = _sDu.CaseCnt.[doo]
+            let maxPay = _sDu.DeclNode.[doo]
+            if caseStart < 0 || cCnt < 2 || cCnt > 16 then false
+            else
+                let mutable nilTag = -1
+                let mutable consTag = -1
+                let mutable elemTy = (int PrimType.Int)
+                let mutable ci = 0
+                while ci < cCnt do
+                    invariant (0 <= ci && ci <= cCnt)
+                    let co = caseStart + ci
+                    let tag = _sDuCase.Tag.[co]
+                    let payCnt = _sDuCase.PayCnt.[co]
+                    if payCnt = 0 && nilTag < 0 then
+                        nilTag <- tag
+                    elif payCnt = 2 && _sDuCase.P1.[co] = duTy && consTag < 0 then
+                        consTag <- tag
+                        elemTy <- _sDuCase.P0.[co]
+                    ci <- ci + 1
+                if nilTag >= 0 && consTag >= 0 then
+                    outLayout.[0] <- nilTag
+                    outLayout.[1] <- consTag
+                    outLayout.[2] <- elemTy
+                    outLayout.[3] <- if maxPay >= 2 then maxPay else 2
+                    true
+                else false
+
+let phgRepTy (sym: SymStore) (ty: int) : int =
+    let _sRec = sym.Core.Rec
+    let mutable cur = ty
+    let mutable steps = 0
+    let mutable keep = true
+    while keep && steps < 16 do
+        invariant (0 <= steps && steps <= 16)
+        decreases (16 - steps)
+        if cur >= (int TypeRange.RecBase) && cur < (int TypeRange.DuBase) then
+            let ro = cur - (int TypeRange.RecBase)
+            if ro < _sRec.NameOff.Length && _sRec.OwnerMod.[ro] >= 2 then
+                cur <- _sRec.OwnerMod.[ro] - 2
+            else keep <- false
+        else keep <- false
+        steps <- steps + 1
+    cur
+
+/// Pure-NTU settled element storage carrier width in `{8, 16, 32, 64}` bits for any element type in a contiguous container.
+/// Witnessed passively by Alex (`MlirEmitter`) to emit `memref<?xi{8|16|32|64}>` and byte-strided `Arena` sub-allocations.
+let elemStorageBits (sym: SymStore) (elemTy: int) : int =
+    ensure fun r -> r = 8 || r = 16 || r = 32 || r = 64
+    let rty = phgRepTy sym elemTy
+    let raw =
+        if rty = (int PrimType.Bool) then 8
+        elif rty = (int PrimType.Char) || rty = (int PrimType.Unit) then 32
+        elif isEnumTy rty then
+            let ei = rty - (int TypeRange.EnumBase)
+            let _sEnum = sym.Ext.Enum
+            if ei >= 0 && ei < sym.Raw.[(symSlot SymRegion.EnumCnt)] && ei < SYM_ENUM_CAP && ei < _sEnum.MetaWord.Length then
+                enumMetaCarrierBits _sEnum.MetaWord.[ei]
+            else 64
+        elif isTagOnlyDuTy sym rty then
+            let di = rty - (int TypeRange.DuBase)
+            let _sDu = sym.Core.Du
+            if di >= 0 && di < _sDu.CaseCnt.Length then
+                let cc = _sDu.CaseCnt.[di]
+                if cc <= 256 then 8
+                elif cc <= 65536 then 16
+                else 32
+            else 8
+        elif isBitPackedTy sym rty then
+            recLayoutCarrierBits sym (rty - (int TypeRange.RecBase))
+        elif isBoundedSingleIntStructTy sym rty then
+            recLayoutCarrierBits sym (rty - (int TypeRange.RecBase))
+        else 64
+    if raw = 8 then 8
+    elif raw = 16 then 16
+    elif raw = 32 then 32
+    else 64
+
+/// True iff narrow storage element loads must sign-extend (`arith.extsi`) rather than zero-extend (`arith.extui`).
+let elemStorageSigned (sym: SymStore) (elemTy: int) : bool =
+    let rty = phgRepTy sym elemTy
+    if isEnumTy rty then
+        let ei = rty - (int TypeRange.EnumBase)
+        let _sEnum = sym.Ext.Enum
+        ei >= 0 && ei < sym.Raw.[(symSlot SymRegion.EnumCnt)] && ei < SYM_ENUM_CAP && ei < _sEnum.MetaWord.Length && not (enumMetaIsUnsigned _sEnum.MetaWord.[ei])
+    elif isBoundedSingleIntStructTy sym rty then
+        isBoundedSingleIntStructSigned sym (rty - (int TypeRange.RecBase))
+    else false
+
+/// Pure-NTU settled storage carrier width in `{8, 16, 32, 64}` bits for any contiguous container (`array<'T>`, `View<'T>`, `ReadOnlyView<'T>`, `string`).
+let containerStorageBits (sym: SymStore) (ty: int) : int =
+    ensure fun r -> r = 8 || r = 16 || r = 32 || r = 64
+    let rty = phgRepTy sym ty
+    let raw =
+        if rty = (int PrimType.Str) || rty = (int PrimType.OctetArr) || isOctetViewTy rty then 8
+        elif rty = (int PrimType.IntArr) || rty = (int PrimType.StrArr) then 64
+        elif (rty >= (int TypeRange.ArrBase) && rty <= (int TypeRangeMax.ArrMax)) || isStridedI64ViewTy rty then
+            elemStorageBits sym (contiguousElemTy sym rty)
+        else 64
+    if raw = 8 then 8
+    elif raw = 16 then 16
+    elif raw = 32 then 32
+    else 64
+
+let containerStorageSigned (sym: SymStore) (ty: int) : bool =
+    let rty = phgRepTy sym ty
+    if rty = (int PrimType.Str) || rty = (int PrimType.OctetArr) || isOctetViewTy rty || rty = (int PrimType.IntArr) || rty = (int PrimType.StrArr) then false
+    elif (rty >= (int TypeRange.ArrBase) && rty <= (int TypeRangeMax.ArrMax)) || isStridedI64ViewTy rty then
+        elemStorageSigned sym (contiguousElemTy sym rty)
+    else false
+
+/// Byte stride `stride(T) in {1, 2, 4, 8}` of a contiguous container (`spec/memory-regions.md` §Arena).
+let containerStrideBytes (sym: SymStore) (ty: int) : int =
+    ensure fun r -> r = 1 || r = 2 || r = 4 || r = 8
+    let b = containerStorageBits sym ty
+    if b = 8 then 1
+    elif b = 16 then 2
+    elif b = 32 then 4
+    else 8
+
+/// Read arbitrary-arity tuple element type `idx` (`0..3` inline in `SymTupSoA`, `>= 4` from `SYM_CS_MONO_ARG_BASE` via `ExOff`).
+let phgTupElemTy (sym: SymStore) (tupId: int) (idx: int) : int =
+    let sTup = sym.Core.Tup
+    if idx < 0 || tupId < 0 || tupId >= sTup.Arity.Length then (int PrimType.Unknown)
+    elif idx = 0 then sTup.E0.[tupId]
+    elif idx = 1 then sTup.E1.[tupId]
+    elif idx = 2 then sTup.E2.[tupId]
+    elif idx = 3 then sTup.E3.[tupId]
+    else
+        let exOff = sTup.ExOff.[tupId]
+        if exOff >= 0 && exOff + (idx - 4) < SYM_CS_MONO_ARG_CAP then sym.Raw.[(symSlot SymRegion.CsMonoArgBase) + exOff + (idx - 4)]
+        else (int PrimType.Unknown)
+
+/// Read arbitrary-arity function parameter type `idx` (`0..3` inline in `SymFnSigSoA`, `>= 4` from `SYM_CS_MONO_ARG_BASE` via `Aux`).
+let phgFnParamTy (sym: SymStore) (sigId: int) (idx: int) : int =
+    let sFs = sym.Core.FnSig
+    if idx < 0 || sigId < 0 || sigId >= sFs.ParamCnt.Length then (int PrimType.Unknown)
+    elif idx = 0 then sFs.P0.[sigId]
+    elif idx = 1 then sFs.P1.[sigId]
+    elif idx = 2 then sFs.P2.[sigId]
+    elif idx = 3 then sFs.P3.[sigId]
+    else
+        let exOff = sFs.Aux.[sigId]
+        if exOff >= 0 && exOff + (idx - 4) < SYM_CS_MONO_ARG_CAP then sym.Raw.[(symSlot SymRegion.CsMonoArgBase) + exOff + (idx - 4)]
+        else (int PrimType.Unknown)
+
+let findConst (src: int array) (sym: SymStore) (st: int array) (ns: int) (nl: int) : int =
+    let _sConst = sym.Core.Const
+    let mutable slot = (hashSlice src ns nl 1) &&& SYM_HASH_CONST_MASK
+    let mutable found = -1
+    let mutable probes = 0
+    let mutable doneScan = false
+    while probes <= SYM_HASH_CONST_MASK && not doneScan do
+        let ent = sym.Raw.[(symSlot SymRegion.HashConstBase) + slot]
+        if ent = 0 then
+            doneScan <- true
+        else
+            let i = ent - 1
+            let o = i
+            if bytesEq src _sConst.NameOff.[o] _sConst.NameLen.[o] src ns nl then
+                found <- i
+                doneScan <- true
+            else
+                slot <- (slot + 1) &&& SYM_HASH_CONST_MASK
+                probes <- probes + 1
+    found
+
+let findRecField (src: int array) (sym: SymStore) (recId: int) (ns: int) (nl: int) : int =
+    let _sRec = sym.Core.Rec
+    let _sRecFld = sym.Core.RecFld
+    let ro = recId
+    let fStart = _sRec.FldStart.[ro]
+    let fCnt = _sRec.FldCnt.[ro]
+    let firstB = if nl > 0 && ns >= 0 && ns < src.Length then src.[ns] else -1
+    let mutable i = 0
+    let mutable found = -1
+    while i < fCnt && found < 0 do
+        let fo = fStart + i
+        if _sRecFld.NameLen.[fo] = nl then
+            let fOff = _sRecFld.NameOff.[fo]
+            if nl = 0 || (fOff >= 0 && fOff < src.Length && src.[fOff] = firstB && bytesEq src fOff nl src ns nl) then
+                found <- i
+        i <- i + 1
+    found
+
+let findLocal (src: int array) (sym: SymStore) (st: int array) (ns: int) (nl: int) : int =
+    let _sLoc = sym.Core.Loc
+    let floor = st.[stSlotIdx StateSlot.LocFloor]
+    let mutable i = st.[stSlotIdx StateSlot.LocCnt] - 1
+    let mutable found = -1
+    if nl = 0 && ns <= -2 then
+        while i >= floor && found < 0 do
+            let o = i
+            if _sLoc.NameLen.[o] = 0 && _sLoc.NameOff.[o] = ns then found <- i
+            i <- i - 1
+    else
+        let firstB = if nl > 0 && ns >= 0 && ns < src.Length then src.[ns] else -1
+        while i >= floor && found < 0 do
+            let o = i
+            if _sLoc.NameLen.[o] = nl then
+                let lOff = _sLoc.NameOff.[o]
+                if not (nl = 0 && lOff <= -2) && (nl = 0 || (lOff >= 0 && lOff < src.Length && src.[lOff] = firstB && bytesEq src lOff nl src ns nl)) then
+                    found <- i
+            i <- i - 1
+    found
+
+let pushLocalEx (sym: SymStore) (st: int array) (ns: int) (nl: int) (ty: int) (slotInfo: int) (cFlags: int) (cVal: int) : unit =
+    let _sLoc = sym.Core.Loc
+    let idx = st.[stSlotIdx StateSlot.LocCnt]
+    st.[stSlotIdx StateSlot.LocCnt] <- idx + 1
+    let o = idx
+    _sLoc.NameOff.[o] <- ns
+    _sLoc.NameLen.[o] <- nl
+    _sLoc.Ty.[o] <- ty
+    _sLoc.SlotInfo.[o] <- slotInfo
+    _sLoc.Kind.[o] <- cFlags
+    _sLoc.AuxVal.[o] <- cVal
+
+let pushLocal (sym: SymStore) (st: int array) (ns: int) (nl: int) (ty: int) (slotInfo: int) : unit =
+    pushLocalEx sym st ns nl ty slotInfo 0 0
+
+/// Pure initialization constant predicate for module-level 0-param bindings (`spec/program-structure-and-execution.md`).
+/// Returns `true` iff `nid` is guaranteed effect-free, allocation-free, and constant-time so no call-by-need memo cell is needed.
+let rec isTrivialGlobalConst (nid: int) (ast: AstSoA) (depth: int) : bool =
+    if nid < 0 || depth > 16 then false
+    else
+        let o = nid
+        let k = (int ast.Kind.[o])
+        match toNodeKind (k) with
+        | NodeKind.Int | NodeKind.Float | NodeKind.Bool | NodeKind.Unit | NodeKind.Str -> true
+        | NodeKind.ArrLit -> hasArrFlag ast.Aux.[nid] ArrFlag.ConstFlash
+        | NodeKind.Var -> toVarKind ast.F4.[nid].Idx = VarKind.ListEmpty
+        | NodeKind.Field -> toFieldKind ast.F4.[nid].Idx = FieldKind.EnumMember
+        | NodeKind.Unary ->
+            let op = ast.F1.[o].Idx
+            (op = (int TokenKind.Minus) || op = (int TokenKind.Not) || op = (int TokenKind.Bnot)) && isTrivialGlobalConst ast.F2.[o].Idx ast (depth + 1)
+        | NodeKind.Binop ->
+            let op = ast.F1.[o].Idx
+            let rty = ast.Ty.[o].Idx
+            let isScalar = rty = (int PrimType.Int) || rty = (int PrimType.Bool) || rty = (int PrimType.Char) || isFloatTy rty
+            let isPureOp = op <> (int TokenKind.Slash) && op <> (int TokenKind.Mod)
+            isScalar && isPureOp && isTrivialGlobalConst ast.F2.[o].Idx ast (depth + 1) && isTrivialGlobalConst ast.F3.[o].Idx ast (depth + 1)
+        | _ -> false
+
+/// Read arbitrary-arity DU case payload type `idx` (`0..2` inline in `SymDuCaseSoA` when `pc <= 3`;
+/// when `pc > 3`, `0..1` inline and `2..pc-1` stored in `SYM_CS_MONO_ARG_BASE` via `P2`).
+let phgDuCasePayloadTy (sym: SymStore) (caseId: int) (idx: int) : int =
+    let sDc = sym.Core.DuCase
+    if caseId < 0 || caseId >= sDc.PayCnt.Length then (int PrimType.Unknown)
+    else
+        let pc = sDc.PayCnt.[caseId]
+        if idx < 0 || idx >= pc then (int PrimType.Unknown)
+        elif idx = 0 then sDc.P0.[caseId]
+        elif idx = 1 then sDc.P1.[caseId]
+        elif pc <= 3 then sDc.P2.[caseId]
+        else
+            let exOff = sDc.P2.[caseId]
+            if exOff >= 0 && exOff + (idx - 2) < SYM_CS_MONO_ARG_CAP then
+                sym.Raw.[(symSlot SymRegion.CsMonoArgBase) + exOff + (idx - 2)]
+            else (int PrimType.Unknown)
+
+/// Returns `true` iff function symbol `fi` is a non-trivial 0-parameter module-level binding requiring call-by-need memoization.
+let fnNeedsGlobalMemo (fi: int) (ast: AstSoA) (sym: SymStore) (st: int array) : bool =
+    let sFn = sym.Core.Fn
+    if fi < 0 || fi >= sFn.ParamCnt.Length then false
+    else
+        let pCnt = sFn.ParamCnt.[fi]
+        let flags = sFn.Flags.[fi]
+        let dn = sFn.DeclNode.[fi]
+        let nonMemoBits = (int FnFlag.Extern) ||| (int FnFlag.Entry) ||| (int FnFlag.Lambda) ||| (int FnFlag.Erased) ||| (int FnFlag.Unreachable) ||| (int FnFlag.GenericTmpl) ||| (int FnFlag.JsExtern)
+        pCnt = 0 && fi <> st.[stSlotIdx StateSlot.EntryFn] && (flags &&& nonMemoBits) = 0 && dn >= 0 && (int ast.Kind.[dn]) <> (int NodeKind.DeclDo) && not (isTrivialGlobalConst ast.F5.[dn] ast 0)
+
+/// Insert an eager global function index into `outFns.[0 .. cnt]` ordered by source byte offset `off`.
+let insertEagerSorted (sym: SymStore) (outFns: int array) (cnt: int) (fi: int) (off: int) : unit =
+    require (0 <= cnt && cnt < outFns.Length)
+    let sFn = sym.Core.Fn
+    let mutable j = cnt
+    let mutable shifting = true
+    while j > 0 && shifting do
+        invariant (0 <= j && j <= cnt)
+        let prevFi = outFns.[j - 1]
+        if prevFi >= 0 && prevFi < sFn.NameOff.Length && sFn.NameOff.[prevFi] > off then
+            outFns.[j] <- prevFi
+            j <- j - 1
+        else
+            shifting <- false
+    outFns.[j] <- fi
+
+/// Collect active explicit `let x = eager expr` module-level bindings sorted by source/compilation byte offset.
+let collectEagerGlobalsSorted (sym: SymStore) (st: int array) (outFns: int array) : int =
+    ensure fun r -> 0 <= r && r <= outFns.Length
+    let _sFn = sym.Core.Fn
+    let fnCnt = st.[stSlotIdx StateSlot.FnCnt]
+    let outCap = outFns.Length
+    if outCap <= 0 then 0
+    else
+        let skipBits = (int FnFlag.Extern) ||| (int FnFlag.Lambda) ||| (int FnFlag.Erased) ||| (int FnFlag.Unreachable) ||| (int FnFlag.GenericTmpl) ||| (int FnFlag.JsExtern)
+        let mutable cnt = 0
+        let mutable fi = 0
+        while fi < fnCnt && cnt < outCap do
+            invariant (0 <= fi && 0 <= cnt && cnt <= outCap)
+            let fo = fi
+            let fl = _sFn.Flags.[fo]
+            if (fl &&& (int FnFlag.Eager)) <> 0 && _sFn.ParamCnt.[fo] = 0 && (fl &&& skipBits) = 0 then
+                insertEagerSorted sym outFns cnt fi _sFn.NameOff.[fo]
+                cnt <- cnt + 1
+            fi <- fi + 1
+        cnt
+/// Pure contracted reader for NTU width bits (bits 0..7) on a PHG node.
+let phgGetWidthBits (phgNodes: PhgNodesSoA) (nid: int) : int =
+    ensure fun r -> 0 <= r && r <= SELW_META_MAX
+    if nid >= 0 && nid < phgNodes.Core.Selw.Length then
+        (unpackPhgSelwMeta phgNodes.Core.Selw.[nid]).WidthWord &&& SELW_META_MAX
+    else 0
+
+/// Pure contracted reader for full NTU width word (bits 0..8: widthBits | isUnsigned) on a PHG node.
+let phgGetWidthWord (phgNodes: PhgNodesSoA) (nid: int) : int =
+    ensure fun r -> 0 <= r && r <= SELW_WIDTH_WORD_MAX
+    if nid >= 0 && nid < phgNodes.Core.Selw.Length then
+        (unpackPhgSelwMeta phgNodes.Core.Selw.[nid]).WidthWord
+    else 0
+
+/// Pure contracted reader for settled MatchDispatch / Loop plan (bits 12..15) on a PHG node.
+let phgGetDispatchPlan (phgNodes: PhgNodesSoA) (nid: int) : int =
+    ensure fun r -> 0 <= r && r <= 15
+    if nid >= 0 && nid < phgNodes.Core.Selw.Length then
+        (phgNodes.Core.Selw.[nid] >>> 12) &&& 15
+    else (int DispatchPlanKind.None)
+
+/// Pure contracted reader for settled MatchDispatch / Loop fallback reason (bits 16..19) on a PHG node.
+let phgGetFallbackReason (phgNodes: PhgNodesSoA) (nid: int) : int =
+    ensure fun r -> 0 <= r && r <= 15
+    if nid >= 0 && nid < phgNodes.Core.Selw.Length then
+        (phgNodes.Core.Selw.[nid] >>> 16) &&& 15
+    else (int DispatchFallbackReason.None)
+
+/// Pure contracted reader for settled MatchDispatch metadata byte (bits 20..27) on a PHG node.
+let phgGetDispatchMeta (phgNodes: PhgNodesSoA) (nid: int) : int =
+    ensure fun r -> 0 <= r && r <= 255
+    if nid >= 0 && nid < phgNodes.Core.Selw.Length then
+        (phgNodes.Core.Selw.[nid] >>> 20) &&& 255
+    else 0
+
+/// Pure contracted reader for 0-based side-table plan slot (`-1` if none or out of range).
+let phgGetPlanSlot (phgNodes: PhgNodesSoA) (nid: int) : int =
+    ensure fun r -> -1 <= r && r < 65535
+    if nid >= 0 && nid < phgNodes.Core.Selw.Length then
+        ((phgNodes.Core.Selw.[nid] >>> 28) &&& 65535) - 1
+    else -1
+
+/// Stamp bit 10 (`1024`, disjoint from width `0..8` and dispatch `12..43`) when a node is nested inside a loop.
+let phgMarkInLoop (phgNodes: PhgNodesSoA) (nid: int) : unit =
+    if nid >= 0 && nid < phgNodes.Core.Selw.Length then
+        phgNodes.Core.Selw.[nid] <- phgNodes.Core.Selw.[nid] ||| 1024
+
+/// Pure reader for bit 10 (`inLoop`) on a PHG node.
+let phgIsInLoop (phgNodes: PhgNodesSoA) (nid: int) : bool =
+    if nid >= 0 && nid < phgNodes.Core.Selw.Length then
+        ((phgNodes.Core.Selw.[nid] >>> 10) &&& 1) <> 0
+    else false
+
+/// Pack `exactBits` (`0..64`) into `PN_SELW` bits `44..50` while preserving bits `0..43`.
+let phgSetExactBits (phgNodes: PhgNodesSoA) (nid: int) (exactBits: int) : unit =
+    require (0 <= exactBits && exactBits <= 64)
+    if nid >= 0 && nid < phgNodes.Core.Selw.Length then
+        let clearMask = ~~~(127 <<< 44)
+        phgNodes.Core.Selw.[nid] <- (phgNodes.Core.Selw.[nid] &&& clearMask) ||| (exactBits <<< 44)
+
+/// Pure contracted reader for `exactBits` (`0..64`, bits `44..50`) on a PHG node.
+let phgGetExactBits (phgNodes: PhgNodesSoA) (nid: int) : int =
+    ensure fun r -> 0 <= r && r <= 127
+    if nid >= 0 && nid < phgNodes.Core.Selw.Length then
+        (phgNodes.Core.Selw.[nid] >>> 44) &&& 127
+    else 0
+
+/// Pure reader for `isUnsigned` (bit 8) on a PHG node.
+let phgIsUnsigned (phgNodes: PhgNodesSoA) (nid: int) : bool =
+    if nid >= 0 && nid < phgNodes.Core.Selw.Length then
+        ((phgNodes.Core.Selw.[nid] >>> 8) &&& 1) <> 0
+    else false
+
+/// 4-wide SIMD lookup of a member by `(canonHash, resolvedTy)` in `PhgCsUnivSoA`; returns index or -1.
+let phgCsUnivFind (u: PhgCsUnivSoA) (univCnt: int) (canonHash: int) (resolvedTy: int) : int =
+    require (univCnt >= 0 && univCnt <= u.Hash.Length)
+    let mutable found = -1
+    let mutable i = 0
+    while found < 0 && i + 4 <= univCnt do
+        invariant (0 <= i && i <= univCnt)
+        decreases (univCnt - i)
+        let mutable m = Simd.matchEq4 u.Hash i canonHash
+        while m <> 0 && found < 0 do
+            let lane = Bits.ctz m
+            if lane >= 0 && lane < 4 then
+                let idx = i + lane
+                if u.Ty.[idx] = resolvedTy then found <- idx
+            m <- m &&& (m - 1)
+        i <- i + 4
+    while found < 0 && i < univCnt do
+        invariant (0 <= i && i <= univCnt)
+        decreases (univCnt - i)
+        if u.Hash.[i] = canonHash && u.Ty.[i] = resolvedTy then found <- i
+        i <- i + 1
+    found
+
+/// Intern a canonical member into `PhgCsUnivSoA` (appending monotonically; returns -1 on capacity overflow -> CCS8514).
+let phgCsUnivIntern (u: PhgCsUnivSoA) (univCntBox: int array) (canonHash: int) (outerBits: int) (resolvedTy: int) (structFp: int) : int =
+    require (univCntBox.Length >= 1)
+    let cnt = univCntBox.[0]
+    if cnt < 0 || cnt > u.Hash.Length then -1
+    else
+        let existing = phgCsUnivFind u cnt canonHash resolvedTy
+        if existing >= 0 then existing
+        else
+            check (csUnivSlotValid u cnt) then
+                u.Hash.[cnt] <- canonHash
+                u.Outer.[cnt] <- outerBits
+                u.Ty.[cnt] <- resolvedTy
+                u.Fp.[cnt] <- structFp
+                univCntBox.[0] <- cnt + 1
+                cnt
+            else -1
+
+let phgThmSoaWriteRow (t: PhgTheoremSoA) (slot: int) (thmId: int) (premiseFp: int) (bodyFp: int) (verdict: int) (kind: int) (owner: int) (flags: int) : unit =
+    require (thmSoaSlotValid t slot)
+    t.Id.[slot] <- thmId
+    t.PremiseFp.[slot] <- premiseFp
+    t.BodyFp.[slot] <- bodyFp
+    t.Verdict.[slot] <- verdict
+    t.Kind.[slot] <- kind
+    t.Owner.[slot] <- owner
+    t.Flags.[slot] <- flags
+    t.Hits.[slot] <- 0
+
+/// Lookup a cached T3/T4 theorem verdict keyed by `(thmId, premiseFp, bodyFp)` (`lookup_thm_cache`).
+/// O(1) 4-way SIMD SwissTable (1024 buckets x 4 slots) probing up to 16 buckets (64 slots) via `Simd.matchEq4` + `Bits.ctz`.
+let phgThmLookup (phgHdr: int array) (soa: PhgTheoremSoA) (thmId: int) (premiseFp: int) (bodyFp: int) : int =
+    require (phgHdr.Length >= 32 && soa.Id.Length >= THM_CAP)
+    ensure fun r -> r >= -1 && r <= (int ProofOutcome.Refuted)
+    if thmId = 0 || phgHdr.[(phgHdrSlot PhgHdrSlot.ThmCnt)] <= 0 then -1
+    else
+        let hMix = thmId ^^^ (premiseFp * 1099511628211)
+        let b0 = ((hMix ^^^ (Bits.shrUnsigned hMix 17) ^^^ (Bits.shrUnsigned hMix 33)) &&& 1023) * 4
+        let mutable found = -1
+        let mutable p = 0
+        while p < 16 && found < 0 do
+            invariant (0 <= p && p <= 16 && found >= -1 && found <= (int ProofOutcome.Refuted))
+            decreases (16 - p)
+            let b = (b0 + p * 4) &&& 4095
+            let mutable m = Simd.matchEq4 soa.Id b thmId
+            while m <> 0 && found < 0 do
+                invariant (found >= -1 && found <= (int ProofOutcome.Refuted))
+                let lane = Bits.ctz m
+                if lane >= 0 && lane < 4 then
+                    let idx = b + lane
+                    if idx < soa.Id.Length && soa.PremiseFp.[idx] = premiseFp && soa.BodyFp.[idx] = bodyFp then
+                        let v = soa.Verdict.[idx]
+                        if v >= 0 && v <= (int ProofOutcome.Refuted) then
+                            soa.Hits.[idx] <- soa.Hits.[idx] + 1
+                            phgHdr.[(phgHdrSlot PhgHdrSlot.T3CacheHits)] <- phgHdr.[(phgHdrSlot PhgHdrSlot.T3CacheHits)] + 1
+                            found <- v
+                m <- m &&& (m - 1)
+            p <- p + 1
+        found
+
+/// Insert a T3/T4 theorem verdict entry into the Tier-2 4-way SIMD SwissTable `PhgTheoremSoA`.
+let phgThmInsert (phgHdr: int array) (soa: PhgTheoremSoA) (thmId: int) (premiseFp: int) (bodyFp: int) (verdict: int) (kind: int) (owner: int) (flags: int) : unit =
+    require (phgHdr.Length >= 32 && soa.Id.Length >= THM_CAP)
+    if thmId <> 0 then
+        let hMix = thmId ^^^ (premiseFp * 1099511628211)
+        let b0 = ((hMix ^^^ (Bits.shrUnsigned hMix 17) ^^^ (Bits.shrUnsigned hMix 33)) &&& 1023) * 4
+        let mutable slot = -1
+        let mutable p = 0
+        while p < 16 && slot < 0 do
+            invariant (0 <= p && p <= 16)
+            decreases (16 - p)
+            let bp = (b0 + p * 4) &&& 4095
+            let mp = Simd.matchEq4 soa.Id bp 0
+            if mp <> 0 then
+                let lp = Bits.ctz mp
+                if lp >= 0 && lp < 4 then slot <- bp + lp
+            p <- p + 1
+        let isNew = slot >= 0
+        if not isNew then
+            phgHdr.[(phgHdrSlot PhgHdrSlot.SatCnt)] <- phgHdr.[(phgHdrSlot PhgHdrSlot.SatCnt)] + 1
+            phgHdr.[(phgHdrSlot PhgHdrSlot.SatMask)] <- phgHdr.[(phgHdrSlot PhgHdrSlot.SatMask)] ||| (int SatMaskBit.Thm)
+            slot <- b0 + (phgHdr.[(phgHdrSlot PhgHdrSlot.ThmCnt)] &&& 3)
+        check (thmSoaSlotValid soa slot) then
+            phgThmSoaWriteRow soa slot thmId premiseFp bodyFp verdict kind owner flags
+            if isNew then phgHdr.[(phgHdrSlot PhgHdrSlot.ThmCnt)] <- phgHdr.[(phgHdrSlot PhgHdrSlot.ThmCnt)] + 1
+        else ()
+
+/// Stamp a T4 lowering-preservation flag (`PHG_T4_NO_FASTMATH` or `PHG_T4_BRANCHLESS`) onto the settled PHG header.
+let phgSetT4Flag (phgHdr: int array) (flag: int) : unit =
+    phgHdr.[(phgHdrSlot PhgHdrSlot.T4Flags)] <- phgHdr.[(phgHdrSlot PhgHdrSlot.T4Flags)] ||| flag
