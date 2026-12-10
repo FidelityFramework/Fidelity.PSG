@@ -219,12 +219,18 @@ type DiagKind =
     | LexUntermComment = 91
     | SyntaxOffside = 92
     | LexInvalidEscape = 93
+    | CoreRestrictedAttr = 94
 
 type AbiRetKind =
     | None = 0
     | I32 = 1
     | I64 = 2
     | Void = 3
+    | U8 = 4
+    | I8 = 5
+    | U16 = 6
+    | I16 = 7
+    | U32 = 8
 
 type ProofOutcome =
     | Unsettled = 0
@@ -232,7 +238,7 @@ type ProofOutcome =
     | Refuted = 2
 
 let toDiagKind (raw: int) : DiagKind =
-    if raw >= 0 && raw <= 93 then enum<DiagKind>(raw)
+    if raw >= 0 && raw <= 94 then enum<DiagKind>(raw)
     else DiagKind.Unknown
 
 // Pure-NTU unboxed closed-set, CE specificity, parser, signature, and generic-type enums
@@ -653,6 +659,8 @@ type FnFlag =
     | CsLaw = 68719476736
     | LawSchema = 137438953472
     | LocalErased = 274877906944
+    | CoreIntrinsic = 549755813888
+    | CoreAttribute = 1099511627776
 
 let hasAnyForeignFnFlag (flags: int) : bool =
     (flags &&& ((int FnFlag.Extern) ||| (int FnFlag.JsExtern) ||| (int FnFlag.JsAsync) ||| (int FnFlag.JsHostClass))) <> 0
@@ -661,8 +669,12 @@ prove phg_rfc0006_fn_flags_disjoint =
     ensure (
         ((int FnFlag.LocalErased) &&& 274877906943) = 0
         && ((int FnFlag.LocalErased) &&& (int FnFlag.LawSchema)) = 0
+        && ((int FnFlag.CoreIntrinsic) &&& 549755813887) = 0
+        && ((int FnFlag.CoreAttribute) &&& 1099511627775) = 0
+        && ((int FnFlag.CoreIntrinsic) &&& (int FnFlag.CoreAttribute)) = 0
         && int DiagKind.TypeInvInvalid = 74
         && int DiagKind.KernelRejected = 75
+        && int DiagKind.CoreRestrictedAttr = 94
     )
 
 prove phg_diag_ids_contiguous =
