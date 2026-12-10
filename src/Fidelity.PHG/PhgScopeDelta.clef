@@ -1,0 +1,389 @@
+module Fidelity.PHG.PhgScopeDelta
+open Fidelity.PHG.PhgTypes
+open Fidelity.PHG.PhgCompilerSlots
+open Fidelity.PHG.PhgSoaLayout
+open Fidelity.PHG.PhgCsrGraph
+
+// =========================================================================
+// FPHGIDX4 Schema v2 Zero-Copy Binary Revision & Scope Codec
+// =========================================================================
+// FPHGIDX4 Schema v2 constants
+let [<Literal>] FPHG4_HEADER_BYTES = 96
+let [<Literal>] FPHG4_SCHEMA_VER = 2
+
+type Fphg4Flag =
+    | Contracts = 1
+    | ClosedSets = 2
+
+let phg4Align8 (n: int) : int = (n + 7) &&& (~~~7)
+
+let phg4WriteU16LE (buf: int array) (off: int) (v: int) : unit =
+    buf.[off] <- v &&& 255
+    buf.[off + 1] <- (Bits.shrUnsigned v 8) &&& 255
+
+let phg4WriteI32LE (buf: int array) (off: int) (v: int) : unit =
+    buf.[off] <- v &&& 255
+    buf.[off + 1] <- (Bits.shrUnsigned v 8) &&& 255
+    buf.[off + 2] <- (Bits.shrUnsigned v 16) &&& 255
+    buf.[off + 3] <- (Bits.shrUnsigned v 24) &&& 255
+
+let phg4WriteI64LE (buf: int array) (off: int) (v: int) : unit =
+    phg4WriteI32LE buf off (v &&& 0xFFFFFFFF)
+    phg4WriteI32LE buf (off + 4) (Bits.shrUnsigned v 32)
+
+let phg4ReadU16LE (buf: int array) (off: int) : int =
+    (buf.[off] &&& 255) ||| ((buf.[off + 1] &&& 255) <<< 8)
+
+let phg4ReadI32LE (buf: int array) (off: int) : int =
+    let b0 = buf.[off] &&& 255
+    let b1 = buf.[off + 1] &&& 255
+    let b2 = buf.[off + 2] &&& 255
+    let b3 = buf.[off + 3] &&& 255
+    let raw = b0 ||| (b1 <<< 8) ||| (b2 <<< 16) ||| (b3 <<< 24)
+    if (b3 &&& 128) <> 0 then raw ||| (~~~0xFFFFFFFF) else raw
+
+let phg4ReadI64LE (buf: int array) (off: int) : int =
+    let lo = (buf.[off] &&& 255) ||| ((buf.[off + 1] &&& 255) <<< 8) ||| ((buf.[off + 2] &&& 255) <<< 16) ||| ((buf.[off + 3] &&& 255) <<< 24)
+    let hi = (buf.[off + 4] &&& 255) ||| ((buf.[off + 5] &&& 255) <<< 8) ||| ((buf.[off + 6] &&& 255) <<< 16) ||| ((buf.[off + 7] &&& 255) <<< 24)
+    (lo &&& 0xFFFFFFFF) ||| (hi <<< 32)
+
+let phg4Fnv1a64 (data: int array) (off: int) (len: int) : int =
+    let mutable h = -3750763034362895579
+    let prime = 1099511628211
+    let mutable i = 0
+    while i < len do
+        h <- h ^^^ (data.[off + i] &&& 255)
+        h <- h * prime
+        i <- i + 1
+    h
+
+/// Compute exact byte length of the FPHGIDX4 Schema v2 binary image (bit-for-bit aligned with `PhgRevisionBinary`).
+let fphg4RequiredBytes (phgHdr: int array) : int =
+    let n = phgHdr.[(phgHdrSlot PhgHdrSlot.NodeCnt)]
+    let wc = (n + 63) / 64
+    let ec = phgHdr.[(phgHdrSlot PhgHdrSlot.EdgeCnt)]
+    let sb = phgHdr.[(phgHdrSlot PhgHdrSlot.StrBytes)]
+    let obc = phgHdr.[(phgHdrSlot PhgHdrSlot.ObCnt)]
+    let ctc = phgHdr.[(phgHdrSlot PhgHdrSlot.CtCnt)]
+    FPHG4_HEADER_BYTES
+    + phg4Align8 n          // NodeKind
+    + phg4Align8 (n * 4)    // Parent
+    + phg4Align8 (n * 4)    // ScopeOwner
+    + phg4Align8 (n * 4)    // RefTarget
+    + phg4Align8 (n * 4)    // NodeType
+    + phg4Align8 n          // EscapeClass
+    + phg4Align8 n          // DemandClass
+    + phg4Align8 n          // Placement
+    + phg4Align8 (n * 4)    // SsaVersion
+    + phg4Align8 (wc * 8)   // Reachable
+    + phg4Align8 (wc * 8)   // RangeValid
+    + phg4Align8 (n * 2)    // IntrinsicTag
+    + phg4Align8 (n * 4)    // StringPoolId
+    + phg4Align8 (n * 4)    // NumericMeet
+    + ec * 16               // Edges
+    + phg4Align8 sb         // StringPoolBytes (tc=0, lt=0, cc=0, sc=0, cab..cop=0 -> 0 bytes!)
+    + phg4Align8 (obc * 32) // Obligations
+    + phg4Align8 (ctc * 24) // Contracts (Schema v2)
+
+/// Encode full SoA PHG Revision into an FPHGIDX4 Schema v2 byte buffer (returns total bytes written).
+let encodeFphgIdx4 (phgHdr: int array) (phgNodes: PhgNodesSoA) (phgEdges: PhgEdgesSoA) (phgObs: PhgObsSoA) (phgCts: PhgCtsSoA) (strBuf: int array) (dest: int array) : int =
+    let n = phgHdr.[(phgHdrSlot PhgHdrSlot.NodeCnt)]
+    let nCore = if n <= 0 then 0 elif n <= phgNodes.Core.Kind.Length then n else phgNodes.Core.Kind.Length
+    let nAna = if n <= 0 then 0 elif n <= phgNodes.Ana.Esc.Length then n else phgNodes.Ana.Esc.Length
+    let wc = (n + 63) / 64
+    let ec = phgHdr.[(phgHdrSlot PhgHdrSlot.EdgeCnt)]
+    let sb = phgHdr.[(phgHdrSlot PhgHdrSlot.StrBytes)]
+    let obc = phgHdr.[(phgHdrSlot PhgHdrSlot.ObCnt)]
+    let ctc = phgHdr.[(phgHdrSlot PhgHdrSlot.CtCnt)]
+    let total = fphg4RequiredBytes phgHdr
+    let mutable off = FPHG4_HEADER_BYTES
+
+    // 1. NodeKind (n bytes, aligned 8)
+    let mutable i = 0
+    while i < nCore do
+        dest.[off + i] <- (int phgNodes.Core.Kind.[i]) &&& 255
+        i <- i + 1
+    off <- off + phg4Align8 n
+
+    // 2. Parent (n * 4)
+    i <- 0
+    while i < nCore do
+        phg4WriteI32LE dest (off + i * 4) phgNodes.Core.Parent.[i].Idx
+        i <- i + 1
+    off <- off + phg4Align8 (n * 4)
+
+    // 3. ScopeOwner (n * 4)
+    i <- 0
+    while i < nCore do
+        phg4WriteI32LE dest (off + i * 4) phgNodes.Core.Scope.[i].Idx
+        i <- i + 1
+    off <- off + phg4Align8 (n * 4)
+
+    // 4. RefTarget (n * 4)
+    i <- 0
+    while i < nCore do
+        phg4WriteI32LE dest (off + i * 4) phgNodes.Core.RefTgt.[i].Idx
+        i <- i + 1
+    off <- off + phg4Align8 (n * 4)
+
+    // 5. NodeType (n * 4)
+    i <- 0
+    while i < nCore do
+        phg4WriteI32LE dest (off + i * 4) phgNodes.Core.Type.[i].Idx
+        i <- i + 1
+    off <- off + phg4Align8 (n * 4)
+
+    // 6. EscapeClass (n bytes)
+    i <- 0
+    while i < nAna do
+        dest.[off + i] <- (int phgNodes.Ana.Esc.[i]) &&& 255
+        i <- i + 1
+    off <- off + phg4Align8 n
+
+    // 7. DemandClass (n bytes, zeroed)
+    off <- off + phg4Align8 n
+
+    // 8. Placement (n bytes)
+    i <- 0
+    while i < nAna do
+        dest.[off + i] <- (int phgNodes.Ana.Plc.[i]) &&& 255
+        i <- i + 1
+    off <- off + phg4Align8 n
+
+    // 9. SsaVersion (n * 4, zeroed)
+    off <- off + phg4Align8 (n * 4)
+
+    // 10. Reachable bitset (wc * 8 bytes)
+    let mutable wIdx = 0
+    while wIdx < wc do
+        let mutable word = 0
+        let mutable bit = 0
+        while bit < 64 do
+            let ni = wIdx * 64 + bit
+            if ni < nAna && phgNodes.Ana.Reach.[ni] then
+                word <- word ||| (1 <<< bit)
+            bit <- bit + 1
+        phg4WriteI64LE dest (off + wIdx * 8) word
+        wIdx <- wIdx + 1
+    off <- off + phg4Align8 (wc * 8)
+
+    // 11. RangeValid bitset (wc * 8 bytes)
+    wIdx <- 0
+    while wIdx < wc do
+        let mutable word = 0
+        let mutable bit = 0
+        while bit < 64 do
+            let ni = wIdx * 64 + bit
+            if ni < nAna && phgNodes.Ana.RValid.[ni] then
+                word <- word ||| (1 <<< bit)
+            bit <- bit + 1
+        phg4WriteI64LE dest (off + wIdx * 8) word
+        wIdx <- wIdx + 1
+    off <- off + phg4Align8 (wc * 8)
+
+    // 12. IntrinsicTag (n * 2, zeroed)
+    off <- off + phg4Align8 (n * 2)
+
+    // 13. StringPoolId (n * 4, -1)
+    i <- 0
+    while i < n do
+        phg4WriteI32LE dest (off + i * 4) (-1)
+        i <- i + 1
+    off <- off + phg4Align8 (n * 4)
+
+    // 14. NumericMeet (n * 4, zeroed)
+    off <- off + phg4Align8 (n * 4)
+
+    // 15. Edges (ec * 16 bytes)
+    let ecSafe = if ec <= 0 then 0 elif ec <= phgEdges.Cro.Length then ec else phgEdges.Cro.Length
+    i <- 0
+    while i < ecSafe do
+        invariant (0 <= i && i <= ecSafe)
+        decreases (ecSafe - i)
+        let bo = off + i * 16
+        phg4WriteI32LE dest bo phgEdges.Cro.[i].Idx
+        phg4WriteI32LE dest (bo + 4) phgEdges.Target.[i].Idx
+        phg4WriteI32LE dest (bo + 8) phgEdges.SrcStart.[i].Idx
+        phg4WriteI32LE dest (bo + 12) phgEdges.SrcCount.[i].Idx
+        i <- i + 1
+    off <- off + ec * 16
+
+    // 16..20. TypeKinds / Data0 / Data1 / LayoutSizes / LayoutAligns (tc = 0, lt = 0)
+    // 21. StringPoolBytes (sb bytes)
+    i <- 0
+    while i < sb do
+        dest.[off + i] <- strBuf.[i] &&& 255
+        i <- i + 1
+    off <- off + phg4Align8 sb
+
+    // 22..31. ClosureLayouts .. CollectionOps (all 0 counts)
+    // 32. Obligations (obc * 32 bytes: Lo(8), Hi(8), Id(4), Site(4), KindStatus(4), Aux(4))
+    let obcSafe = if obc <= 0 then 0 elif obc <= phgObs.Site.Length then obc else phgObs.Site.Length
+    i <- 0
+    while i < obcSafe do
+        invariant (0 <= i && i <= obcSafe)
+        decreases (obcSafe - i)
+        let bo = off + i * 32
+        phg4WriteI64LE dest bo phgObs.Lo.[i]
+        phg4WriteI64LE dest (bo + 8) phgObs.Hi.[i]
+        phg4WriteI32LE dest (bo + 16) i
+        phg4WriteI32LE dest (bo + 20) phgObs.Site.[i].Idx
+        let ks = ((int phgObs.Kind.[i]) &&& 255) ||| (((int phgObs.Status.[i]) &&& 255) <<< 8)
+        phg4WriteI32LE dest (bo + 24) ks
+        phg4WriteI32LE dest (bo + 28) phgObs.Aux.[i].Idx
+        i <- i + 1
+    off <- off + phg4Align8 (obc * 32)
+
+    // 33. Contracts (ctc * 24 bytes: Owner(4), Clause(4), Pred(4), Else(4), KindStatusFlags(4), Aux(4))
+    let ctcSafe = if ctc <= 0 then 0 elif ctc <= phgCts.Owner.Length then ctc else phgCts.Owner.Length
+    i <- 0
+    while i < ctcSafe do
+        invariant (0 <= i && i <= ctcSafe)
+        decreases (ctcSafe - i)
+        let bo = off + i * 24
+        phg4WriteI32LE dest bo phgCts.Owner.[i].Idx
+        phg4WriteI32LE dest (bo + 4) phgCts.Clause.[i].Idx
+        phg4WriteI32LE dest (bo + 8) phgCts.Pred.[i].Idx
+        phg4WriteI32LE dest (bo + 12) phgCts.Else.[i].Idx
+        phg4WriteI32LE dest (bo + 16) phgCts.Packed.[i].Idx
+        phg4WriteI32LE dest (bo + 20) phgCts.Aux.[i].Idx
+        i <- i + 1
+    off <- off + phg4Align8 (ctc * 24)
+
+    // Compute FNV-1a 64-bit checksum over payload [96 .. total)
+    let checksum = phg4Fnv1a64 dest FPHG4_HEADER_BYTES (total - FPHG4_HEADER_BYTES)
+    let hasCs = if phgHdr.[(phgHdrSlot PhgHdrSlot.HasClosedSets)] <> 0 then (int Fphg4Flag.ClosedSets) else 0
+    let featureFlags = (if ctc > 0 then (int Fphg4Flag.Contracts) else 0) ||| hasCs
+
+    // Write 96-byte FPHGIDX4 header ("FPHGIDX4")
+    dest.[0] <- 70  // 'F'
+    dest.[1] <- 80  // 'P'
+    dest.[2] <- 72  // 'H'
+    dest.[3] <- 71  // 'G'
+    dest.[4] <- 73  // 'I'
+    dest.[5] <- 68  // 'D'
+    dest.[6] <- 88  // 'X'
+    dest.[7] <- 52  // '4'
+    phg4WriteI64LE dest 8 phgHdr.[(phgHdrSlot PhgHdrSlot.RevId)]
+    phg4WriteI64LE dest 16 phgHdr.[(phgHdrSlot PhgHdrSlot.Fp)]
+    phg4WriteI32LE dest 24 n
+    phg4WriteI32LE dest 28 n
+    phg4WriteI32LE dest 32 ec
+    phg4WriteI32LE dest 36 0
+    phg4WriteI32LE dest 40 0
+    phg4WriteI32LE dest 44 sb
+    phg4WriteI32LE dest 48 0
+    phg4WriteI32LE dest 52 total
+    phg4WriteI64LE dest 56 checksum
+    phg4WriteI32LE dest 64 0
+    phg4WriteI32LE dest 68 0
+    phg4WriteI32LE dest 72 0
+    phg4WriteI32LE dest 76 0
+    phg4WriteI32LE dest 80 0
+    phg4WriteI32LE dest 84 obc
+    phg4WriteI32LE dest 88 ctc
+    phg4WriteU16LE dest 92 FPHG4_SCHEMA_VER
+    phg4WriteU16LE dest 94 featureFlags
+    total
+
+/// Zero-copy verification of an FPHGIDX4 binary image (magic, schema version, bounds, fingerprint, FNV-1a checksum).
+/// Returns 1 on valid match, 0 otherwise.
+let verifyFphgIdx4 (data: int array) (dataLen: int) (expectedFp: int) : int =
+    if dataLen < FPHG4_HEADER_BYTES || dataLen > data.Length then 0
+    elif data.[0] <> 70 || data.[1] <> 80 || data.[2] <> 72 || data.[3] <> 71 ||
+         data.[4] <> 73 || data.[5] <> 68 || data.[6] <> 88 || data.[7] <> 52 then 0
+    else
+        let fp = phg4ReadI64LE data 16
+        let total = phg4ReadI32LE data 52
+        let checksum = phg4ReadI64LE data 56
+        let schemaVer = phg4ReadU16LE data 92
+        if schemaVer > FPHG4_SCHEMA_VER then 0
+        elif total < FPHG4_HEADER_BYTES || total > dataLen then 0
+        elif expectedFp <> 0 && fp <> expectedFp then 0
+        else
+            let actual = phg4Fnv1a64 data FPHG4_HEADER_BYTES (total - FPHG4_HEADER_BYTES)
+            if actual = checksum then 1 else 0
+
+/// Symmetric FPHGIDX4 Schema v2 decoder: verifies integrity and restores header counts, obligations, and contracts.
+/// Returns 1 on valid decode, 0 on any magic/version/checksum/bounds failure (fail-closed).
+let decodeFphgIdx4 (data: int array) (dataLen: int) (expectedFp: int) (phgHdr: int array) (phgObs: PhgObsSoA) (phgCts: PhgCtsSoA) : int =
+    require (phgHdr.Length >= 32)
+    if verifyFphgIdx4 data dataLen expectedFp = 0 then 0
+    else
+        let revId = phg4ReadI64LE data 8
+        let fp = phg4ReadI64LE data 16
+        let n = phg4ReadI32LE data 24
+        let ec = phg4ReadI32LE data 32
+        let sb = phg4ReadI32LE data 44
+        let total = phg4ReadI32LE data 52
+        let obc = phg4ReadI32LE data 84
+        let ctc = phg4ReadI32LE data 88
+        if n < 0 || ec < 0 || sb < 0 || obc < 0 || ctc < 0 || obc > phgObs.Site.Length || ctc > phgCts.Owner.Length then 0
+        else
+            let wc = (n + 63) / 64
+            let mutable off = FPHG4_HEADER_BYTES
+            off <- off + phg4Align8 n          // 1. NodeKind
+            off <- off + phg4Align8 (n * 4)    // 2. Parent
+            off <- off + phg4Align8 (n * 4)    // 3. ScopeOwner
+            off <- off + phg4Align8 (n * 4)    // 4. RefTarget
+            off <- off + phg4Align8 (n * 4)    // 5. NodeType
+            off <- off + phg4Align8 n          // 6. EscapeClass
+            off <- off + phg4Align8 n          // 7. DemandClass
+            off <- off + phg4Align8 n          // 8. Placement
+            off <- off + phg4Align8 (n * 4)    // 9. SsaVersion
+            off <- off + phg4Align8 (wc * 8)   // 10. Reachable
+            off <- off + phg4Align8 (wc * 8)   // 11. RangeValid
+            off <- off + phg4Align8 (n * 2)    // 12. IntrinsicTag
+            off <- off + phg4Align8 (n * 4)    // 13. StringPoolId
+            off <- off + phg4Align8 (n * 4)    // 14. NumericMeet
+            off <- off + ec * 16               // 15. Edges
+            off <- off + phg4Align8 sb         // 21. StringPoolBytes
+            let obsBytes = phg4Align8 (obc * 32)
+            let ctsBytes = phg4Align8 (ctc * 24)
+            if off < FPHG4_HEADER_BYTES || off + obsBytes + ctsBytes > total || off + obsBytes + ctsBytes > data.Length then 0
+            else
+                let mutable i = 0
+                while i < obc do
+                    invariant (0 <= i && i <= obc)
+                    decreases (obc - i)
+                    let bo = off + i * 32
+                    let lo = phg4ReadI64LE data bo
+                    let hi = phg4ReadI64LE data (bo + 8)
+                    let site = phg4ReadI32LE data (bo + 20)
+                    let ks = phg4ReadI32LE data (bo + 24)
+                    let aux = phg4ReadI32LE data (bo + 28)
+                    phgObs.Site.[i] <- nodeIndex site
+                    phgObs.Kind.[i] <- toObligationKind (ks &&& 255)
+                    phgObs.Status.[i] <- toObligationStatus ((ks >>> 8) &&& 255)
+                    phgObs.Lo.[i] <- lo
+                    phgObs.Hi.[i] <- hi
+                    phgObs.Aux.[i] <- nodeIndex aux
+                    i <- i + 1
+                off <- off + obsBytes
+                i <- 0
+                while i < ctc do
+                    invariant (0 <= i && i <= ctc)
+                    decreases (ctc - i)
+                    let bo = off + i * 24
+                    phgCts.Owner.[i] <- nodeIndex (phg4ReadI32LE data bo)
+                    phgCts.Clause.[i] <- nodeIndex (phg4ReadI32LE data (bo + 4))
+                    phgCts.Pred.[i] <- nodeIndex (phg4ReadI32LE data (bo + 8))
+                    phgCts.Else.[i] <- nodeIndex (phg4ReadI32LE data (bo + 12))
+                    phgCts.Packed.[i] <- nodeIndex (phg4ReadI32LE data (bo + 16))
+                    phgCts.Aux.[i] <- nodeIndex (phg4ReadI32LE data (bo + 20))
+                    i <- i + 1
+                let featureFlags = phg4ReadU16LE data 94
+                phgHdr.[(phgHdrSlot PhgHdrSlot.RevId)] <- revId
+                phgHdr.[(phgHdrSlot PhgHdrSlot.Fp)] <- fp
+                phgHdr.[(phgHdrSlot PhgHdrSlot.NodeCnt)] <- n
+                phgHdr.[(phgHdrSlot PhgHdrSlot.EdgeCnt)] <- ec
+                phgHdr.[(phgHdrSlot PhgHdrSlot.StrBytes)] <- sb
+                phgHdr.[(phgHdrSlot PhgHdrSlot.ObCnt)] <- obc
+                phgHdr.[(phgHdrSlot PhgHdrSlot.CtCnt)] <- ctc
+                phgHdr.[(phgHdrSlot PhgHdrSlot.HasContracts)] <- if ctc > 0 then 1 else 0
+                phgHdr.[(phgHdrSlot PhgHdrSlot.HasClosedSets)] <- if (featureFlags &&& (int Fphg4Flag.ClosedSets)) <> 0 then 1 else 0
+                phgRecountObligations phgHdr phgObs
+                1
+
+// Compile-time layout sanity check (zero runtime MLIR ops).
+prove (FPHG4_HEADER_BYTES = 96 && CT_STRIDE = 6 && PN_STRIDE = 12 && THM_STRIDE = 8 && THM_CAP = 4096)
