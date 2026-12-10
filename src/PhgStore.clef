@@ -1524,5 +1524,21 @@ let phgThmInsert (phgHdr: int array) (soa: PhgTheoremSoA) (thmId: int) (premiseF
 let phgSetT4Flag (phgHdr: int array) (flag: int) : unit =
     phgHdr.[(phgHdrSlot PhgHdrSlot.T4Flags)] <- phgHdr.[(phgHdrSlot PhgHdrSlot.T4Flags)] ||| flag
 
+/// Returns `true` iff `ty` is an interned generic array type (`ArrBase .. ArrMax`).
+let isGenericArrTy (ty: int) : bool =
+    ty >= (int TypeRange.ArrBase) && ty <= (int TypeRangeMax.ArrMax)
+
+/// Resolve the element `PrimType` / `TypeRange` ID of an array type (`int array`, `string array`, `byte array`, or `'T array`).
+/// Returns `PrimType.Unknown` for non-array types or out-of-range slots.
+let arrElemTy (ty: int) (sym: SymStore) : int =
+    if ty = (int PrimType.IntArr) || ty = (int PrimType.OctetArr) then (int PrimType.Int)
+    elif ty = (int PrimType.StrArr) then (int PrimType.Str)
+    elif ty >= (int TypeRange.ArrBase) && ty <= (int TypeRangeMax.ArrMax) then
+        let idx = ty - (int TypeRange.ArrBase)
+        if idx >= 0 && idx < SYM_ARR_CAP && (symSlot SymRegion.ArrBase) + idx < sym.Raw.Length then
+            sym.Raw.[(symSlot SymRegion.ArrBase) + idx]
+        else (int PrimType.Unknown)
+    else (int PrimType.Unknown)
+
 // Compile-time layout sanity check (zero runtime MLIR ops).
 prove (FPHG4_HEADER_BYTES = 96 && CT_STRIDE = 6 && PN_STRIDE = 12 && THM_STRIDE = 8 && THM_CAP = 4096)
