@@ -121,6 +121,8 @@ type SymRegion =
     | OpenSnapPoolBase = 625600
     | ModOuterOpenSnapBase = 641984
     | FnOpenSnapBase = 643348
+    | CeExtendsCnt = 647500
+    | CeExtendsBase = 647504
 
 let symSlot (r: SymRegion) : int =
     require (int r >= 0 && int r < SYM_CAP)
@@ -139,6 +141,7 @@ let [<Literal>] SYM_HASH_MOD_MASK = 1023
 let [<Literal>] OPEN_MOD_CAP = 32
 let [<Literal>] OPEN_SNAP_CAP = 1024
 let [<Literal>] OPEN_SNAP_POOL_CAP = 16384
+let [<Literal>] SYM_CE_EXTENDS_CAP = 512
 
 prove sym_enum_mod_hash_regions_disjoint =
     ensure ((int SymRegion.PhgRootIdBase) + 32768 < (int SymRegion.HashEnumBase)
@@ -151,7 +154,9 @@ prove sym_enum_mod_hash_regions_disjoint =
             && (int SymRegion.OpenSnapMetaBase) + OPEN_SNAP_CAP * 2 <= (int SymRegion.OpenSnapPoolBase)
             && (int SymRegion.OpenSnapPoolBase) + OPEN_SNAP_POOL_CAP <= (int SymRegion.ModOuterOpenSnapBase)
             && (int SymRegion.ModOuterOpenSnapBase) + 1364 <= (int SymRegion.FnOpenSnapBase)
-            && (int SymRegion.FnOpenSnapBase) + 4096 < SYM_CAP)
+            && (int SymRegion.FnOpenSnapBase) + 4096 <= (int SymRegion.CeExtendsCnt)
+            && (int SymRegion.CeExtendsCnt) + 4 <= (int SymRegion.CeExtendsBase)
+            && (int SymRegion.CeExtendsBase) + SYM_CE_EXTENDS_CAP * 2 < SYM_CAP)
 // Structured diagnostics table inside `sym` (stride 4: off, len, codeId, aux; cap 256 -> 340000..341023)
 let [<Literal>] SYM_DIAG_CAP = 256
 // Units-of-Measure & Dimension Vector tables inside `sym`

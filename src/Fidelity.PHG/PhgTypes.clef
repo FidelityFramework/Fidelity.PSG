@@ -396,6 +396,7 @@ type LocKind =
     | SeqAlias = 5
     | UnannotatedParam = 6
     | LocalErased = 7
+    | PolyPhantomLet = 8
 
 type LocSlotBit =
     | ProveLet = 536870912
@@ -754,7 +755,7 @@ let toLastDiagKind (raw: int) : LastDiagKind =
     else LastDiagKind.None
 
 let toLocKind (raw: int) : LocKind =
-    if raw >= 0 && raw <= 7 then enum<LocKind>(raw)
+    if raw >= 0 && raw <= 8 then enum<LocKind>(raw)
     else LocKind.Normal
 
 let toDocItemKind (raw: int) : DocItemKind =
@@ -1358,6 +1359,7 @@ type CallKind =
     | PromiseResolve = 96
     | CeAsyncAll = 97
     | FmtChar = 98
+    | Id = 99
     | SimdMatchEq16 = 99
     | SimdMatchEq32 = 100
     | ViewOfArray = 101
