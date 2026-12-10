@@ -113,6 +113,14 @@ type SymRegion =
     | PhgRootIdBase = 579004
     | HashEnumBase = 620000
     | HashModBase = 622000
+    | OpenModCnt = 623500
+    | OpenModBase = 623504
+    | OpenSnapPoolCnt = 623540
+    | OpenSnapMetaCnt = 623544
+    | OpenSnapMetaBase = 623548
+    | OpenSnapPoolBase = 625600
+    | ModOuterOpenSnapBase = 641984
+    | FnOpenSnapBase = 643348
 
 let symSlot (r: SymRegion) : int =
     require (int r >= 0 && int r < SYM_CAP)
@@ -128,11 +136,22 @@ let [<Literal>] SYM_HASH_DU_MASK = 4095
 let [<Literal>] SYM_HASH_CASE_MASK = 8191
 let [<Literal>] SYM_HASH_ENUM_MASK = 1023
 let [<Literal>] SYM_HASH_MOD_MASK = 1023
+let [<Literal>] OPEN_MOD_CAP = 32
+let [<Literal>] OPEN_SNAP_CAP = 1024
+let [<Literal>] OPEN_SNAP_POOL_CAP = 16384
 
 prove sym_enum_mod_hash_regions_disjoint =
     ensure ((int SymRegion.PhgRootIdBase) + 32768 < (int SymRegion.HashEnumBase)
             && (int SymRegion.HashEnumBase) + SYM_HASH_ENUM_MASK + 1 < (int SymRegion.HashModBase)
-            && (int SymRegion.HashModBase) + SYM_HASH_MOD_MASK + 1 < SYM_CAP)
+            && (int SymRegion.HashModBase) + SYM_HASH_MOD_MASK + 1 <= (int SymRegion.OpenModCnt)
+            && (int SymRegion.OpenModCnt) + 4 <= (int SymRegion.OpenModBase)
+            && (int SymRegion.OpenModBase) + OPEN_MOD_CAP <= (int SymRegion.OpenSnapPoolCnt)
+            && (int SymRegion.OpenSnapPoolCnt) + 4 <= (int SymRegion.OpenSnapMetaCnt)
+            && (int SymRegion.OpenSnapMetaCnt) + 4 <= (int SymRegion.OpenSnapMetaBase)
+            && (int SymRegion.OpenSnapMetaBase) + OPEN_SNAP_CAP * 2 <= (int SymRegion.OpenSnapPoolBase)
+            && (int SymRegion.OpenSnapPoolBase) + OPEN_SNAP_POOL_CAP <= (int SymRegion.ModOuterOpenSnapBase)
+            && (int SymRegion.ModOuterOpenSnapBase) + 1364 <= (int SymRegion.FnOpenSnapBase)
+            && (int SymRegion.FnOpenSnapBase) + 4096 < SYM_CAP)
 // Structured diagnostics table inside `sym` (stride 4: off, len, codeId, aux; cap 256 -> 340000..341023)
 let [<Literal>] SYM_DIAG_CAP = 256
 // Units-of-Measure & Dimension Vector tables inside `sym`
