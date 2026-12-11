@@ -1694,6 +1694,17 @@ type CallKind =
     | DContStep = 165
     | DContClone = 166
     | DContAbort = 167
+    // Live multi-actor runtime and Incremental cutoff intrinsics (168..176): typed in place by ExprChecker and
+    // lowered onto the prelude `ActorRuntime` / `IncrementalRuntime` modules before Baker reaches Alex.
+    | ActorRunSystem = 168
+    | ProsperoCurrentToken = 169
+    | ProsperoSuperviseFault = 170
+    | IncrementalVar = 171
+    | IncrementalSet = 172
+    | IncrementalMap1 = 173
+    | IncrementalMap2 = 174
+    | IncrementalStabilize = 175
+    | IncrementalRead = 176
 
 type AtomicOrder =
     | Relaxed = 0
@@ -1703,7 +1714,7 @@ type AtomicOrder =
     | SeqCst = 4
 
 let toCallKind (raw: int) : CallKind =
-    if raw >= 0 && raw <= 167 then enum<CallKind>(raw)
+    if raw >= 0 && raw <= 176 then enum<CallKind>(raw)
     else CallKind.User
 // RFC 0005/0007 View, Owned Array Slice, Built-in List & Arena call kinds (disjoint 101..121)
 
@@ -1727,6 +1738,16 @@ prove ck_simd_promise_disjoint =
         && (int CallKind.DContStep) = 165
         && (int CallKind.DContClone) = 166
         && (int CallKind.DContAbort) = 167
+        && (int CallKind.ActorRunSystem) = 168
+        && (int CallKind.ProsperoCurrentToken) = 169
+        && (int CallKind.ProsperoSuperviseFault) = 170
+        && (int CallKind.IncrementalVar) = 171
+        && (int CallKind.IncrementalSet) = 172
+        && (int CallKind.IncrementalMap1) = 173
+        && (int CallKind.IncrementalMap2) = 174
+        && (int CallKind.IncrementalStabilize) = 175
+        && (int CallKind.IncrementalRead) = 176
+        && (int CallKind.ActorRunSystem) > (int CallKind.DContAbort)
         && (int CallKind.DContCreate) > (int CallKind.IncrementalWithCutoff)
         && (int CallKind.AtomicLoad) > (int CallKind.Id)
         && (int CallKind.ActorSelf) > (int CallKind.FnPtrOfFunction)

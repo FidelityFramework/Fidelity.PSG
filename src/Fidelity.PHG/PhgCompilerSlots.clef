@@ -139,6 +139,12 @@ type SymRegion =
     | FnBase = 663552
     | HashFnBase = 794624
     | DimBase = 827392
+    // Live actor lowering: pristine (unchecked) copies of behaviors split at `postAndReply*` cuts, as
+    // `[nameTok, declNode, pristine]` triples (`SYM_LIVE_CAP` of them), their count, and the cached
+    // live-program flag (0 = unknown, 1 = no `Actor.runSystem`, 2 = live).
+    | LiveBodyBase = 843776
+    | LiveBodyCnt = 843997
+    | LiveFlag = 843998
 
 let symSlot (r: SymRegion) : int =
     require (int r >= 0 && int r < SYM_CAP)
@@ -174,13 +180,17 @@ prove sym_enum_mod_hash_regions_disjoint =
             && (int SymRegion.CeExtendsCnt) + 4 <= (int SymRegion.CeExtendsBase)
             && (int SymRegion.CeExtendsBase) + SYM_CE_EXTENDS_CAP * 2 <= (int SymRegion.FnBase)
             && (int SymRegion.HashFnBase) + SYM_HASH_FN_MASK + 1 <= (int SymRegion.DimBase)
-            && (int SymRegion.DimBase) + SYM_DIM_CAP * SYM_DIM_STRIDE < SYM_CAP)
+            && (int SymRegion.DimBase) + SYM_DIM_CAP * SYM_DIM_STRIDE <= (int SymRegion.LiveBodyBase)
+            && (int SymRegion.LiveBodyBase) + SYM_LIVE_CAP * 3 <= (int SymRegion.LiveBodyCnt)
+            && (int SymRegion.LiveBodyCnt) < (int SymRegion.LiveFlag) && (int SymRegion.LiveFlag) < SYM_CAP)
 // Structured diagnostics table inside `sym` (stride 4: off, len, codeId, aux; cap 256 -> 340000..341023)
 let literal SYM_DIAG_CAP = 256
 // Units-of-Measure & Dimension Vector tables inside `sym`
 let literal SYM_MEAS_CAP = 128
 let literal SYM_DIM_CAP = 256
 let literal SYM_DIM_STRIDE = 64
+// Pristine behaviors recorded for live actor lowering (triples at `SymRegion.LiveBodyBase`).
+let literal SYM_LIVE_CAP = 72
 // Foreign JsRef<'T> and generic typed array interning tables inside `sym`
 let literal SYM_JSREF_CAP = 512
 let literal SYM_ARR_CAP = 512
