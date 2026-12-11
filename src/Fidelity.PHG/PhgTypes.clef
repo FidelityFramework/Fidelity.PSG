@@ -259,6 +259,14 @@ type DiagKind =
     | AsymmetricPackedMutation = 113
     | StaticBasisCardExceeded = 114
     | IncompatibleBasisTensorDim = 115
+    | AxisMismatch = 116
+    | DuplicateBareAxis = 117
+    | ImplicitBroadcastDisallowed = 118
+    | AxisExtentProofFailed = 119
+    | NonlinearAxisReshape = 120
+    | InvalidHardwareAxisPin = 121
+    | ImplicitLayoutCopyDisallowed = 122
+    | BareWireAxisStrideMismatch = 123
 
 type AbiRetKind =
     | None = 0
@@ -277,7 +285,7 @@ type ProofOutcome =
     | Refuted = 2
 
 let toDiagKind (raw: int) : DiagKind =
-    if raw >= 0 && raw <= 115 then enum<DiagKind>(raw)
+    if raw >= 0 && raw <= 123 then enum<DiagKind>(raw)
     else DiagKind.Unknown
 
 // Pure-NTU unboxed closed-set, CE specificity, parser, signature, and generic-type enums
@@ -1242,6 +1250,7 @@ type TyparSort =
     | Measure = 2
     | Basis = 3
     | Frame = 4
+    | Axis = 5
 
 // Settled PHG/IR node kinds (stride 8: kind, a, b, c, d, e, ty, aux)
 type NodeKind =
@@ -1336,6 +1345,9 @@ type NodeKind =
     | DeclBasis = 119
     | DeclFrame = 120
     | DeclAlgebra = 121
+    | DeclAxis = 122
+    | TyAxisList = 123
+    | TyAxisSlot = 124
     | SigElem = 40
     | TyNamed = 41
     | TyArr = 42
@@ -1354,7 +1366,7 @@ type NodeKind =
     | PatQual = 58
 
 let toNodeKind (raw: int) : NodeKind =
-    if raw >= 1 && raw <= 121 then enum<NodeKind>(raw)
+    if raw >= 1 && raw <= 124 then enum<NodeKind>(raw)
     else NodeKind.None
 
 prove phg_rfc0011_enum_values =
@@ -1387,6 +1399,20 @@ prove phg_rfc0013_enum_values =
             && int DiagKind.AsymmetricPackedMutation = 113
             && int DiagKind.StaticBasisCardExceeded = 114
             && int DiagKind.IncompatibleBasisTensorDim = 115)
+
+prove phg_rfc0014_enum_values =
+    ensure (int NodeKind.DeclAxis = 122
+            && int NodeKind.TyAxisList = 123
+            && int NodeKind.TyAxisSlot = 124
+            && int TyparSort.Axis = 5
+            && int DiagKind.AxisMismatch = 116
+            && int DiagKind.DuplicateBareAxis = 117
+            && int DiagKind.ImplicitBroadcastDisallowed = 118
+            && int DiagKind.AxisExtentProofFailed = 119
+            && int DiagKind.NonlinearAxisReshape = 120
+            && int DiagKind.InvalidHardwareAxisPin = 121
+            && int DiagKind.ImplicitLayoutCopyDisallowed = 122
+            && int DiagKind.BareWireAxisStrideMismatch = 123)
 
 prove phg_rfc0006_phase2_node_kinds =
     ensure (int NodeKind.DeclRequireLet = 111 && int NodeKind.DeclProveLet = 112 &&
