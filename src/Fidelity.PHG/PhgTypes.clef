@@ -268,6 +268,7 @@ type DiagKind =
     | ImplicitLayoutCopyDisallowed = 122
     | BareWireAxisStrideMismatch = 123
     | LinearInverseMultiplicity = 124
+    | ReservedRuntimeExtern = 125
 
 type AbiRetKind =
     | None = 0
@@ -279,6 +280,10 @@ type AbiRetKind =
     | U16 = 6
     | I16 = 7
     | U32 = 8
+    | NullTerminated = 9
+    | LenParam = 10
+    | MmapLenParam = 11
+    | BytesLenParam = 12
 
 type ProofOutcome =
     | Unsettled = 0
@@ -286,7 +291,7 @@ type ProofOutcome =
     | Refuted = 2
 
 let toDiagKind (raw: int) : DiagKind =
-    if raw >= 0 && raw <= 124 then enum<DiagKind>(raw)
+    if raw >= 0 && raw <= 125 then enum<DiagKind>(raw)
     else DiagKind.Unknown
 
 // Pure-NTU unboxed closed-set, CE specificity, parser, signature, and generic-type enums
@@ -533,6 +538,9 @@ type MlirFlagSlot =
     | CompArrTy = 13
     | UseBoxI16Ref = 14
     | UseBoxI32Ref = 15
+    | UseAtomicsMask = 16
+    | UseFfiViewMask = 17
+    | UseFnPtr = 18
 
 type TcFlagSlot =
     | InEnsure = 0
@@ -731,6 +739,27 @@ type FnFlag =
     | LocalErased = 274877906944
     | CoreIntrinsic = 549755813888
     | CoreAttribute = 1099511627776
+
+/// Extract 4-bit `AbiRetKind` (`bits 8..11`) from `FnFlag` word (disjoint from `GradeZero..JsGlobal` at bits `12..15`).
+let externRetAbiOf (flags: int) : int = (flags >>> 8) &&& 15
+
+/// Extract 4-bit `Ret*LenParam` parameter index (`0..15`, stored in `bits 41..44`) from `FnFlag` word.
+let externRetLenParamOf (flags: int) : int = (flags >>> 41) &&& 15
+
+/// Pack 4-bit `Ret*LenParam` parameter index (`0..15`) into `bits 41..44` of `FnFlag` word.
+let packExternRetLenParam (idx: int) : int = (idx &&& 15) <<< 41
+
+prove phg_contract_fnflag_retabi_disjoint =
+    ensure (
+        ((15 <<< 8) &&& (int FnFlag.Extern)) = 0 &&
+        ((15 <<< 8) &&& (int FnFlag.ReadOnly)) = 0 &&
+        ((15 <<< 8) &&& (int FnFlag.GradeZero)) = 0 &&
+        ((15 <<< 8) &&& (int FnFlag.JsExtern)) = 0 &&
+        ((15 <<< 8) &&& (int FnFlag.JsGlobal)) = 0 &&
+        ((15 <<< 41) &&& (int FnFlag.CoreAttribute)) = 0 &&
+        ((15 <<< 41) &&& (4095 <<< 16)) = 0 &&
+        ((15 <<< 8) &&& (15 <<< 41)) = 0
+    )
 
 let hasAnyForeignFnFlag (flags: int) : bool =
     (flags &&& ((int FnFlag.Extern) ||| (int FnFlag.JsExtern) ||| (int FnFlag.JsAsync) ||| (int FnFlag.JsHostClass))) <> 0
@@ -1555,9 +1584,24 @@ type CallKind =
     | ArenaRemaining = 119
     | ArenaReset = 120
     | Id = 121
+    | AtomicLoad = 122
+    | AtomicStore = 123
+    | AtomicFetchAdd = 124
+    | AtomicExchange = 125
+    | AtomicFence = 126
+    | AtomicLoadAt = 127
+    | AtomicStoreAt = 128
+    | FnPtrOfFunction = 129
+
+type AtomicOrder =
+    | Relaxed = 0
+    | Acquire = 1
+    | Release = 2
+    | AcquireRelease = 3
+    | SeqCst = 4
 
 let toCallKind (raw: int) : CallKind =
-    if raw >= 0 && raw <= 121 then enum<CallKind>(raw)
+    if raw >= 0 && raw <= 129 then enum<CallKind>(raw)
     else CallKind.User
 // RFC 0005/0007 View, Owned Array Slice, Built-in List & Arena call kinds (disjoint 101..121)
 

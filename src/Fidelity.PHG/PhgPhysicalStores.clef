@@ -235,15 +235,23 @@ let fnptrInnerTy (sym: SymStore) (t: int) : int =
         if idx >= 0 && idx < SYM_FNPTR_CAP && (symSlot SymRegion.FnPtrBase) + idx < sym.Raw.Length then sym.Raw.[(symSlot SymRegion.FnPtrBase) + idx] else (int PrimType.Unknown)
     else (int PrimType.Unknown)
 
-/// True iff `t` is `Option<CHandle<'T>>` or `Option<FnPtr<'F>>` (single-word nullable pointer at C FFI boundary: `0 <-> None`).
-let isNullableCHandleOptTy (sym: SymStore) (t: int) : bool =
-    if t >= (int TypeRange.OptBase) && t < (int TypeRange.ResBase) then
-        let idx = t - (int TypeRange.OptBase)
-        if idx >= 0 && (symSlot SymRegion.OptBase) + idx < sym.Raw.Length then
-            let et = sym.Raw.[(symSlot SymRegion.OptBase) + idx]
-            isCHandleTy et || isFnPtrTy et
+/// Aliases for `chandleInnerTy` / `fnptrInnerTy`.
+let chandleElemTy (sym: SymStore) (t: int) : int = chandleInnerTy sym t
+let fnPtrSigTy (sym: SymStore) (t: int) : int = fnptrInnerTy sym t
+
+/// True iff `t` is `Option<CHandle<'T>>` or `Option<FnPtr<'F>>`, represented with zero-overhead null-niche (`None = 0`, `Some h = h` as unboxed `i64`).
+let isNicheOptCHandleTy (sym: SymStore) (t: int) : bool =
+    let r = phgRepTy sym t
+    if r >= (int TypeRange.OptBase) && r < (int TypeRange.ResBase) then
+        let oi = r - (int TypeRange.OptBase)
+        if oi >= 0 && (symSlot SymRegion.OptBase) + oi < sym.Raw.Length then
+            let inner = phgRepTy sym sym.Raw.[(symSlot SymRegion.OptBase) + oi]
+            isCHandleTy inner || isFnPtrTy inner
         else false
     else false
+
+/// Alias preserving BUG-087 naming (`Option<CHandle<'T>>` / `Option<FnPtr<'F>>`).
+let isNullableCHandleOptTy (sym: SymStore) (t: int) : bool = isNicheOptCHandleTy sym t
 
 let builtinListElemTy (sym: SymStore) (t: int) : int =
     if t >= (int TypeRange.ListBase) && t <= (int TypeRangeMax.ListMax) then

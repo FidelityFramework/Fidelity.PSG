@@ -123,6 +123,7 @@ type SymRegion =
     | CHandleBase = 617104
     | FnPtrCnt = 618000
     | FnPtrBase = 618004
+    | FnPtrUsedBase = 618520
     | HashEnumBase = 620000
     | HashModBase = 622000
     | OpenModCnt = 623500
@@ -285,8 +286,8 @@ prove phg_ce_sym_tables_in_bounds =
     )
 
 let mlirFlagIdx (slot: MlirFlagSlot) : int =
-    require (int slot >= 0 && int slot < 16)
-    ensure fun r -> r >= int SymRegion.MlirFlags && r < int SymRegion.MlirFlags + 16
+    require (int slot >= 0 && int slot < 32)
+    ensure fun r -> r >= int SymRegion.MlirFlags && r < int SymRegion.MlirFlags + 32
     int SymRegion.MlirFlags + int slot
 
 let tcFlagIdx (slot: TcFlagSlot) : int =
@@ -361,7 +362,7 @@ let literal SYM_CS_ABLAW_STRIDE = 10
 prove phg_rfc0005_sym_tables_in_bounds =
     ensure (
         (int SymRegion.DocAttrBase) + SYM_DOC_ATTR_CAP * SYM_DOC_ATTR_STRIDE <= (int SymRegion.MlirFlags)
-        && (int SymRegion.MlirFlags) + 16 <= (int SymRegion.ViewCnt)
+        && (int SymRegion.MlirFlags) + 32 <= (int SymRegion.ViewCnt)
         && (int SymRegion.ViewBase) + SYM_VIEW_CAP <= (int SymRegion.RoViewCnt)
         && (int SymRegion.RoViewBase) + SYM_ROVIEW_CAP <= (int SymRegion.ListCnt)
         && (int SymRegion.ListBase) + SYM_LIST_CAP + 4 <= (int SymRegion.AbbrevCnt)
@@ -483,7 +484,8 @@ prove phg_rfc0008_sym_tables_in_bounds =
         && (int SymRegion.CHandleCnt) + 4 <= (int SymRegion.CHandleBase)
         && (int SymRegion.CHandleBase) + SYM_CHANDLE_CAP <= (int SymRegion.FnPtrCnt)
         && (int SymRegion.FnPtrCnt) + 4 <= (int SymRegion.FnPtrBase)
-        && (int SymRegion.FnPtrBase) + SYM_FNPTR_CAP <= (int SymRegion.HashEnumBase)
+        && (int SymRegion.FnPtrBase) + SYM_FNPTR_CAP <= (int SymRegion.FnPtrUsedBase)
+        && (int SymRegion.FnPtrUsedBase) + 16 <= (int SymRegion.HashEnumBase)
         && SYM_INREF_CAP <= (int TypeRangeMax.InRefMax) - (int TypeRange.InRefBase) + 1
         && SYM_OUTREF_CAP <= (int TypeRangeMax.OutRefMax) - (int TypeRange.OutRefBase) + 1
         && SYM_BYREF_CAP <= (int TypeRangeMax.ByRefMax) - (int TypeRange.ByRefBase) + 1
