@@ -5,11 +5,13 @@ open Fidelity.PHG.PhgTypes
 // Compiler Scratch-Region & Table Slot Bases/Caps (SymRegion, ProofKernel,
 // ContractChecker, CE & Closed-Set bounds + structural disjointness proves)
 // =========================================================================
-let literal SYM_CAP = 655360
+let literal SYM_CAP = 827392
+let literal SYM_FN_CAP = 16384
 
 type SymRegion =
     | ConstBase = 0
-    | FnBase = 8192
+    | ExternCtBase = 8192
+    | MutualGrpBase = 24576
     | LocBase = 40960
     | StrBase = 73728
     | RecBase = 139264
@@ -23,7 +25,6 @@ type SymRegion =
     | ModBase = 212992
     | SigElemBase = 221184
     | HashConstBase = 262144
-    | HashFnBase = 270336
     | HashStrBase = 286720
     | HashRecBase = 319488
     | HashDuBase = 323584
@@ -55,7 +56,6 @@ type SymRegion =
     | MonoFnCnt = 379000
     | MonoFnKeyBase = 379004
     | MonoFnMetaBase = 380040
-    | ExternCtBase = 390000
     | SigNodeBase = 395000
     | TcFlags = 398000
     | MatchPlanCnt = 398100
@@ -70,7 +70,6 @@ type SymRegion =
     | RfnCnt = 450000
     | RfnBase = 450004
     | MutualGrpCnt = 452096
-    | MutualGrpBase = 452100
     | CeModFlagsBase = 457000
     | CeOpCnt = 457600
     | CeOpBase = 457604
@@ -131,8 +130,10 @@ type SymRegion =
     | OpenSnapPoolBase = 625600
     | ModOuterOpenSnapBase = 641984
     | FnOpenSnapBase = 643348
-    | CeExtendsCnt = 647500
-    | CeExtendsBase = 647504
+    | CeExtendsCnt = 659788
+    | CeExtendsBase = 659792
+    | FnBase = 663552
+    | HashFnBase = 794624
 
 let symSlot (r: SymRegion) : int =
     require (int r >= 0 && int r < SYM_CAP)
@@ -141,7 +142,7 @@ let symSlot (r: SymRegion) : int =
 
 // Open-addressed FNV-1a O(1) hash tables inside `sym` (store `idx + 1`; 0 = empty!)
 let literal SYM_HASH_CONST_MASK = 8191
-let literal SYM_HASH_FN_MASK = 16383
+let literal SYM_HASH_FN_MASK = 32767
 let literal SYM_HASH_STR_MASK = 32767
 let literal SYM_HASH_REC_MASK = 4095
 let literal SYM_HASH_DU_MASK = 4095
@@ -164,9 +165,9 @@ prove sym_enum_mod_hash_regions_disjoint =
             && (int SymRegion.OpenSnapMetaBase) + OPEN_SNAP_CAP * 2 <= (int SymRegion.OpenSnapPoolBase)
             && (int SymRegion.OpenSnapPoolBase) + OPEN_SNAP_POOL_CAP <= (int SymRegion.ModOuterOpenSnapBase)
             && (int SymRegion.ModOuterOpenSnapBase) + 1364 <= (int SymRegion.FnOpenSnapBase)
-            && (int SymRegion.FnOpenSnapBase) + 4096 <= (int SymRegion.CeExtendsCnt)
+            && (int SymRegion.FnOpenSnapBase) + SYM_FN_CAP <= (int SymRegion.CeExtendsCnt)
             && (int SymRegion.CeExtendsCnt) + 4 <= (int SymRegion.CeExtendsBase)
-            && (int SymRegion.CeExtendsBase) + SYM_CE_EXTENDS_CAP * 2 < SYM_CAP)
+            && (int SymRegion.CeExtendsBase) + SYM_CE_EXTENDS_CAP * 2 <= (int SymRegion.FnBase))
 // Structured diagnostics table inside `sym` (stride 4: off, len, codeId, aux; cap 256 -> 340000..341023)
 let literal SYM_DIAG_CAP = 256
 // Units-of-Measure & Dimension Vector tables inside `sym`
@@ -210,7 +211,7 @@ let literal SYM_MONO_FN_CAP = 1024
 // Generic function template flag bit (bit 28: disjoint from bits 0..7 flags, 8..15 externRetAbi, 16..27 ownerTag)
 // Monomorphized concrete function tag bit in `sym.[fo + 7]` (bit 29: disjoint from lamId/cSymTok and lower 16-bit monoIdx)
 // Phase 1 ProofKernel contract tables inside `sym` (disjoint from SYM_MONO_FN_META_BASE..388231)
-// SYM_EXTERN_CT_BASE: indexed by fi (cap 4096), stores `clauseBlk + 1` (0 = none) for `[<FidelityExtern>] val` contracts
+// SYM_EXTERN_CT_BASE: indexed by fi (cap SYM_FN_CAP), stores `clauseBlk + 1` (0 = none) for `[<FidelityExtern>] val` contracts
 // SYM_SIG_NODE_BASE: indexed by sigElemIdx (cap 2048), stores `astNodeId + 1` (0 = none) for signature behavioral subtyping
 // SYM_TC_FLAGS: transient TypeChecker flags inside `sym` ([0]=inEnsure, [1]=inTraceTarget)
 // PHG MatchDispatch settled plan & LUT pools inside `sym` (disjoint from SYM_TC_FLAGS..398015; O(1) indexed from PN_SELW bits 28..43)
@@ -230,8 +231,8 @@ let literal SYM_DU_FLAGS_CAP = 512
 // SYM_RFN_BASE (stride 8): [0]=fnTyId, [1]=pNameTok0, [2]=pNameTok1, [3]=reqPredN, [4]=ensPredN, [5]=ensRetTok, [6]=rfnNode, [7]=flags
 let literal SYM_RFN_CAP = 256
 let literal SYM_RFN_STRIDE = 8
-// SYM_MUTUAL_GRP_BASE (cap 4096): parallel to SYM_FN_BASE (0 = standalone, >=1 = mutual `prove rec` group ID)
-let literal SYM_MUTUAL_GRP_CAP = 4096
+// SYM_MUTUAL_GRP_BASE (cap SYM_FN_CAP): parallel to SYM_FN_BASE (0 = standalone, >=1 = mutual `prove rec` group ID)
+let literal SYM_MUTUAL_GRP_CAP = 16384
 // User-Defined Computation Expression SoA Tables inside `sym` (disjoint, <= 524288)
 // SYM_CE_MOD_FLAGS_BASE (cap 512): bit0=Builder, bit1=FlatYield, bit2=Async, bit3=Seq, bit4=Extends, bit5=Extension, bit6=ImplicitYield, bit7=InterpHandler
 let literal SYM_CE_MOD_FLAGS_CAP = 512
@@ -256,7 +257,7 @@ let literal SYM_DOC_ATTR_STRIDE = 6
 
 prove phg_ce_sym_tables_in_bounds =
     ensure (
-        (int SymRegion.MutualGrpBase) + SYM_MUTUAL_GRP_CAP <= (int SymRegion.CeModFlagsBase)
+        (int SymRegion.MutualGrpCnt) < (int SymRegion.CeModFlagsBase)
         && (int SymRegion.CeModFlagsBase) + SYM_CE_MOD_FLAGS_CAP <= (int SymRegion.CeOpCnt)
         && (int SymRegion.CeOpBase) + SYM_CE_OP_CAP * SYM_CE_OP_STRIDE <= (int SymRegion.CeSeqCnt)
         && (int SymRegion.CeSeqBase) + SYM_CE_SEQ_CAP * SYM_CE_SEQ_STRIDE <= (int SymRegion.CeExtCnt)
@@ -288,9 +289,9 @@ let tcFlagIdx (slot: TcFlagSlot) : int =
     int SymRegion.TcFlags + int slot
 
 let symFnSlotOff (fi: int) (slot: FnSlot) : int =
-    require (fi >= 0 && fi < 4096 && int slot >= 0 && int slot <= 7)
-    ensure fun r -> r >= int SymRegion.FnBase && r < int SymRegion.LocBase && r = int SymRegion.FnBase + fi * 8 + int slot
-    int SymRegion.FnBase + fi * 8 + int slot
+    require (fi >= 0 && fi < SYM_FN_CAP && int slot >= 0 && int slot <= 7)
+    ensure fun r -> r >= int SymRegion.FnBase && r < int SymRegion.HashFnBase && r = int SymRegion.FnBase + int slot * SYM_FN_CAP + fi
+    int SymRegion.FnBase + int slot * SYM_FN_CAP + fi
 
 let symLocSlotOff (li: int) (slot: LocSlot) : int =
     require (li >= 0 && li < 5460 && int slot >= 0 && int slot <= 5)
@@ -318,7 +319,7 @@ prove phg_bav_enum_wire_tags =
             int FnFlag.GradeZero = 4096 && int FnFlag.JsExtern = 8192 && int FnFlag.JsTier0 = 16384 &&
             int FnFlag.JsGlobal = 32768 && int FnFlag.GenericTmpl = 268435456 &&
             int TypeRange.RecBase = 1000 && int TypeRange.ListBase = 14000 &&
-            int SymRegion.FnBase = 8192 && int SymRegion.LocBase = 40960 &&
+            int SymRegion.FnBase = 663552 && int SymRegion.LocBase = 40960 &&
             int SymRegion.TcFlags = 398000 && int SymRegion.MlirFlags = 477500)
 
 // RFC 0005 Contiguous Array/View/List sym-table metadata (disjoint in 477500..481999, strictly < SYM_ABBREV_CNT = 482000)
@@ -369,7 +370,7 @@ prove phg_cs_sym_tables_in_bounds =
             (int SymRegion.AbbrevOwnerBase) + SYM_ABBREV_CAP <= (int SymRegion.CsCurScope) &&
             (int SymRegion.CsCurScope) + 4 <= 524288)
 prove phg_phase1_sym_tables_in_bounds =
-    ensure ((int SymRegion.MonoFnMetaBase) + SYM_MONO_FN_CAP * 8 <= (int SymRegion.ExternCtBase) && (int SymRegion.ExternCtBase) + 4096 <= (int SymRegion.SigNodeBase) && (int SymRegion.SigNodeBase) + 2048 <= (int SymRegion.TcFlags) && (int SymRegion.TcFlags) + 16 <= (int SymRegion.MatchPlanCnt) && (int SymRegion.MatchPlanBase) + SYM_MATCH_PLAN_CAP * MP_STRIDE <= (int SymRegion.MatchLutCnt) && (int SymRegion.MatchLutBase) + SYM_MATCH_LUT_CAP <= (int SymRegion.EnumCnt) && (int SymRegion.EnumBase) + SYM_ENUM_CAP * SYM_ENUM_STRIDE <= (int SymRegion.EnumCaseCnt) && (int SymRegion.EnumCaseBase) + SYM_ENUM_CASE_CAP * SYM_ENUM_CASE_STRIDE <= (int SymRegion.DuFlagsBase) && (int SymRegion.DuFlagsBase) + SYM_DU_FLAGS_CAP <= (int SymRegion.RfnCnt) && (int SymRegion.RfnBase) + SYM_RFN_CAP * SYM_RFN_STRIDE <= (int SymRegion.MutualGrpCnt) && (int SymRegion.MutualGrpBase) + SYM_MUTUAL_GRP_CAP <= 524288)
+    ensure ((int SymRegion.MonoFnMetaBase) + SYM_MONO_FN_CAP * 8 <= (int SymRegion.SigNodeBase) && (int SymRegion.SigNodeBase) + 2048 <= (int SymRegion.TcFlags) && (int SymRegion.TcFlags) + 16 <= (int SymRegion.MatchPlanCnt) && (int SymRegion.MatchPlanBase) + SYM_MATCH_PLAN_CAP * MP_STRIDE <= (int SymRegion.MatchLutCnt) && (int SymRegion.MatchLutBase) + SYM_MATCH_LUT_CAP <= (int SymRegion.EnumCnt) && (int SymRegion.EnumBase) + SYM_ENUM_CAP * SYM_ENUM_STRIDE <= (int SymRegion.EnumCaseCnt) && (int SymRegion.EnumCaseBase) + SYM_ENUM_CASE_CAP * SYM_ENUM_CASE_STRIDE <= (int SymRegion.DuFlagsBase) && (int SymRegion.DuFlagsBase) + SYM_DU_FLAGS_CAP <= (int SymRegion.RfnCnt) && (int SymRegion.RfnBase) + SYM_RFN_CAP * SYM_RFN_STRIDE <= (int SymRegion.MutualGrpCnt) && (int SymRegion.MutualGrpCnt) < (int SymRegion.CeModFlagsBase))
 
 let literal SYM_REC_BITFLD_CAP = 4096
 let literal SYM_ZI_WORDS = 512
@@ -377,7 +378,6 @@ let literal SYM_ZI_BITS_PER_WORD = 30
 let literal SYM_ARENA_ALIGN_CAP = 512
 let literal SYM_PHG_AUX_CAP = 32768
 let literal SYM_CONST_CAP = 2048
-let literal SYM_FN_CAP = 4096
 let literal SYM_LOC_CAP = 5460
 let literal SYM_STR_CAP = 32768
 let literal SYM_REC_CAP = 1364
@@ -392,8 +392,13 @@ let literal SYM_SIG_ELEM_CAP = 10240
 
 prove sym_core_soa_regions_in_bounds =
     ensure (
-        (int SymRegion.ConstBase) + SYM_CONST_CAP * 4 <= (int SymRegion.FnBase)
-        && (int SymRegion.FnBase) + SYM_FN_CAP * 8 <= (int SymRegion.LocBase)
+        (int SymRegion.ConstBase) + SYM_CONST_CAP * 4 <= (int SymRegion.ExternCtBase)
+        && (int SymRegion.ExternCtBase) + SYM_FN_CAP <= (int SymRegion.MutualGrpBase)
+        && SYM_MUTUAL_GRP_CAP = SYM_FN_CAP
+        && (int SymRegion.MutualGrpBase) + SYM_MUTUAL_GRP_CAP <= (int SymRegion.LocBase)
+        && (int SymRegion.FnBase) + SYM_FN_CAP * 8 <= (int SymRegion.HashFnBase)
+        && 2 * SYM_FN_CAP = SYM_HASH_FN_MASK + 1
+        && (int SymRegion.HashFnBase) + SYM_HASH_FN_MASK + 1 <= SYM_CAP
         && (int SymRegion.LocBase) + SYM_LOC_CAP * 6 <= (int SymRegion.StrBase)
         && (int SymRegion.StrBase) + SYM_STR_CAP * 2 <= (int SymRegion.RecBase)
         && (int SymRegion.RecBase) + SYM_REC_CAP * 6 <= (int SymRegion.RecFldBase)

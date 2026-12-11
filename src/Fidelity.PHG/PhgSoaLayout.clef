@@ -129,6 +129,7 @@ let symConstSoaOfSym (sym: int array) : SymConstSoA =
         { NameOff = Arena.alloc a 1; NameLen = Arena.alloc a 1; Val = Arena.alloc a 1; Ty = Arena.alloc a 1 }
 
 let symFnSoaOfSym (sym: int array) : SymFnSoA =
+    ensure fun r -> sym.Length < SYM_CAP || r.NameOff.Length = SYM_FN_CAP
     if sym.Length >= SYM_CAP then
         let b = symSlot SymRegion.FnBase
         { NameOff    = View.slice (b + 0 * SYM_FN_CAP) (b + 1 * SYM_FN_CAP - 1) sym
