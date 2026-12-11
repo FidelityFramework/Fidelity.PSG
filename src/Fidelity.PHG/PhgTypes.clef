@@ -612,6 +612,8 @@ type TypeKind =
     | ByRef = 18
     | WoView = 19
     | RoJsRef = 20
+    | CHandle = 21
+    | FnPtr = 22
 
 type TypeRange =
     | RecBase = 1000
@@ -634,6 +636,8 @@ type TypeRange =
     | WoViewBase = 18000
     | RoJsRefBase = 19000
     | IntDimBase = 20000
+    | CHandleBase = 21000
+    | FnPtrBase = 22000
 
 type StateSlot =
     | TokCnt = 0
@@ -915,7 +919,9 @@ let classifyType (ty: int) : TypeKind =
     elif ty < int TypeRange.WoViewBase then TypeKind.ByRef
     elif ty < int TypeRange.RoJsRefBase then TypeKind.WoView
     elif ty < int TypeRange.IntDimBase then TypeKind.RoJsRef
-    elif ty < int TypeRange.IntDimBase + 1000 then TypeKind.Prim
+    elif ty < int TypeRange.CHandleBase then TypeKind.Prim
+    elif ty < int TypeRange.FnPtrBase then TypeKind.CHandle
+    elif ty < int TypeRange.FnPtrBase + 1000 then TypeKind.FnPtr
     else TypeKind.Unknown
 
 let arrCompExCount (k: ArrCompKind) (varTokOrCnt: int) : int =
@@ -947,7 +953,9 @@ prove phg_type_id_roundtrip (id: int) =
             typePayload (makeTypeId TypeRange.ByRefBase id) TypeRange.ByRefBase = id &&
             typePayload (makeTypeId TypeRange.WoViewBase id) TypeRange.WoViewBase = id &&
             typePayload (makeTypeId TypeRange.RoJsRefBase id) TypeRange.RoJsRefBase = id &&
-            typePayload (makeTypeId TypeRange.IntDimBase id) TypeRange.IntDimBase = id)
+            typePayload (makeTypeId TypeRange.IntDimBase id) TypeRange.IntDimBase = id &&
+            typePayload (makeTypeId TypeRange.CHandleBase id) TypeRange.CHandleBase = id &&
+            typePayload (makeTypeId TypeRange.FnPtrBase id) TypeRange.FnPtrBase = id)
 
 prove phg_for_loop_mode_roundtrip (seqP1: int) =
     require (seqP1 >= 0 && seqP1 <= 4095)
@@ -1214,6 +1222,8 @@ type TypeRangeMax =
     | WoViewMax = 18999
     | RoJsRefMax = 19999
     | IntDimMax = 20999
+    | CHandleMax = 21999
+    | FnPtrMax = 22999
 
 let toPrimType (raw: int) : PrimType =
     if raw >= 0 && raw <= 12 then enum<PrimType>(raw)
@@ -1233,7 +1243,9 @@ prove phg_contract_type_ranges_disjoint =
         && (int TypeRangeMax.ListMax) < (int TypeRange.InRefBase) && (int TypeRangeMax.InRefMax) < (int TypeRange.OutRefBase)
         && (int TypeRangeMax.OutRefMax) < (int TypeRange.ByRefBase) && (int TypeRangeMax.ByRefMax) < (int TypeRange.WoViewBase)
         && (int TypeRangeMax.WoViewMax) < (int TypeRange.RoJsRefBase) && (int TypeRangeMax.RoJsRefMax) < (int TypeRange.IntDimBase)
-        && (int TypeRange.IntDimBase) + 999 = (int TypeRangeMax.IntDimMax) && (int TypeRangeMax.IntDimMax) < 32768
+        && (int TypeRange.IntDimBase) + 999 = (int TypeRangeMax.IntDimMax) && (int TypeRangeMax.IntDimMax) < (int TypeRange.CHandleBase)
+        && (int TypeRange.CHandleBase) + 999 = (int TypeRangeMax.CHandleMax) && (int TypeRangeMax.CHandleMax) < (int TypeRange.FnPtrBase)
+        && (int TypeRange.FnPtrBase) + 999 = (int TypeRangeMax.FnPtrMax) && (int TypeRangeMax.FnPtrMax) < 32768
     )
 
 // Live Clef proof guard for flat closure layout (slot 0 = selector, slots 1..capCnt = captures; Rocq closure_capture_layout_sound).
@@ -1617,6 +1629,12 @@ let isWoViewTy (t: int) : bool =
 
 let isRoJsRefTy (t: int) : bool =
     t >= (int TypeRange.RoJsRefBase) && t <= (int TypeRangeMax.RoJsRefMax)
+
+let isCHandleTy (t: int) : bool =
+    t >= (int TypeRange.CHandleBase) && t <= (int TypeRangeMax.CHandleMax)
+
+let isFnPtrTy (t: int) : bool =
+    t >= (int TypeRange.FnPtrBase) && t <= (int TypeRangeMax.FnPtrMax)
 
 let isAnyViewTy (t: int) : bool =
     isViewTy t || isRoViewTy t || isWoViewTy t

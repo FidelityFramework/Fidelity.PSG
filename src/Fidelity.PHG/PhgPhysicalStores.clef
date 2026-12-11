@@ -221,6 +221,30 @@ let roJsRefElemTy (sym: SymStore) (t: int) : int =
         if idx >= 0 && idx < SYM_ROJSREF_CAP && (symSlot SymRegion.RoJsRefBase) + idx < sym.Raw.Length then sym.Raw.[(symSlot SymRegion.RoJsRefBase) + idx] else (int PrimType.Unknown)
     else (int PrimType.Unknown)
 
+/// Resolve the phantom tag type `'T` of `CHandle<'T>` (`spec/ffi-boundary.md` §2.1).
+let chandleInnerTy (sym: SymStore) (t: int) : int =
+    if isCHandleTy t then
+        let idx = t - (int TypeRange.CHandleBase)
+        if idx >= 0 && idx < SYM_CHANDLE_CAP && (symSlot SymRegion.CHandleBase) + idx < sym.Raw.Length then sym.Raw.[(symSlot SymRegion.CHandleBase) + idx] else (int PrimType.Unknown)
+    else (int PrimType.Unknown)
+
+/// Resolve the function signature type `'F` of `FnPtr<'F>` (`spec/ffi-boundary.md` §3.1).
+let fnptrInnerTy (sym: SymStore) (t: int) : int =
+    if isFnPtrTy t then
+        let idx = t - (int TypeRange.FnPtrBase)
+        if idx >= 0 && idx < SYM_FNPTR_CAP && (symSlot SymRegion.FnPtrBase) + idx < sym.Raw.Length then sym.Raw.[(symSlot SymRegion.FnPtrBase) + idx] else (int PrimType.Unknown)
+    else (int PrimType.Unknown)
+
+/// True iff `t` is `Option<CHandle<'T>>` or `Option<FnPtr<'F>>` (single-word nullable pointer at C FFI boundary: `0 <-> None`).
+let isNullableCHandleOptTy (sym: SymStore) (t: int) : bool =
+    if t >= (int TypeRange.OptBase) && t < (int TypeRange.ResBase) then
+        let idx = t - (int TypeRange.OptBase)
+        if idx >= 0 && (symSlot SymRegion.OptBase) + idx < sym.Raw.Length then
+            let et = sym.Raw.[(symSlot SymRegion.OptBase) + idx]
+            isCHandleTy et || isFnPtrTy et
+        else false
+    else false
+
 let builtinListElemTy (sym: SymStore) (t: int) : int =
     if t >= (int TypeRange.ListBase) && t <= (int TypeRangeMax.ListMax) then
         let idx = t - (int TypeRange.ListBase)
