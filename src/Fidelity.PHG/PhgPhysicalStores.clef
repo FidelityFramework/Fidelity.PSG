@@ -192,6 +192,33 @@ let contiguousElemTy (sym: SymStore) (t: int) : int =
     elif t >= (int TypeRange.RoViewBase) && t <= (int TypeRangeMax.RoViewMax) then
         let idx = t - (int TypeRange.RoViewBase)
         if idx >= 0 && idx < SYM_ROVIEW_CAP && (symSlot SymRegion.RoViewBase) + idx < sym.Raw.Length then sym.Raw.[(symSlot SymRegion.RoViewBase) + idx] else (int PrimType.Unknown)
+    elif t >= (int TypeRange.WoViewBase) && t <= (int TypeRangeMax.WoViewMax) then
+        let idx = t - (int TypeRange.WoViewBase)
+        if idx >= 0 && idx < SYM_WOVIEW_CAP && (symSlot SymRegion.WoViewBase) + idx < sym.Raw.Length then sym.Raw.[(symSlot SymRegion.WoViewBase) + idx] else (int PrimType.Unknown)
+    else (int PrimType.Unknown)
+
+/// Returns `true` iff `t` is an interned passing-reference type (`inref<'T>`, `outref<'T>`, or `byref<'T>`).
+let isPassingRefTy (t: int) : bool =
+    isInRefTy t || isOutRefTy t || isByRefTy t
+
+/// Resolve the target element type of `inref<'T>`, `outref<'T>`, or `byref<'T>`.
+let passingRefElemTy (sym: SymStore) (t: int) : int =
+    if isInRefTy t then
+        let idx = t - (int TypeRange.InRefBase)
+        if idx >= 0 && idx < SYM_INREF_CAP && (symSlot SymRegion.InRefBase) + idx < sym.Raw.Length then sym.Raw.[(symSlot SymRegion.InRefBase) + idx] else (int PrimType.Unknown)
+    elif isOutRefTy t then
+        let idx = t - (int TypeRange.OutRefBase)
+        if idx >= 0 && idx < SYM_OUTREF_CAP && (symSlot SymRegion.OutRefBase) + idx < sym.Raw.Length then sym.Raw.[(symSlot SymRegion.OutRefBase) + idx] else (int PrimType.Unknown)
+    elif isByRefTy t then
+        let idx = t - (int TypeRange.ByRefBase)
+        if idx >= 0 && idx < SYM_BYREF_CAP && (symSlot SymRegion.ByRefBase) + idx < sym.Raw.Length then sym.Raw.[(symSlot SymRegion.ByRefBase) + idx] else (int PrimType.Unknown)
+    else (int PrimType.Unknown)
+
+/// Resolve the target element type of `ReadOnlyJsRef<'T>`.
+let roJsRefElemTy (sym: SymStore) (t: int) : int =
+    if isRoJsRefTy t then
+        let idx = t - (int TypeRange.RoJsRefBase)
+        if idx >= 0 && idx < SYM_ROJSREF_CAP && (symSlot SymRegion.RoJsRefBase) + idx < sym.Raw.Length then sym.Raw.[(symSlot SymRegion.RoJsRefBase) + idx] else (int PrimType.Unknown)
     else (int PrimType.Unknown)
 
 let builtinListElemTy (sym: SymStore) (t: int) : int =

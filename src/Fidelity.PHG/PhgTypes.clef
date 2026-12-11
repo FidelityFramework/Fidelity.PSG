@@ -89,6 +89,27 @@ type ModFlag =
     | CeImplicitYield = 64
     | InterpHandler = 128
     | CeOpInheritedBit = 256
+    | RequireQualifiedAccess = 512
+    | GradeZero = 1024
+
+// RFC 0008 native type traits (`type T : struct, noEquality = ...`), one bit per trait.
+type TypeTraitFlag =
+    | Struct = 1
+    | StructOfArrays = 2
+    | Flags = 4
+    | NoCopy = 8
+    | NoEquality = 16
+    | NoComparison = 32
+    | CustomEquality = 64
+    | CustomComparison = 128
+    | RequireQualifiedAccess = 256
+
+// RFC 0008 record field modifiers (`mutable volatile x: T with offset(n), defaultValue`).
+type FieldModFlag =
+    | Mutable = 1
+    | Volatile = 2
+    | HasOffset = 4
+    | DefaultValue = 8
 
 type CeOpKind =
     | None = 0
@@ -220,6 +241,8 @@ type DiagKind =
     | SyntaxOffside = 92
     | LexInvalidEscape = 93
     | CoreRestrictedAttr = 94
+    | RemovedAttr = 95
+    | UnknownTrait = 96
 
 type AbiRetKind =
     | None = 0
@@ -238,7 +261,7 @@ type ProofOutcome =
     | Refuted = 2
 
 let toDiagKind (raw: int) : DiagKind =
-    if raw >= 0 && raw <= 94 then enum<DiagKind>(raw)
+    if raw >= 0 && raw <= 96 then enum<DiagKind>(raw)
     else DiagKind.Unknown
 
 // Pure-NTU unboxed closed-set, CE specificity, parser, signature, and generic-type enums
@@ -456,6 +479,7 @@ type ParamAttrFlag =
     | ByRef = 2
     | ReadOnly = 4
     | WriteOnly = 8
+    | InlineFn = 256
 
 type DeclAttrFlag =
     | ReadOnly = 128
@@ -557,6 +581,11 @@ type TypeKind =
     | View = 13
     | RoView = 14
     | List = 15
+    | InRef = 16
+    | OutRef = 17
+    | ByRef = 18
+    | WoView = 19
+    | RoJsRef = 20
 
 type TypeRange =
     | RecBase = 1000
@@ -573,6 +602,11 @@ type TypeRange =
     | ViewBase = 12000
     | RoViewBase = 13000
     | ListBase = 14000
+    | InRefBase = 15000
+    | OutRefBase = 16000
+    | ByRefBase = 17000
+    | WoViewBase = 18000
+    | RoJsRefBase = 19000
 
 type StateSlot =
     | TokCnt = 0
@@ -680,6 +714,20 @@ prove phg_rfc0006_fn_flags_disjoint =
         && int DiagKind.TypeInvInvalid = 74
         && int DiagKind.KernelRejected = 75
         && int DiagKind.CoreRestrictedAttr = 94
+        && int DiagKind.RemovedAttr = 95
+        && int DiagKind.UnknownTrait = 96
+    )
+
+// RFC 0008 trait / field-modifier / module / parameter flag bits are single, pairwise-disjoint powers of two.
+prove phg_rfc0008_flags_disjoint =
+    ensure (
+        ((int TypeTraitFlag.Struct) ||| (int TypeTraitFlag.StructOfArrays) ||| (int TypeTraitFlag.Flags) ||| (int TypeTraitFlag.NoCopy)
+            ||| (int TypeTraitFlag.NoEquality) ||| (int TypeTraitFlag.NoComparison) ||| (int TypeTraitFlag.CustomEquality)
+            ||| (int TypeTraitFlag.CustomComparison) ||| (int TypeTraitFlag.RequireQualifiedAccess)) = 511
+        && ((int FieldModFlag.Mutable) ||| (int FieldModFlag.Volatile) ||| (int FieldModFlag.HasOffset) ||| (int FieldModFlag.DefaultValue)) = 15
+        && ((int ModFlag.RequireQualifiedAccess) &&& 511) = 0
+        && ((int ModFlag.GradeZero) &&& 1023) = 0
+        && ((int ParamAttrFlag.InlineFn) &&& 255) = 0
     )
 
 prove phg_diag_ids_contiguous =
@@ -834,7 +882,12 @@ let classifyType (ty: int) : TypeKind =
     elif ty < int TypeRange.ViewBase then TypeKind.Enum
     elif ty < int TypeRange.RoViewBase then TypeKind.View
     elif ty < int TypeRange.ListBase then TypeKind.RoView
-    elif ty < int TypeRange.ListBase + 1000 then TypeKind.List
+    elif ty < int TypeRange.InRefBase then TypeKind.List
+    elif ty < int TypeRange.OutRefBase then TypeKind.InRef
+    elif ty < int TypeRange.ByRefBase then TypeKind.OutRef
+    elif ty < int TypeRange.WoViewBase then TypeKind.ByRef
+    elif ty < int TypeRange.RoJsRefBase then TypeKind.WoView
+    elif ty < int TypeRange.RoJsRefBase + 1000 then TypeKind.RoJsRef
     else TypeKind.Unknown
 
 let arrCompExCount (k: ArrCompKind) (varTokOrCnt: int) : int =
@@ -860,7 +913,12 @@ prove phg_type_id_roundtrip (id: int) =
             typePayload (makeTypeId TypeRange.ArrBase id) TypeRange.ArrBase = id &&
             typePayload (makeTypeId TypeRange.ViewBase id) TypeRange.ViewBase = id &&
             typePayload (makeTypeId TypeRange.RoViewBase id) TypeRange.RoViewBase = id &&
-            typePayload (makeTypeId TypeRange.ListBase id) TypeRange.ListBase = id)
+            typePayload (makeTypeId TypeRange.ListBase id) TypeRange.ListBase = id &&
+            typePayload (makeTypeId TypeRange.InRefBase id) TypeRange.InRefBase = id &&
+            typePayload (makeTypeId TypeRange.OutRefBase id) TypeRange.OutRefBase = id &&
+            typePayload (makeTypeId TypeRange.ByRefBase id) TypeRange.ByRefBase = id &&
+            typePayload (makeTypeId TypeRange.WoViewBase id) TypeRange.WoViewBase = id &&
+            typePayload (makeTypeId TypeRange.RoJsRefBase id) TypeRange.RoJsRefBase = id)
 
 prove phg_for_loop_mode_roundtrip (seqP1: int) =
     require (seqP1 >= 0 && seqP1 <= 4095)
@@ -1121,6 +1179,11 @@ type TypeRangeMax =
     | ViewMax = 12999
     | RoViewMax = 13999
     | ListMax = 14999
+    | InRefMax = 15999
+    | OutRefMax = 16999
+    | ByRefMax = 17999
+    | WoViewMax = 18999
+    | RoJsRefMax = 19999
 
 let toPrimType (raw: int) : PrimType =
     if raw >= 0 && raw <= 12 then enum<PrimType>(raw)
@@ -1137,7 +1200,9 @@ prove phg_contract_type_ranges_disjoint =
         && (int TypeRangeMax.FloatDimMax) < (int TypeRange.JsRefBase) && (int TypeRangeMax.JsRefMax) < (int TypeRange.ArrBase)
         && (int TypeRangeMax.ArrMax) < (int TypeRange.EnumBase) && (int TypeRangeMax.EnumMax) < (int TypeRange.ViewBase)
         && (int TypeRangeMax.ViewMax) < (int TypeRange.RoViewBase) && (int TypeRangeMax.RoViewMax) < (int TypeRange.ListBase)
-        && (int TypeRangeMax.ListMax) < 32768
+        && (int TypeRangeMax.ListMax) < (int TypeRange.InRefBase) && (int TypeRangeMax.InRefMax) < (int TypeRange.OutRefBase)
+        && (int TypeRangeMax.OutRefMax) < (int TypeRange.ByRefBase) && (int TypeRangeMax.ByRefMax) < (int TypeRange.WoViewBase)
+        && (int TypeRangeMax.WoViewMax) < (int TypeRange.RoJsRefBase) && (int TypeRangeMax.RoJsRefMax) < 32768
     )
 
 // Live Clef proof guard for flat closure layout (slot 0 = selector, slots 1..capCnt = captures; Rocq closure_capture_layout_sound).
@@ -1440,8 +1505,23 @@ let isViewTy (t: int) : bool =
 let isRoViewTy (t: int) : bool =
     t = (int PrimType.OctetRoView) || (t >= (int TypeRange.RoViewBase) && t <= (int TypeRangeMax.RoViewMax))
 
+let isInRefTy (t: int) : bool =
+    t >= (int TypeRange.InRefBase) && t <= (int TypeRangeMax.InRefMax)
+
+let isOutRefTy (t: int) : bool =
+    t >= (int TypeRange.OutRefBase) && t <= (int TypeRangeMax.OutRefMax)
+
+let isByRefTy (t: int) : bool =
+    t >= (int TypeRange.ByRefBase) && t <= (int TypeRangeMax.ByRefMax)
+
+let isWoViewTy (t: int) : bool =
+    t >= (int TypeRange.WoViewBase) && t <= (int TypeRangeMax.WoViewMax)
+
+let isRoJsRefTy (t: int) : bool =
+    t >= (int TypeRange.RoJsRefBase) && t <= (int TypeRangeMax.RoJsRefMax)
+
 let isAnyViewTy (t: int) : bool =
-    isViewTy t || isRoViewTy t
+    isViewTy t || isRoViewTy t || isWoViewTy t
 
 let isOctetViewTy (t: int) : bool =
     t = (int PrimType.OctetView) || t = (int PrimType.OctetRoView)

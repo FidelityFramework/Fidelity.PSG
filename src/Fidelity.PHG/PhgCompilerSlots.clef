@@ -111,6 +111,16 @@ type SymRegion =
     | ArenaAlignMaskBase = 545724
     | PhgLenClassBase = 546236
     | PhgRootIdBase = 579004
+    | InRefCnt = 612000
+    | InRefBase = 612004
+    | OutRefCnt = 613000
+    | OutRefBase = 613004
+    | ByRefCnt = 614000
+    | ByRefBase = 614004
+    | WoViewCnt = 615000
+    | WoViewBase = 615004
+    | RoJsRefCnt = 616000
+    | RoJsRefBase = 616004
     | HashEnumBase = 620000
     | HashModBase = 622000
     | OpenModCnt = 623500
@@ -317,6 +327,14 @@ let [<Literal>] SYM_VIEW_CAP = 512
 let [<Literal>] SYM_ROVIEW_CAP = 512
 let [<Literal>] SYM_LIST_CAP = 512
 
+// RFC 0008 native ref / view / handle interning tables (disjoint in 612000..616515, after PHG aux columns, before HashEnumBase)
+// Each region: [Cnt] count word + 3 pad, then [Base] elemTy column of cap 512, indexed by `ty - TypeRange.<Kind>Base`.
+let [<Literal>] SYM_INREF_CAP = 512
+let [<Literal>] SYM_OUTREF_CAP = 512
+let [<Literal>] SYM_BYREF_CAP = 512
+let [<Literal>] SYM_WOVIEW_CAP = 512
+let [<Literal>] SYM_ROJSREF_CAP = 512
+
 // Closed-set & arbitrary-arity specialization sym-table metadata (reserved 482000..524287; 477500..481999 owned by RFC 0005)
 let [<Literal>] SYM_ABBREV_CAP = 256
 let [<Literal>] SYM_ABBREV_STRIDE = 8
@@ -431,6 +449,26 @@ prove phg_rfc0007_sym_tables_in_bounds =
         && (int LayoutKind.Sequential) = 0 && (int LayoutKind.Explicit) = 1 && (int LayoutKind.BitPacked) = 2
         && (int AlignmentKind.Natural) = 0 && (int AlignmentKind.CacheLine) = 1 && (int AlignmentKind.Page) = 2
         && (int SoaTier.None) = 0 && (int SoaTier.SharedLength) = 1 && (int SoaTier.DisjointColumns) = 2
+    )
+
+prove phg_rfc0008_sym_tables_in_bounds =
+    ensure (
+        (int SymRegion.PhgRootIdBase) + SYM_PHG_AUX_CAP <= (int SymRegion.InRefCnt)
+        && (int SymRegion.InRefCnt) + 4 <= (int SymRegion.InRefBase)
+        && (int SymRegion.InRefBase) + SYM_INREF_CAP <= (int SymRegion.OutRefCnt)
+        && (int SymRegion.OutRefCnt) + 4 <= (int SymRegion.OutRefBase)
+        && (int SymRegion.OutRefBase) + SYM_OUTREF_CAP <= (int SymRegion.ByRefCnt)
+        && (int SymRegion.ByRefCnt) + 4 <= (int SymRegion.ByRefBase)
+        && (int SymRegion.ByRefBase) + SYM_BYREF_CAP <= (int SymRegion.WoViewCnt)
+        && (int SymRegion.WoViewCnt) + 4 <= (int SymRegion.WoViewBase)
+        && (int SymRegion.WoViewBase) + SYM_WOVIEW_CAP <= (int SymRegion.RoJsRefCnt)
+        && (int SymRegion.RoJsRefCnt) + 4 <= (int SymRegion.RoJsRefBase)
+        && (int SymRegion.RoJsRefBase) + SYM_ROJSREF_CAP <= (int SymRegion.HashEnumBase)
+        && SYM_INREF_CAP <= (int TypeRangeMax.InRefMax) - (int TypeRange.InRefBase) + 1
+        && SYM_OUTREF_CAP <= (int TypeRangeMax.OutRefMax) - (int TypeRange.OutRefBase) + 1
+        && SYM_BYREF_CAP <= (int TypeRangeMax.ByRefMax) - (int TypeRange.ByRefBase) + 1
+        && SYM_WOVIEW_CAP <= (int TypeRangeMax.WoViewMax) - (int TypeRange.WoViewBase) + 1
+        && SYM_ROJSREF_CAP <= (int TypeRangeMax.RoJsRefMax) - (int TypeRange.RoJsRefBase) + 1
     )
 
 prove phg_contract_sym_tables_in_bounds =
