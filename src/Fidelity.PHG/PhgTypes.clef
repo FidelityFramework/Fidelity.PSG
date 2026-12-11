@@ -1651,7 +1651,7 @@ type CallKind =
     | AtomicLoadAt = 127
     | AtomicStoreAt = 128
     | FnPtrOfFunction = 129
-    // Actor, protocol and reactor prelude intrinsics (130..162). Typed in place by ExprChecker and always
+    // Actor, protocol, reactor and continuation prelude intrinsics (130..167). Typed in place by ExprChecker and always
     // rewritten by Baker (`DContAndActorElaborator`, `ReactorIncrementalElaborator`) into baseline kinds before
     // the PHG is built, so no call of these kinds ever reaches the Alex witness boundary.
     | ActorSelf = 130
@@ -1687,6 +1687,13 @@ type CallKind =
     | ReactorCombine = 160
     | ReactorTieBreak = 161
     | IncrementalWithCutoff = 162
+    // Real delimited-continuation intrinsics (163..167): typed in place by ExprChecker, saturated into flat frames
+    // and `scf.index_switch` state machines by `DContStateMachineElaborator`, and rewritten by Baker before Alex.
+    | DContCreate = 163
+    | DContYieldCut = 164
+    | DContStep = 165
+    | DContClone = 166
+    | DContAbort = 167
 
 type AtomicOrder =
     | Relaxed = 0
@@ -1696,7 +1703,7 @@ type AtomicOrder =
     | SeqCst = 4
 
 let toCallKind (raw: int) : CallKind =
-    if raw >= 0 && raw <= 162 then enum<CallKind>(raw)
+    if raw >= 0 && raw <= 167 then enum<CallKind>(raw)
     else CallKind.User
 // RFC 0005/0007 View, Owned Array Slice, Built-in List & Arena call kinds (disjoint 101..121)
 
@@ -1715,6 +1722,12 @@ prove ck_simd_promise_disjoint =
         && (int CallKind.ActorSpawn) = 138
         && (int CallKind.PatProtocol) = 155
         && (int CallKind.IncrementalWithCutoff) = 162
+        && (int CallKind.DContCreate) = 163
+        && (int CallKind.DContYieldCut) = 164
+        && (int CallKind.DContStep) = 165
+        && (int CallKind.DContClone) = 166
+        && (int CallKind.DContAbort) = 167
+        && (int CallKind.DContCreate) > (int CallKind.IncrementalWithCutoff)
         && (int CallKind.AtomicLoad) > (int CallKind.Id)
         && (int CallKind.ActorSelf) > (int CallKind.FnPtrOfFunction)
         && (int CallKind.Id) <> (int CallKind.SimdMatchEq16)
