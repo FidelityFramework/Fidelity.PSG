@@ -269,6 +269,22 @@ type DiagKind =
     | BareWireAxisStrideMismatch = 123
     | LinearInverseMultiplicity = 124
     | ReservedRuntimeExtern = 125
+    | RpcSupervisedTimeoutInfo = 126
+    | RpcFeasibleDeadlockCycle = 127
+    | RpcPriorityContradicted = 128
+    | RpcInvalidTimeout = 129
+    | DContStateOutOfRange = 130
+    | DContDoubleResume = 131
+    | DContNonCopyableMultiShot = 132
+    | DContAbortDropOverlap = 133
+    | ReplyTokenNotConsumed = 134
+    | ReplyTokenDoubleUse = 135
+    | ActorGenWrapUnbounded = 136
+    | ForeignHandleEscapesActor = 137
+    | TurnFuelUnprovedOpaqueFfi = 138
+    | PlatformAsyncQuiescenceViolation = 139
+    | ActorRefStaleIncarnation = 140
+    | ControlPlaneDataPlaneContention = 141
 
 type AbiRetKind =
     | None = 0
@@ -291,7 +307,7 @@ type ProofOutcome =
     | Refuted = 2
 
 let toDiagKind (raw: int) : DiagKind =
-    if raw >= 0 && raw <= 125 then enum<DiagKind>(raw)
+    if raw >= 0 && raw <= 141 then enum<DiagKind>(raw)
     else DiagKind.Unknown
 
 // Pure-NTU unboxed closed-set, CE specificity, parser, signature, and generic-type enums
@@ -1382,6 +1398,13 @@ type NodeKind =
     | DeclAxis = 122
     | TyAxisList = 123
     | TyAxisSlot = 124
+    | DContFrame = 125
+    | DContCut = 126
+    | RpcCall = 127
+    | FuelCheck = 128
+    | ActorDef = 129
+    | ReplyToken = 130
+    | PlatformAsyncEdge = 131
     | SigElem = 40
     | TyNamed = 41
     | TyArr = 42
@@ -1400,8 +1423,35 @@ type NodeKind =
     | PatQual = 58
 
 let toNodeKind (raw: int) : NodeKind =
-    if raw >= 1 && raw <= 124 then enum<NodeKind>(raw)
+    if raw >= 1 && raw <= 131 then enum<NodeKind>(raw)
     else NodeKind.None
+
+prove phg_actor_phaseA_enum_values =
+    ensure (int DiagKind.LinearInverseMultiplicity = 124
+            && int DiagKind.ReservedRuntimeExtern = 125
+            && int DiagKind.RpcSupervisedTimeoutInfo = 126
+            && int DiagKind.RpcFeasibleDeadlockCycle = 127
+            && int DiagKind.RpcPriorityContradicted = 128
+            && int DiagKind.RpcInvalidTimeout = 129
+            && int DiagKind.DContStateOutOfRange = 130
+            && int DiagKind.DContDoubleResume = 131
+            && int DiagKind.DContNonCopyableMultiShot = 132
+            && int DiagKind.DContAbortDropOverlap = 133
+            && int DiagKind.ReplyTokenNotConsumed = 134
+            && int DiagKind.ReplyTokenDoubleUse = 135
+            && int DiagKind.ActorGenWrapUnbounded = 136
+            && int DiagKind.ForeignHandleEscapesActor = 137
+            && int DiagKind.TurnFuelUnprovedOpaqueFfi = 138
+            && int DiagKind.PlatformAsyncQuiescenceViolation = 139
+            && int DiagKind.ActorRefStaleIncarnation = 140
+            && int DiagKind.ControlPlaneDataPlaneContention = 141
+            && int NodeKind.DContFrame = 125
+            && int NodeKind.DContCut = 126
+            && int NodeKind.RpcCall = 127
+            && int NodeKind.FuelCheck = 128
+            && int NodeKind.ActorDef = 129
+            && int NodeKind.ReplyToken = 130
+            && int NodeKind.PlatformAsyncEdge = 131)
 
 prove phg_rfc0011_enum_values =
     ensure (int NodeKind.DeclDimension = 118
