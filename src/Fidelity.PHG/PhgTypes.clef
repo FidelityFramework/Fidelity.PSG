@@ -60,6 +60,7 @@ type RecFlag =
     | None = 0
     | Struct = 1
     | Mono = 2
+    | Geo = 4
 
 type RecFldFlag =
     | Mutable = 1073741824
@@ -245,6 +246,13 @@ type DiagKind =
     | DisconnectedMeasureScale = 100
     | NonIntegerMeasureConvert = 101
     | NonRationalMeasureScale = 102
+    | FrameMismatch = 103
+    | DuplicateBasisInDecl = 104
+    | FramesNotReorientable = 105
+    | ImproperFrameReorient = 106
+    | BladeDimMismatch = 107
+    | MissingBasisMetric = 108
+    | BasisSortMismatch = 109
 
 type AbiRetKind =
     | None = 0
@@ -263,7 +271,7 @@ type ProofOutcome =
     | Refuted = 2
 
 let toDiagKind (raw: int) : DiagKind =
-    if raw >= 0 && raw <= 102 then enum<DiagKind>(raw)
+    if raw >= 0 && raw <= 109 then enum<DiagKind>(raw)
     else DiagKind.Unknown
 
 // Pure-NTU unboxed closed-set, CE specificity, parser, signature, and generic-type enums
@@ -1226,6 +1234,8 @@ type TyparSort =
     | Type = 0
     | Dimension = 1
     | Measure = 2
+    | Basis = 3
+    | Frame = 4
 
 // Settled PHG/IR node kinds (stride 8: kind, a, b, c, d, e, ty, aux)
 type NodeKind =
@@ -1317,6 +1327,9 @@ type NodeKind =
     | ParseErr = 116
     | DeclDo = 117
     | DeclDimension = 118
+    | DeclBasis = 119
+    | DeclFrame = 120
+    | DeclAlgebra = 121
     | SigElem = 40
     | TyNamed = 41
     | TyArr = 42
@@ -1335,7 +1348,7 @@ type NodeKind =
     | PatQual = 58
 
 let toNodeKind (raw: int) : NodeKind =
-    if raw >= 1 && raw <= 118 then enum<NodeKind>(raw)
+    if raw >= 1 && raw <= 121 then enum<NodeKind>(raw)
     else NodeKind.None
 
 prove phg_rfc0011_enum_values =
@@ -1346,6 +1359,20 @@ prove phg_rfc0011_enum_values =
             && int DiagKind.DisconnectedMeasureScale = 100
             && int DiagKind.NonIntegerMeasureConvert = 101
             && int DiagKind.NonRationalMeasureScale = 102)
+
+prove phg_rfc0012_enum_values =
+    ensure (int NodeKind.DeclBasis = 119
+            && int NodeKind.DeclFrame = 120
+            && int NodeKind.DeclAlgebra = 121
+            && int TyparSort.Basis = 3
+            && int TyparSort.Frame = 4
+            && int DiagKind.FrameMismatch = 103
+            && int DiagKind.DuplicateBasisInDecl = 104
+            && int DiagKind.FramesNotReorientable = 105
+            && int DiagKind.ImproperFrameReorient = 106
+            && int DiagKind.BladeDimMismatch = 107
+            && int DiagKind.MissingBasisMetric = 108
+            && int DiagKind.BasisSortMismatch = 109)
 
 prove phg_rfc0006_phase2_node_kinds =
     ensure (int NodeKind.DeclRequireLet = 111 && int NodeKind.DeclProveLet = 112 &&
