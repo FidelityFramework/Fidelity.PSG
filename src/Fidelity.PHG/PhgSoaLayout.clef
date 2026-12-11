@@ -6,16 +6,14 @@ open Fidelity.PHG.PhgCompilerSlots
 // Struct-of-Arrays (SoA) PHG, Symbol, Token, AST & Side-Store Layouts
 // (StructOfArrays, View.disjoint invariants & Arena constructors)
 // =========================================================================
-[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
-type SymConstSoA =
+type SymConstSoA : struct(alignment = CacheLine) =
     { NameOff: View<int>
       NameLen: View<int>
       Val: View<int>
       Ty: View<int> }
     invariant (NameLen.Length = NameOff.Length && Val.Length = NameOff.Length && Ty.Length = NameOff.Length && View.disjoint NameOff NameLen && View.disjoint NameOff Val && View.disjoint NameOff Ty && View.disjoint NameLen Val && View.disjoint NameLen Ty && View.disjoint Val Ty)
 
-[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
-type SymFnSoA =
+type SymFnSoA : struct(alignment = CacheLine) =
     { NameOff: View<int>
       NameLen: View<int>
       DeclNode: View<int>
@@ -26,8 +24,7 @@ type SymFnSoA =
       Aux: View<int> }
     invariant (NameLen.Length = NameOff.Length && DeclNode.Length = NameOff.Length && ParamStart.Length = NameOff.Length && ParamCnt.Length = NameOff.Length && RetTy.Length = NameOff.Length && Flags.Length = NameOff.Length && Aux.Length = NameOff.Length)
 
-[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
-type SymLocSoA =
+type SymLocSoA : struct(alignment = CacheLine) =
     { NameOff: View<int>
       NameLen: View<int>
       Ty: View<int>
@@ -36,14 +33,12 @@ type SymLocSoA =
       AuxVal: View<int> }
     invariant (NameLen.Length = NameOff.Length && Ty.Length = NameOff.Length && SlotInfo.Length = NameOff.Length && Kind.Length = NameOff.Length && AuxVal.Length = NameOff.Length)
 
-[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
-type SymStrSoA =
+type SymStrSoA : struct(alignment = CacheLine) =
     { Off: View<int>
       Len: View<int> }
     invariant (Len.Length = Off.Length && View.disjoint Off Len)
 
-[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
-type SymRecSoA =
+type SymRecSoA : struct(alignment = CacheLine) =
     { NameOff: View<int>
       NameLen: View<int>
       FldStart: View<int>
@@ -52,16 +47,14 @@ type SymRecSoA =
       OwnerMod: View<int> }
     invariant (NameLen.Length = NameOff.Length && FldStart.Length = NameOff.Length && FldCnt.Length = NameOff.Length && DeclNode.Length = NameOff.Length && OwnerMod.Length = NameOff.Length)
 
-[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
-type SymRecFldSoA =
+type SymRecFldSoA : struct(alignment = CacheLine) =
     { NameOff: View<int>
       NameLen: View<int>
       Ty: View<int>
       Flags: View<int> }
     invariant (NameLen.Length = NameOff.Length && Ty.Length = NameOff.Length && Flags.Length = NameOff.Length && View.disjoint NameOff NameLen && View.disjoint NameOff Ty && View.disjoint NameOff Flags && View.disjoint NameLen Ty && View.disjoint NameLen Flags && View.disjoint Ty Flags)
 
-[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
-type SymDuSoA =
+type SymDuSoA : struct(alignment = CacheLine) =
     { NameOff: View<int>
       NameLen: View<int>
       CaseStart: View<int>
@@ -70,8 +63,7 @@ type SymDuSoA =
       OwnerMod: View<int> }
     invariant (NameLen.Length = NameOff.Length && CaseStart.Length = NameOff.Length && CaseCnt.Length = NameOff.Length && DeclNode.Length = NameOff.Length && OwnerMod.Length = NameOff.Length)
 
-[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
-type SymDuCaseSoA =
+type SymDuCaseSoA : struct(alignment = CacheLine) =
     { NameOff: View<int>
       NameLen: View<int>
       DuId: View<int>
@@ -82,8 +74,7 @@ type SymDuCaseSoA =
       P2: View<int> }
     invariant (NameLen.Length = NameOff.Length && DuId.Length = NameOff.Length && Tag.Length = NameOff.Length && PayCnt.Length = NameOff.Length && P0.Length = NameOff.Length && P1.Length = NameOff.Length && P2.Length = NameOff.Length)
 
-[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
-type SymTupSoA =
+type SymTupSoA : struct(alignment = CacheLine) =
     { Arity: View<int>
       E0: View<int>
       E1: View<int>
@@ -94,14 +85,12 @@ type SymTupSoA =
       Kind: View<int> }
     invariant (E0.Length = Arity.Length && E1.Length = Arity.Length && E2.Length = Arity.Length && E3.Length = Arity.Length && ExOff.Length = Arity.Length && Aux0.Length = Arity.Length && Kind.Length = Arity.Length)
 
-[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
-type SymResSoA =
+type SymResSoA : struct(alignment = CacheLine) =
     { OkTy: View<int>
       ErrTy: View<int> }
     invariant (ErrTy.Length = OkTy.Length && View.disjoint OkTy ErrTy)
 
-[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
-type SymFnSigSoA =
+type SymFnSigSoA : struct(alignment = CacheLine) =
     { ParamCnt: View<int>
       RetTy: View<int>
       Flags: View<int>
@@ -112,8 +101,7 @@ type SymFnSigSoA =
       Aux: View<int> }
     invariant (RetTy.Length = ParamCnt.Length && Flags.Length = ParamCnt.Length && P0.Length = ParamCnt.Length && P1.Length = ParamCnt.Length && P2.Length = ParamCnt.Length && P3.Length = ParamCnt.Length && Aux.Length = ParamCnt.Length)
 
-[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
-type SymModSoA =
+type SymModSoA : struct(alignment = CacheLine) =
     { NameOff: View<int>
       NameLen: View<int>
       C2: View<int>
@@ -122,8 +110,7 @@ type SymModSoA =
       C5: View<int> }
     invariant (NameLen.Length = NameOff.Length && C2.Length = NameOff.Length && C3.Length = NameOff.Length && C4.Length = NameOff.Length && C5.Length = NameOff.Length)
 
-[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
-type SymSigElemSoA =
+type SymSigElemSoA : struct(alignment = CacheLine) =
     { SigIdx: View<int>
       C1: View<int>
       C2: View<int>
@@ -301,144 +288,117 @@ let symSigElemSoaOfSym (sym: int array) : SymSigElemSoA =
         let a = Arena.create (4 * 8 + 16)
         { SigIdx = Arena.alloc a 1; C1 = Arena.alloc a 1; C2 = Arena.alloc a 1; C3 = Arena.alloc a 1 }
 
-[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
-type SymDiagSoA =
+type SymDiagSoA : struct(alignment = CacheLine) =
     { Off: View<int>; Len: View<int>; CodeId: View<int>; Aux: View<int> }
     invariant (Len.Length = Off.Length && CodeId.Length = Off.Length && Aux.Length = Off.Length && View.disjoint Off Len && View.disjoint Off CodeId && View.disjoint Off Aux && View.disjoint Len CodeId && View.disjoint Len Aux && View.disjoint CodeId Aux)
 
-[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
-type SymCapSoA =
+type SymCapSoA : struct(alignment = CacheLine) =
     { Off: View<int>; Len: View<int>; Ty: View<int>; Flags: View<int> }
     invariant (Len.Length = Off.Length && Ty.Length = Off.Length && Flags.Length = Off.Length && View.disjoint Off Len && View.disjoint Off Ty && View.disjoint Off Flags && View.disjoint Len Ty && View.disjoint Len Flags && View.disjoint Ty Flags)
 
-[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
-type SymLamMetaSoA =
+type SymLamMetaSoA : struct(alignment = CacheLine) =
     { CapStart: View<int>; CapCnt: View<int>; Flags: View<int>; OwnerLetN: View<int> }
     invariant (CapCnt.Length = CapStart.Length && Flags.Length = CapStart.Length && OwnerLetN.Length = CapStart.Length && View.disjoint CapStart CapCnt && View.disjoint CapStart Flags && View.disjoint CapStart OwnerLetN && View.disjoint CapCnt Flags && View.disjoint CapCnt OwnerLetN && View.disjoint Flags OwnerLetN)
 
-[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
-type SymGTypeSoA =
+type SymGTypeSoA : struct(alignment = CacheLine) =
     { NameOff: View<int>; NameLen: View<int>; Kind: View<int>; DeclNode: View<int>
       TpStart: View<int>; TpCnt: View<int>; OwnerMod: View<int>; NameHash: View<int> }
     invariant (NameLen.Length = NameOff.Length && Kind.Length = NameOff.Length && DeclNode.Length = NameOff.Length && TpStart.Length = NameOff.Length && TpCnt.Length = NameOff.Length && OwnerMod.Length = NameOff.Length && NameHash.Length = NameOff.Length)
 
-[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
-type SymTParamSoA =
+type SymTParamSoA : struct(alignment = CacheLine) =
     { Off: View<int>; Len: View<int> }
     invariant (Len.Length = Off.Length && View.disjoint Off Len)
 
-[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
-type SymMonoTypeSoA =
+type SymMonoTypeSoA : struct(alignment = CacheLine) =
     { KindAndTid: View<int>; ArgCnt: View<int>; A0: View<int>; A1: View<int>; A2: View<int>; ConcreteId: View<int> }
     invariant (ArgCnt.Length = KindAndTid.Length && A0.Length = KindAndTid.Length && A1.Length = KindAndTid.Length && A2.Length = KindAndTid.Length && ConcreteId.Length = KindAndTid.Length)
 
-[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
-type SymTSubSoA =
+type SymTSubSoA : struct(alignment = CacheLine) =
     { Off: View<int>; Len: View<int>; ConcreteTy: View<int> }
     invariant (Len.Length = Off.Length && ConcreteTy.Length = Off.Length && View.disjoint Off Len && View.disjoint Off ConcreteTy && View.disjoint Len ConcreteTy)
 
-[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
-type SymMonoFnSoA =
+type SymMonoFnSoA : struct(alignment = CacheLine) =
     { TemplateFi: View<int>; ArgCnt: View<int>; A0: View<int>; A1: View<int>
       A2: View<int>; A3: View<int>; ConcreteFi: View<int>; Flags: View<int> }
     invariant (ArgCnt.Length = TemplateFi.Length && A0.Length = TemplateFi.Length && A1.Length = TemplateFi.Length && A2.Length = TemplateFi.Length && A3.Length = TemplateFi.Length && ConcreteFi.Length = TemplateFi.Length && Flags.Length = TemplateFi.Length)
 
-[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
-type SymMatchPlanSoA =
+type SymMatchPlanSoA : struct(alignment = CacheLine) =
     { Kind: View<int>; MinTag: View<int>; Mask: View<int>; Aux: View<int> }
     invariant (MinTag.Length = Kind.Length && Mask.Length = Kind.Length && Aux.Length = Kind.Length && View.disjoint Kind MinTag && View.disjoint Kind Mask && View.disjoint Kind Aux && View.disjoint MinTag Mask && View.disjoint MinTag Aux && View.disjoint Mask Aux)
 
-[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
-type SymEnumSoA =
+type SymEnumSoA : struct(alignment = CacheLine) =
     { NameOff: View<int>; NameLen: View<int>; CaseStart: View<int>; CaseCnt: View<int>
       MinVal: View<int>; MaxVal: View<int>; MetaWord: View<int>; DeclNode: View<int> }
     invariant (NameLen.Length = NameOff.Length && CaseStart.Length = NameOff.Length && CaseCnt.Length = NameOff.Length && MinVal.Length = NameOff.Length && MaxVal.Length = NameOff.Length && MetaWord.Length = NameOff.Length && DeclNode.Length = NameOff.Length)
 
-[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
-type SymEnumCaseSoA =
+type SymEnumCaseSoA : struct(alignment = CacheLine) =
     { NameOff: View<int>; NameLen: View<int>; EnumId: View<int>; ConstVal: View<int> }
     invariant (NameLen.Length = NameOff.Length && EnumId.Length = NameOff.Length && ConstVal.Length = NameOff.Length && View.disjoint NameOff NameLen && View.disjoint NameOff EnumId && View.disjoint NameOff ConstVal && View.disjoint NameLen EnumId && View.disjoint NameLen ConstVal && View.disjoint EnumId ConstVal)
 
-[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
-type SymRfnSoA =
+type SymRfnSoA : struct(alignment = CacheLine) =
     { FnTyId: View<int>; PNameTok0: View<int>; PNameTok1: View<int>; ReqPredN: View<int>
       EnsPredN: View<int>; EnsRetTok: View<int>; RfnNode: View<int>; Flags: View<int> }
     invariant (PNameTok0.Length = FnTyId.Length && PNameTok1.Length = FnTyId.Length && ReqPredN.Length = FnTyId.Length && EnsPredN.Length = FnTyId.Length && EnsRetTok.Length = FnTyId.Length && RfnNode.Length = FnTyId.Length && Flags.Length = FnTyId.Length)
 
-[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
-type SymCeOpSoA =
+type SymCeOpSoA : struct(alignment = CacheLine) =
     { OwnerModId: View<int>; OpKind: View<int>; FnId: View<int>; CustomNameTok: View<int> }
     invariant (OpKind.Length = OwnerModId.Length && FnId.Length = OwnerModId.Length && CustomNameTok.Length = OwnerModId.Length && View.disjoint OwnerModId OpKind && View.disjoint OwnerModId FnId && View.disjoint OwnerModId CustomNameTok && View.disjoint OpKind FnId && View.disjoint OpKind CustomNameTok && View.disjoint FnId CustomNameTok)
 
-[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
-type SymCeSeqSoA =
+type SymCeSeqSoA : struct(alignment = CacheLine) =
     { VarTok: View<int>; LoN: View<int>; HiN: View<int>; CondN: View<int>
       YieldN: View<int>; C5: View<int>; C6: View<int>; C7: View<int> }
     invariant (LoN.Length = VarTok.Length && HiN.Length = VarTok.Length && CondN.Length = VarTok.Length && YieldN.Length = VarTok.Length && C5.Length = VarTok.Length && C6.Length = VarTok.Length && C7.Length = VarTok.Length)
 
-[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
-type SymCeExtSoA =
+type SymCeExtSoA : struct(alignment = CacheLine) =
     { ExtModId: View<int>; TargetModId: View<int> }
     invariant (TargetModId.Length = ExtModId.Length && View.disjoint ExtModId TargetModId)
 
-[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
-type SymCeOpenSoA =
+type SymCeOpenSoA : struct(alignment = CacheLine) =
     { ModId: View<int>; OpenOff: View<int>; ScopeEndOff: View<int>; Aux: View<int> }
     invariant (OpenOff.Length = ModId.Length && ScopeEndOff.Length = ModId.Length && Aux.Length = ModId.Length && View.disjoint ModId OpenOff && View.disjoint ModId ScopeEndOff && View.disjoint ModId Aux && View.disjoint OpenOff ScopeEndOff && View.disjoint OpenOff Aux && View.disjoint ScopeEndOff Aux)
 
-[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
-type SymDocAttrSoA =
+type SymDocAttrSoA : struct(alignment = CacheLine) =
     { ItemKind: View<int>; ItemId: View<int>; DocFlags: View<int>
       DocGroupTok: View<int>; LifeMsgTok: View<int>; MustUseMsgTok: View<int> }
     invariant (ItemId.Length = ItemKind.Length && DocFlags.Length = ItemKind.Length && DocGroupTok.Length = ItemKind.Length && LifeMsgTok.Length = ItemKind.Length && MustUseMsgTok.Length = ItemKind.Length)
 
-[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
-type SymRecLayoutSoA =
+type SymRecLayoutSoA : struct(alignment = CacheLine) =
     { LayoutKind: View<int>; AlignAndMeta: View<int>; TotalBits: View<int>; CarrierBits: View<int> }
     invariant (AlignAndMeta.Length = LayoutKind.Length && TotalBits.Length = LayoutKind.Length && CarrierBits.Length = LayoutKind.Length && View.disjoint LayoutKind AlignAndMeta && View.disjoint LayoutKind TotalBits && View.disjoint LayoutKind CarrierBits && View.disjoint AlignAndMeta TotalBits && View.disjoint AlignAndMeta CarrierBits && View.disjoint TotalBits CarrierBits)
 
-[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
-type SymRecBitFldSoA =
+type SymRecBitFldSoA : struct(alignment = CacheLine) =
     { BitOff: View<int>; BitWidth: View<int>; Bias: View<int>; Flags: View<int> }
     invariant (BitWidth.Length = BitOff.Length && Bias.Length = BitOff.Length && Flags.Length = BitOff.Length && View.disjoint BitOff BitWidth && View.disjoint BitOff Bias && View.disjoint BitOff Flags && View.disjoint BitWidth Bias && View.disjoint BitWidth Flags && View.disjoint Bias Flags)
 
-[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
-type SymAbbrevSoA =
+type SymAbbrevSoA : struct(alignment = CacheLine) =
     { C0: View<int>; C1: View<int>; C2: View<int>; C3: View<int>; C4: View<int>; C5: View<int>; C6: View<int>; C7: View<int> }
     invariant (C1.Length = C0.Length && C2.Length = C0.Length && C3.Length = C0.Length && C4.Length = C0.Length && C5.Length = C0.Length && C6.Length = C0.Length && C7.Length = C0.Length)
 
-[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
-type SymCsConstrSoA =
+type SymCsConstrSoA : struct(alignment = CacheLine) =
     { C0: View<int>; C1: View<int>; C2: View<int>; C3: View<int>; C4: View<int>; C5: View<int>; C6: View<int>; C7: View<int> }
     invariant (C1.Length = C0.Length && C2.Length = C0.Length && C3.Length = C0.Length && C4.Length = C0.Length && C5.Length = C0.Length && C6.Length = C0.Length && C7.Length = C0.Length)
 
-[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
-type SymCsMemSoA =
+type SymCsMemSoA : struct(alignment = CacheLine) =
     { C0: View<int>; C1: View<int>; C2: View<int>; C3: View<int> }
     invariant (C1.Length = C0.Length && C2.Length = C0.Length && C3.Length = C0.Length && View.disjoint C0 C1 && View.disjoint C0 C2 && View.disjoint C0 C3 && View.disjoint C1 C2 && View.disjoint C1 C3 && View.disjoint C2 C3)
 
-[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
-type SymCsLawSoA =
+type SymCsLawSoA : struct(alignment = CacheLine) =
     { C0: View<int>; C1: View<int>; C2: View<int>; C3: View<int> }
     invariant (C1.Length = C0.Length && C2.Length = C0.Length && C3.Length = C0.Length && View.disjoint C0 C1 && View.disjoint C0 C2 && View.disjoint C0 C3 && View.disjoint C1 C2 && View.disjoint C1 C3 && View.disjoint C2 C3)
 
-[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
-type SymFnCsMapSoA =
+type SymFnCsMapSoA : struct(alignment = CacheLine) =
     { C0: View<int>; C1: View<int> }
     invariant (C1.Length = C0.Length && View.disjoint C0 C1)
 
-[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
-type SymCsAblawHeadSoA =
+type SymCsAblawHeadSoA : struct(alignment = CacheLine) =
     { C0: View<int>; C1: View<int>; C2: View<int>; C3: View<int>; C4: View<int>; C5: View<int> }
     invariant (C1.Length = C0.Length && C2.Length = C0.Length && C3.Length = C0.Length && C4.Length = C0.Length && C5.Length = C0.Length)
 
-[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
-type SymCsAblawTailSoA =
+type SymCsAblawTailSoA : struct(alignment = CacheLine) =
     { C6: View<int>; C7: View<int>; C8: View<int>; C9: View<int> }
     invariant (C7.Length = C6.Length && C8.Length = C6.Length && C9.Length = C6.Length && View.disjoint C6 C7 && View.disjoint C6 C8 && View.disjoint C6 C9 && View.disjoint C7 C8 && View.disjoint C7 C9 && View.disjoint C8 C9)
 
-[<Struct>]
-type SymCsAblawSoA = { Head: SymCsAblawHeadSoA; Tail: SymCsAblawTailSoA }
+type SymCsAblawSoA : struct = { Head: SymCsAblawHeadSoA; Tail: SymCsAblawTailSoA }
 
 let symDiagSoaOfSym (sym: int array) : SymDiagSoA =
     if sym.Length >= SYM_CAP then
@@ -763,27 +723,23 @@ let symCsAblawSoaOfSym (sym: int array) : SymCsAblawSoA =
             { C6 = Arena.alloc a 1; C7 = Arena.alloc a 1; C8 = Arena.alloc a 1; C9 = Arena.alloc a 1 }
         { Head = h; Tail = t }
 
-[<Struct>]
-type SymCoreSoA =
+type SymCoreSoA : struct =
     { Const: SymConstSoA; Fn: SymFnSoA; Loc: SymLocSoA; Str: SymStrSoA
       Rec: SymRecSoA; RecFld: SymRecFldSoA; Du: SymDuSoA; DuCase: SymDuCaseSoA
       Tup: SymTupSoA; Res: SymResSoA; FnSig: SymFnSigSoA; Mod: SymModSoA; SigElem: SymSigElemSoA }
 
-[<Struct>]
-type SymExtSoA =
+type SymExtSoA : struct =
     { Diag: SymDiagSoA; Cap: SymCapSoA; LamMeta: SymLamMetaSoA; GType: SymGTypeSoA
       TParam: SymTParamSoA; MonoType: SymMonoTypeSoA; TSub: SymTSubSoA; MonoFn: SymMonoFnSoA
       MatchPlan: SymMatchPlanSoA; Enum: SymEnumSoA; EnumCase: SymEnumCaseSoA; Rfn: SymRfnSoA
       CeOp: SymCeOpSoA; CeSeq: SymCeSeqSoA; CeExt: SymCeExtSoA; CeOpen: SymCeOpenSoA
       DocAttr: SymDocAttrSoA; RecLayout: SymRecLayoutSoA; RecBitFld: SymRecBitFldSoA }
 
-[<Struct>]
-type SymCsSoA =
+type SymCsSoA : struct =
     { Abbrev: SymAbbrevSoA; CsConstr: SymCsConstrSoA; CsMem: SymCsMemSoA
       CsLaw: SymCsLawSoA; FnCsMap: SymFnCsMapSoA; CsAblaw: SymCsAblawSoA }
 
-[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
-type ZiBitsetSoA = {
+type ZiBitsetSoA : struct(alignment = CacheLine) = {
     Settled : View<int>
     Values  : View<int>
 } invariant (Settled.Length = SYM_ZI_WORDS && Values.Length = Settled.Length && View.disjoint Settled Values)
@@ -794,8 +750,7 @@ let ziBitsetSoaOfSym (sym: int array) : ZiBitsetSoA =
     let vCol = View.slice (int SymRegion.ZiValBase) ((int SymRegion.ZiValBase) + SYM_ZI_WORDS - 1) sym
     { Settled = sCol; Values = vCol }
 
-[<Struct>]
-type SymStore =
+type SymStore : struct =
     { Raw: int array
       Core: SymCoreSoA
       Ext: SymExtSoA
@@ -821,8 +776,7 @@ let symStoreCreate (cap: int) : SymStore =
           CsLaw = symCsLawSoaOfSym raw; FnCsMap = symFnCsMapSoaOfSym raw; CsAblaw = symCsAblawSoaOfSym raw }
       Zi = ziBitsetSoaOfSym raw }
 
-[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
-type AstSoA =
+type AstSoA : struct(alignment = CacheLine) =
     { Kind: View<NodeKind>
       F1: View<NodeIndex>
       F2: View<NodeIndex>
@@ -859,8 +813,7 @@ let astSetSlot (ast: AstSoA) (nid: int) (slot: int) (v: int) : unit =
         | 7 -> ast.Aux.[nid] <- v
         | _ -> ()
 
-[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
-type FileSpanSoA =
+type FileSpanSoA : struct(alignment = CacheLine) =
     { Start: View<SourceOffset>
       End: View<SourceOffset> }
     invariant (End.Length = Start.Length && View.disjoint Start End)
@@ -872,8 +825,7 @@ let fileSpanSoaCreate (cap: int) : FileSpanSoA =
     let c1 : View<SourceOffset> = Arena.alloc a n
     { Start = c0; End = c1 }
 
-[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
-type SegSpanSoA =
+type SegSpanSoA : struct(alignment = CacheLine) =
     { Start: View<SourceOffset>
       Len: View<SourceOffset> }
     invariant (Len.Length = Start.Length && View.disjoint Start Len)
@@ -885,8 +837,7 @@ let segSpanSoaCreate (cap: int) : SegSpanSoA =
     let c1 : View<SourceOffset> = Arena.alloc a n
     { Start = c0; Len = c1 }
 
-[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
-type TokenSoA =
+type TokenSoA : struct(alignment = CacheLine) =
     { Kind: View<TokenKind>
       Start: View<SourceOffset>
       Len: View<SourceOffset>
@@ -911,8 +862,7 @@ let tokIsLineStart (tok: TokenSoA) (ti: int) : bool = tok.Meta.[ti].LineStart
 /// RFC 0007 Dogfooding (T06): Tier-2 Inferred `StructOfArrays` (`DisjointColumns`, `CacheLine`-aligned) for PHG nodes.
 /// Split cleanly into 6 hot structural/graph columns (`PhgNodesCoreSoA`) + 6 analysis/range/reachability columns (`PhgNodesAnaSoA`),
 /// both allocated from one contiguous `Arena` in `phgNodesSoaCreate`.
-[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
-type PhgNodesCoreSoA = {
+type PhgNodesCoreSoA : struct(alignment = CacheLine) = {
     Kind   : View<NodeKind>
     Parent : View<NodeIndex>
     Scope  : View<NodeIndex>
@@ -929,8 +879,7 @@ type PhgNodesCoreSoA = {
     View.disjoint RefTgt Type && View.disjoint RefTgt Selw && View.disjoint Type Selw
 )
 
-[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
-type PhgNodesAnaSoA = {
+type PhgNodesAnaSoA : struct(alignment = CacheLine) = {
     Esc    : View<EscapeKind>
     Plc    : View<PlacementKind>
     Reach  : View<bool>
@@ -947,8 +896,7 @@ type PhgNodesAnaSoA = {
     View.disjoint RValid RMin && View.disjoint RValid RMax && View.disjoint RMin RMax
 )
 
-[<Struct>]
-type PhgNodesSoA = {
+type PhgNodesSoA : struct = {
     Core : PhgNodesCoreSoA
     Ana  : PhgNodesAnaSoA
 }
@@ -977,8 +925,7 @@ let phgNodesSoaCreate (cap: int) : PhgNodesSoA =
     }
 
 /// RFC 0007 Dogfooding (T05): Tier-2 Inferred `StructOfArrays` (`DisjointColumns`, `CacheLine`-aligned) for PHG hyperedges.
-[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
-type PhgEdgesSoA = {
+type PhgEdgesSoA : struct(alignment = CacheLine) = {
     Cro      : View<NodeIndex>
     Target   : View<NodeIndex>
     SrcStart : View<NodeIndex>
@@ -1002,8 +949,7 @@ let phgEdgesSoaCreate (cap: int) : PhgEdgesSoA =
     { Cro = c0; Target = c1; SrcStart = c2; SrcCount = c3 }
 
 /// RFC 0007 Dogfooding (T03): Tier-2 Inferred `StructOfArrays` (`DisjointColumns`, `CacheLine`-aligned) for PHG obligations.
-[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
-type PhgObsSoA = {
+type PhgObsSoA : struct(alignment = CacheLine) = {
     Site   : View<NodeIndex>
     Kind   : View<ObligationKind>
     Status : View<ObligationStatus>
@@ -1035,8 +981,7 @@ let phgObsSoaCreate (cap: int) : PhgObsSoA =
     { Site = c0; Kind = c1; Status = c2; Lo = c3; Hi = c4; Aux = c5 }
 
 /// RFC 0007 Dogfooding (T04): Tier-2 Inferred `StructOfArrays` (`DisjointColumns`, `CacheLine`-aligned) for PHG contracts.
-[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
-type PhgCtsSoA = {
+type PhgCtsSoA : struct(alignment = CacheLine) = {
     Owner  : View<NodeIndex>
     Clause : View<NodeIndex>
     Pred   : View<NodeIndex>
@@ -1068,8 +1013,7 @@ let phgCtsSoaCreate (cap: int) : PhgCtsSoA =
     { Owner = c0; Clause = c1; Pred = c2; Else = c3; Packed = c4; Aux = c5 }
 
 /// RFC 0007 Dogfooding (T02): Tier-2 Inferred `StructOfArrays` (`DisjointColumns`, `CacheLine`-aligned) for the closed-set universe table.
-[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
-type PhgCsUnivSoA = {
+type PhgCsUnivSoA : struct(alignment = CacheLine) = {
     Hash  : View<int>
     Outer : View<int>
     Ty    : View<int>
@@ -1093,8 +1037,7 @@ let phgCsUnivSoaCreate (arena: Arena) : PhgCsUnivSoA =
     { Hash = c0; Outer = c1; Ty = c2; Fp = c3 }
 
 /// RFC 0007 Dogfooding (T01): Tier-2 Inferred `StructOfArrays` (`DisjointColumns`, `CacheLine`-aligned) for the 8-column `PhgTheoremStore`.
-[<Struct; StructLayout(Alignment = AlignmentKind.CacheLine)>]
-type PhgTheoremSoA = {
+type PhgTheoremSoA : struct(alignment = CacheLine) = {
     Id        : View<int>
     PremiseFp : View<int>
     BodyFp    : View<int>

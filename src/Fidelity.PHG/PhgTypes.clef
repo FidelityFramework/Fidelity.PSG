@@ -4,16 +4,13 @@ module Fidelity.PHG.PhgTypes
 // Pure Published PHG Types, Wire Tags, Bitfield Codecs & Invariants
 // (PHG001-PHG003, ALEX001-ALEX003: zero compiler/I/O dependencies)
 // =========================================================================
-let [<Literal>] AST_COLS = 8
+let literal AST_COLS = 8
 
-[<Struct>]
-type SourceOffset = { Pos: int } invariant (-1 <= Pos && Pos <= 2147483647)
+type SourceOffset : struct = { Pos: int } invariant (-1 <= Pos && Pos <= 2147483647)
 
-[<Struct>]
-type NodeIndex = { Idx: int } invariant (-2147483648 <= Idx && Idx <= 2147483647)
+type NodeIndex : struct = { Idx: int } invariant (-2147483648 <= Idx && Idx <= 2147483647)
 
-[<Struct>]
-type SmallCount = { N: int } invariant (-32768 <= N && N <= 32767)
+type SmallCount : struct = { N: int } invariant (-32768 <= N && N <= 32767)
 
 let sourceOffset (x: int) : SourceOffset =
     if x >= -1 && x <= 2147483647 then { Pos = x } else { Pos = -1 }
@@ -24,12 +21,11 @@ let nodeIndex (x: int) : NodeIndex =
 let smallCount (x: int) : SmallCount =
     if x >= -32768 && x <= 32767 then { N = x } else { N = 0 }
 
-let [<Literal>] TOK_COLS = 4
-let [<Literal>] TOK_COL_MASK = 65535
-let [<Literal>] TOK_LINESTART_SHIFT = 16
+let literal TOK_COLS = 4
+let literal TOK_COL_MASK = 65535
+let literal TOK_LINESTART_SHIFT = 16
 
-[<Struct; StructLayout(LayoutKind.BitPacked)>]
-type TokMetaPacked = {
+type TokMetaPacked : struct(layout = BitPacked) = {
     LineStart : bool
     Col       : int
 } invariant (0 <= Col && Col <= TOK_COL_MASK)
@@ -1539,9 +1535,9 @@ let isContiguousTy (t: int) : bool =
     isAnyArrTyPhg t || isAnyViewTy t
 
 // RFC 0007 Settled Layout, BitPacked, ZeroInhabited, Two-Tier SoA & Arena Alignment Contracts
-let [<Literal>] REC_LAYOUT_STRIDE = 4
-let [<Literal>] REC_BITFLD_STRIDE = 4
-let [<Literal>] BITPACKED_CPU_MAX_BITS = 64
+let literal REC_LAYOUT_STRIDE = 4
+let literal REC_BITFLD_STRIDE = 4
+let literal BITPACKED_CPU_MAX_BITS = 64
 
 type LayoutKind =
     | Sequential = 0
@@ -1608,7 +1604,7 @@ let recBitFldSlotOff (s: RecBitFldSlot) : int =
     ensure fun r -> r >= 0 && r < REC_BITFLD_STRIDE && r = int s
     int s
 
-/// Pack `[<Struct; StructLayout(...)>]` declaration attributes into `DeclRec` slot `+4` before TypeChecker assigns `ri`.
+/// Pack `struct(...)` declaration attributes into `DeclRec` slot `+4` before TypeChecker assigns `ri`.
 let packDeclRecAttrWord (isStruct: int) (layoutKind: int) (alignKind: int) (hasPack1: int) (invalidArg: int) (badPack: int) : int =
     require (0 <= isStruct && isStruct <= 1 && 0 <= layoutKind && layoutKind <= 2 && 0 <= alignKind && alignKind <= 2 && 0 <= hasPack1 && hasPack1 <= 1 && 0 <= invalidArg && invalidArg <= 1 && 0 <= badPack && badPack <= 1)
     ensure fun r ->
@@ -1738,12 +1734,12 @@ let alignBytesForKind (ak: AlignmentKind) : int =
     | AlignmentKind.Page -> 4096
     | _ -> 8
 
-let [<Literal>] ENUM_META_FLAGS_BIT = 1073741824
+let literal ENUM_META_FLAGS_BIT = 1073741824
 
 // RFC 0007 Dogfooding: Bit-packed `EnumMetaPacked` (29/32 bits, exact match to `SYM_ENUM_BASE + 6` word layout).
-let [<Literal>] ENUM_OWNER_MOD_MAX = 4095
-let [<Literal>] ENUM_EXACT_BITS_MAX = 127
-let [<Literal>] ENUM_CARRIER_BITS_MAX = 255
+let literal ENUM_OWNER_MOD_MAX = 4095
+let literal ENUM_EXACT_BITS_MAX = 127
+let literal ENUM_CARRIER_BITS_MAX = 255
 
 require let enumMetaFieldsValid (carrierBits: int) (exactBits: int) (ownerMod: int) : bool =
     0 <= carrierBits && carrierBits <= ENUM_CARRIER_BITS_MAX
@@ -1756,8 +1752,7 @@ prove let enumMetaBitWidthTotal : int =
 prove enum_meta_bitpacked_fits_i32 =
     ensure (enumMetaBitWidthTotal = 30 && enumMetaBitWidthTotal <= 32)
 
-[<Struct; StructLayout(LayoutKind.BitPacked)>]
-type EnumMetaPacked = {
+type EnumMetaPacked : struct(layout = BitPacked) = {
     IsFlags     : bool
     OwnerMod    : int
     IsChar      : bool
@@ -1879,7 +1874,7 @@ type PhgT4Flag =
     | Branchless = 2
 
 // PhgNodes stride 12 per node (0 .. n-1)
-let [<Literal>] PN_STRIDE = 12
+let literal PN_STRIDE = 12
 
 type PhgNodeField =
     | Kind = 0
@@ -2039,11 +2034,11 @@ prove phg_simd4_pad_idempotent (x: int) (v0: int) (v1: int) (v2: int) =
 
 // RFC 0007 Dogfooding: Bit-packed `PhgSelwMeta` (44/64 bits, bit-for-bit identical to `PN_SELW` / `FPHGIDX4` layout!)
 // and Tier-2 Inferred `StructOfArrays` (`PhgTheoremSoA`) over the 8-column `PhgTheoremStore`.
-let [<Literal>] SELW_WIDTH_WORD_MAX = 511
-let [<Literal>] SELW_NIBBLE_MAX = 15
-let [<Literal>] SELW_META_MAX = 255
-let [<Literal>] SELW_PLAN_IDX_MAX = 65535
-let [<Literal>] SELW_RESERVED_MAX = 7
+let literal SELW_WIDTH_WORD_MAX = 511
+let literal SELW_NIBBLE_MAX = 15
+let literal SELW_META_MAX = 255
+let literal SELW_PLAN_IDX_MAX = 65535
+let literal SELW_RESERVED_MAX = 7
 
 require let phgSelwFieldsValid (wWord: int) (dp: int) (rsn: int) (meta: int) (planIdx1: int) : bool =
     0 <= wWord && wWord <= SELW_WIDTH_WORD_MAX
@@ -2058,8 +2053,7 @@ prove let phgSelwBitWidthTotal : int =
 prove phg_selw_bitpacked_fits_i64 =
     ensure (phgSelwBitWidthTotal = 44 && phgSelwBitWidthTotal <= 64)
 
-[<Struct; StructLayout(LayoutKind.BitPacked)>]
-type PhgSelwMeta = {
+type PhgSelwMeta : struct(layout = BitPacked) = {
     PlanIdx1  : int
     Meta      : int
     Reason    : int
@@ -2094,8 +2088,7 @@ prove phg_selw_packed_fits_i64 =
 /// RFC 0007 BitPacked column element for `PhgNodesCoreSoA.Selw` (49 bits in `i64`).
 /// Eliminates all manual bit shifts/masks on settled NTU width, unsignedness, loop nesting,
 /// dispatch plan/reason/meta/slot, and exact minimal bit-width.
-[<Struct; StructLayout(LayoutKind.BitPacked)>]
-type PhgSelwPacked = {
+type PhgSelwPacked : struct(layout = BitPacked) = {
     ExactBits  : int
     PlanIdx1   : int
     Meta       : int
@@ -2124,8 +2117,7 @@ prove phg_ct_packed_fits_i32 =
     ensure (phgCtPackedBitWidthTotal = 24 && phgCtPackedBitWidthTotal <= 32)
 
 /// RFC 0007 BitPacked column element for `PhgCtsSoA.Packed` and `IncCacheCtsSoA.Packed` (24 bits in `i32`).
-[<Struct; StructLayout(LayoutKind.BitPacked)>]
-type PhgCtPacked = {
+type PhgCtPacked : struct(layout = BitPacked) = {
     Flags     : int
     Discharge : int
     Kind      : int
@@ -2241,7 +2233,7 @@ let phgFallbackReasonName (rsn: int) : string =
     | DispatchFallbackReason.ArmCntLimit -> "arm/pool limit"
     | _ -> "none"
 
-let [<Literal>] CT_STRIDE = 6
+let literal CT_STRIDE = 6
 
 // Compile-time theorem directly beside contract bit-packing (inlined from Rocq `PhgRevisionBinary.v`; zero runtime MLIR ops).
 prove phgContractPackRoundtrip (clauseKind: int) (discharge: int) (flags: int) =

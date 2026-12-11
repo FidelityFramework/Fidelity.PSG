@@ -8,8 +8,8 @@ open Fidelity.PHG.PhgCsrGraph
 // FPHGIDX4 Schema v2 Zero-Copy Binary Revision & Scope Codec
 // =========================================================================
 // FPHGIDX4 Schema v2 constants
-let [<Literal>] FPHG4_HEADER_BYTES = 96
-let [<Literal>] FPHG4_SCHEMA_VER = 2
+let literal FPHG4_HEADER_BYTES = 96
+let literal FPHG4_SCHEMA_VER = 2
 
 type Fphg4Flag =
     | Contracts = 1
