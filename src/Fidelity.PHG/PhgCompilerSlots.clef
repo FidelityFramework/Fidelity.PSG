@@ -382,7 +382,7 @@ let literal SYM_PHG_AUX_CAP = 32768
 let literal SYM_CONST_CAP = 2048
 let literal SYM_LOC_CAP = 5460
 let literal SYM_STR_CAP = 32768
-let literal SYM_REC_CAP = 1364
+let literal SYM_REC_CAP = 1000
 let literal SYM_REC_FLD_CAP = 4096
 let literal SYM_DU_CAP = 680
 let literal SYM_DU_CASE_CAP = 2560
@@ -394,7 +394,10 @@ let literal SYM_SIG_ELEM_CAP = 10240
 
 prove sym_core_soa_regions_in_bounds =
     ensure (
-        (int SymRegion.ConstBase) + SYM_CONST_CAP * 4 <= (int SymRegion.ExternCtBase)
+        SYM_REC_CAP <= (int TypeRange.DuBase) - (int TypeRange.RecBase)
+        && SYM_REC_CAP <= SYM_REC_FLAGS_CAP
+        && SYM_REC_CAP <= SYM_REC_INV_CAP
+        && (int SymRegion.ConstBase) + SYM_CONST_CAP * 4 <= (int SymRegion.ExternCtBase)
         && (int SymRegion.ExternCtBase) + SYM_FN_CAP <= (int SymRegion.MutualGrpBase)
         && SYM_MUTUAL_GRP_CAP = SYM_FN_CAP
         && (int SymRegion.MutualGrpBase) + SYM_MUTUAL_GRP_CAP <= (int SymRegion.LocBase)

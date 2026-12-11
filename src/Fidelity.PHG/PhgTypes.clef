@@ -267,6 +267,7 @@ type DiagKind =
     | InvalidHardwareAxisPin = 121
     | ImplicitLayoutCopyDisallowed = 122
     | BareWireAxisStrideMismatch = 123
+    | LinearInverseMultiplicity = 124
 
 type AbiRetKind =
     | None = 0
@@ -285,7 +286,7 @@ type ProofOutcome =
     | Refuted = 2
 
 let toDiagKind (raw: int) : DiagKind =
-    if raw >= 0 && raw <= 123 then enum<DiagKind>(raw)
+    if raw >= 0 && raw <= 124 then enum<DiagKind>(raw)
     else DiagKind.Unknown
 
 // Pure-NTU unboxed closed-set, CE specificity, parser, signature, and generic-type enums
@@ -546,6 +547,7 @@ type TcFlagSlot =
     | AuditPassed = 9
     | AuditFailed = 10
     | FoldMask = 11
+    | TargetPlat = 12
 
 type AstSlot =
     | Kind = 0
@@ -1518,7 +1520,6 @@ type CallKind =
     | PromiseResolve = 96
     | CeAsyncAll = 97
     | FmtChar = 98
-    | Id = 99
     | SimdMatchEq16 = 99
     | SimdMatchEq32 = 100
     | ViewOfArray = 101
@@ -1541,11 +1542,12 @@ type CallKind =
     | ArenaAllocInit = 118
     | ArenaRemaining = 119
     | ArenaReset = 120
+    | Id = 121
 
 let toCallKind (raw: int) : CallKind =
-    if raw >= 0 && raw <= 120 then enum<CallKind>(raw)
+    if raw >= 0 && raw <= 121 then enum<CallKind>(raw)
     else CallKind.User
-// RFC 0005/0007 View, Owned Array Slice, Built-in List & Arena call kinds (disjoint 101..120)
+// RFC 0005/0007 View, Owned Array Slice, Built-in List & Arena call kinds (disjoint 101..121)
 
 prove ck_simd_promise_disjoint =
     ensure (
@@ -1555,6 +1557,9 @@ prove ck_simd_promise_disjoint =
         && (int CallKind.FmtChar) = 98
         && (int CallKind.SimdMatchEq16) = 99
         && (int CallKind.SimdMatchEq32) = 100
+        && (int CallKind.Id) = 121
+        && (int CallKind.Id) <> (int CallKind.SimdMatchEq16)
+        && (int CallKind.Id) > (int CallKind.ArenaReset)
         && (int CallKind.SimdMatchEq16) <> (int CallKind.PromiseResolve)
         && (int CallKind.SimdMatchEq32) <> (int CallKind.CeAsyncAll)
         && (int CallKind.SimdMatchEq16) <> (int CallKind.SimdMatchEq32)
@@ -1847,7 +1852,12 @@ prove let enumMetaBitWidthTotal : int =
     1 + 12 + 1 + 7 + 1 + 8
 
 prove enum_meta_bitpacked_fits_i32 =
-    ensure (enumMetaBitWidthTotal = 30 && enumMetaBitWidthTotal <= 32)
+    ensure (
+        enumMetaBitWidthTotal = 30
+        && enumMetaBitWidthTotal <= 32
+        && ENUM_META_FLAGS_BIT = (1 <<< 30)
+        && ((ENUM_OWNER_MOD_MAX <<< 17) &&& ENUM_META_FLAGS_BIT) = 0
+    )
 
 type EnumMetaPacked : struct(layout = BitPacked) = {
     IsFlags     : bool
@@ -1858,12 +1868,39 @@ type EnumMetaPacked : struct(layout = BitPacked) = {
     CarrierBits : int
 } invariant (enumMetaFieldsValid CarrierBits ExactBits OwnerMod)
 
+let packEnumMetaWithFlags (carrierBits: int) (isU: int) (exactBits: int) (isChar: int) (ownerMod: int) (isFlags: int) : int =
+    require (0 <= carrierBits && carrierBits <= ENUM_CARRIER_BITS_MAX && 0 <= isU && isU <= 1 && 0 <= exactBits && exactBits <= ENUM_EXACT_BITS_MAX && 0 <= isChar && isChar <= 1 && 0 <= ownerMod && ownerMod <= ENUM_OWNER_MOD_MAX && 0 <= isFlags && isFlags <= 1)
+    ensure fun r ->
+        (r &&& ENUM_CARRIER_BITS_MAX) = carrierBits
+        && ((r >>> 8) &&& 1) = isU
+        && ((r >>> 9) &&& ENUM_EXACT_BITS_MAX) = exactBits
+        && ((r >>> 16) &&& 1) = isChar
+        && ((r >>> 17) &&& ENUM_OWNER_MOD_MAX) = ownerMod
+        && ((r >>> 30) &&& 1) = isFlags
+    carrierBits ||| (isU <<< 8) ||| (exactBits <<< 9) ||| (isChar <<< 16) ||| (ownerMod <<< 17) ||| (isFlags <<< 30)
+
 let packEnumMetaRecord (m: EnumMetaPacked) : int =
-    ensure fun r -> (r &&& ENUM_CARRIER_BITS_MAX) = m.CarrierBits && ((r >>> 9) &&& ENUM_EXACT_BITS_MAX) = m.ExactBits && ((r >>> 17) &&& ENUM_OWNER_MOD_MAX) = m.OwnerMod
+    ensure fun r ->
+        (r &&& ENUM_CARRIER_BITS_MAX) = m.CarrierBits
+        && ((r >>> 9) &&& ENUM_EXACT_BITS_MAX) = m.ExactBits
+        && ((r >>> 17) &&& ENUM_OWNER_MOD_MAX) = m.OwnerMod
+        && ((r >>> 30) &&& 1) >= 0 && ((r >>> 30) &&& 1) <= 1
     let uBit = if m.IsUnsigned then 1 else 0
     let cBit = if m.IsChar then 1 else 0
     let fBit = if m.IsFlags then 1 else 0
-    m.CarrierBits ||| (uBit <<< 8) ||| (m.ExactBits <<< 9) ||| (cBit <<< 16) ||| (m.OwnerMod <<< 17) ||| (fBit <<< 29)
+    packEnumMetaWithFlags m.CarrierBits uBit m.ExactBits cBit m.OwnerMod fBit
+
+prove enum_meta_flags_roundtrip_bit30 =
+    let wOn = packEnumMetaWithFlags 32 1 16 0 123 1
+    let wOff = packEnumMetaWithFlags 32 1 16 0 123 0
+    ensure (
+        (wOn &&& ENUM_META_FLAGS_BIT) <> 0
+        && (wOff &&& ENUM_META_FLAGS_BIT) = 0
+        && ((wOn >>> 8) &&& 1) = 1
+        && ((wOn >>> 16) &&& 1) = 0
+        && ((wOn >>> 30) &&& 1) = 1
+        && ((wOff >>> 30) &&& 1) = 0
+    )
 
 let unpackEnumMeta (meta: int) : EnumMetaPacked =
     {
