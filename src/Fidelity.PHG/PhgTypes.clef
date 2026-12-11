@@ -285,6 +285,10 @@ type DiagKind =
     | PlatformAsyncQuiescenceViolation = 139
     | ActorRefStaleIncarnation = 140
     | ControlPlaneDataPlaneContention = 141
+    | PatProtocolUnboundedStar = 142
+    | PatProtocolMultisetViolation = 143
+    | PatSelectiveReceiveDuplicateTag = 144
+    | ReactorCombineNotAssociative = 145
 
 type AbiRetKind =
     | None = 0
@@ -307,7 +311,7 @@ type ProofOutcome =
     | Refuted = 2
 
 let toDiagKind (raw: int) : DiagKind =
-    if raw >= 0 && raw <= 141 then enum<DiagKind>(raw)
+    if raw >= 0 && raw <= 145 then enum<DiagKind>(raw)
     else DiagKind.Unknown
 
 // Pure-NTU unboxed closed-set, CE specificity, parser, signature, and generic-type enums
@@ -1405,6 +1409,10 @@ type NodeKind =
     | ActorDef = 129
     | ReplyToken = 130
     | PlatformAsyncEdge = 131
+    | ReactorGraph = 132
+    | ReactorPort = 133
+    | PatProtocol = 134
+    | TimerEdge = 135
     | SigElem = 40
     | TyNamed = 41
     | TyArr = 42
@@ -1423,7 +1431,7 @@ type NodeKind =
     | PatQual = 58
 
 let toNodeKind (raw: int) : NodeKind =
-    if raw >= 1 && raw <= 131 then enum<NodeKind>(raw)
+    if raw >= 1 && raw <= 135 then enum<NodeKind>(raw)
     else NodeKind.None
 
 prove phg_actor_phaseA_enum_values =
@@ -1452,6 +1460,16 @@ prove phg_actor_phaseA_enum_values =
             && int NodeKind.ActorDef = 129
             && int NodeKind.ReplyToken = 130
             && int NodeKind.PlatformAsyncEdge = 131)
+
+prove phg_actor_phaseB_enum_values =
+    ensure (int DiagKind.PatProtocolUnboundedStar = 142
+            && int DiagKind.PatProtocolMultisetViolation = 143
+            && int DiagKind.PatSelectiveReceiveDuplicateTag = 144
+            && int DiagKind.ReactorCombineNotAssociative = 145
+            && int NodeKind.ReactorGraph = 132
+            && int NodeKind.ReactorPort = 133
+            && int NodeKind.PatProtocol = 134
+            && int NodeKind.TimerEdge = 135)
 
 prove phg_rfc0011_enum_values =
     ensure (int NodeKind.DeclDimension = 118
@@ -1633,6 +1651,42 @@ type CallKind =
     | AtomicLoadAt = 127
     | AtomicStoreAt = 128
     | FnPtrOfFunction = 129
+    // Actor, protocol and reactor prelude intrinsics (130..162). Typed in place by ExprChecker and always
+    // rewritten by Baker (`DContAndActorElaborator`, `ReactorIncrementalElaborator`) into baseline kinds before
+    // the PHG is built, so no call of these kinds ever reaches the Alex witness boundary.
+    | ActorSelf = 130
+    | ActorTell = 131
+    | ActorSendWithToken = 132
+    | ActorPostAndReply = 133
+    | ActorPostAndReplyWithPriority = 134
+    | ActorPostAndReplySupervised = 135
+    | ActorTryPostAndReplyOwned = 136
+    | ActorTurnStrictFuel = 137
+    | ActorSpawn = 138
+    | ActorArmTimer = 139
+    | ReplyTokenReply = 140
+    | DContFrame = 141
+    | DContSuspend = 142
+    | DContResume = 143
+    | DContCloneFrame = 144
+    | DContRegisterAbortDrop = 145
+    | DContCheckStateRange = 146
+    | ProsperoResetFrame = 147
+    | ProsperoCheckGenWrap = 148
+    | ProsperoTransferForeignHandle = 149
+    | ProsperoRetireToken = 150
+    | ProsperoDispatchControlViaMailbox = 151
+    | PlatformAsyncSubmit = 152
+    | PlatformAsyncCancel = 153
+    | PlatformAsyncOnComplete = 154
+    | PatProtocol = 155
+    | PatStep = 156
+    | PatSelectiveReceive = 157
+    | ReactorLevelize = 158
+    | ReactorPortFanOut = 159
+    | ReactorCombine = 160
+    | ReactorTieBreak = 161
+    | IncrementalWithCutoff = 162
 
 type AtomicOrder =
     | Relaxed = 0
@@ -1642,7 +1696,7 @@ type AtomicOrder =
     | SeqCst = 4
 
 let toCallKind (raw: int) : CallKind =
-    if raw >= 0 && raw <= 129 then enum<CallKind>(raw)
+    if raw >= 0 && raw <= 162 then enum<CallKind>(raw)
     else CallKind.User
 // RFC 0005/0007 View, Owned Array Slice, Built-in List & Arena call kinds (disjoint 101..121)
 
@@ -1655,6 +1709,14 @@ prove ck_simd_promise_disjoint =
         && (int CallKind.SimdMatchEq16) = 99
         && (int CallKind.SimdMatchEq32) = 100
         && (int CallKind.Id) = 121
+        && (int CallKind.AtomicLoad) = 122
+        && (int CallKind.FnPtrOfFunction) = 129
+        && (int CallKind.ActorSelf) = 130
+        && (int CallKind.ActorSpawn) = 138
+        && (int CallKind.PatProtocol) = 155
+        && (int CallKind.IncrementalWithCutoff) = 162
+        && (int CallKind.AtomicLoad) > (int CallKind.Id)
+        && (int CallKind.ActorSelf) > (int CallKind.FnPtrOfFunction)
         && (int CallKind.Id) <> (int CallKind.SimdMatchEq16)
         && (int CallKind.Id) > (int CallKind.ArenaReset)
         && (int CallKind.SimdMatchEq16) <> (int CallKind.PromiseResolve)
