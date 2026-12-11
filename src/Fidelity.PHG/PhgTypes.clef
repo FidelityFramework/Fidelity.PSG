@@ -253,6 +253,12 @@ type DiagKind =
     | BladeDimMismatch = 107
     | MissingBasisMetric = 108
     | BasisSortMismatch = 109
+    | SymmetryNotEstablished = 110
+    | UnresolvableTensorSupport = 111
+    | TighterTensorSupport = 112
+    | AsymmetricPackedMutation = 113
+    | StaticBasisCardExceeded = 114
+    | IncompatibleBasisTensorDim = 115
 
 type AbiRetKind =
     | None = 0
@@ -271,7 +277,7 @@ type ProofOutcome =
     | Refuted = 2
 
 let toDiagKind (raw: int) : DiagKind =
-    if raw >= 0 && raw <= 109 then enum<DiagKind>(raw)
+    if raw >= 0 && raw <= 115 then enum<DiagKind>(raw)
     else DiagKind.Unknown
 
 // Pure-NTU unboxed closed-set, CE specificity, parser, signature, and generic-type enums
@@ -1373,6 +1379,14 @@ prove phg_rfc0012_enum_values =
             && int DiagKind.BladeDimMismatch = 107
             && int DiagKind.MissingBasisMetric = 108
             && int DiagKind.BasisSortMismatch = 109)
+
+prove phg_rfc0013_enum_values =
+    ensure (int DiagKind.SymmetryNotEstablished = 110
+            && int DiagKind.UnresolvableTensorSupport = 111
+            && int DiagKind.TighterTensorSupport = 112
+            && int DiagKind.AsymmetricPackedMutation = 113
+            && int DiagKind.StaticBasisCardExceeded = 114
+            && int DiagKind.IncompatibleBasisTensorDim = 115)
 
 prove phg_rfc0006_phase2_node_kinds =
     ensure (int NodeKind.DeclRequireLet = 111 && int NodeKind.DeclProveLet = 112 &&
