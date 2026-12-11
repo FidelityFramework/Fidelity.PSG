@@ -239,6 +239,12 @@ type DiagKind =
     | CoreRestrictedAttr = 94
     | RemovedAttr = 95
     | UnknownTrait = 96
+    | MeasureSortMismatch = 97
+    | MeasureScaleDimMismatch = 98
+    | InconsistentScaleCycle = 99
+    | DisconnectedMeasureScale = 100
+    | NonIntegerMeasureConvert = 101
+    | NonRationalMeasureScale = 102
 
 type AbiRetKind =
     | None = 0
@@ -257,7 +263,7 @@ type ProofOutcome =
     | Refuted = 2
 
 let toDiagKind (raw: int) : DiagKind =
-    if raw >= 0 && raw <= 96 then enum<DiagKind>(raw)
+    if raw >= 0 && raw <= 102 then enum<DiagKind>(raw)
     else DiagKind.Unknown
 
 // Pure-NTU unboxed closed-set, CE specificity, parser, signature, and generic-type enums
@@ -603,6 +609,7 @@ type TypeRange =
     | ByRefBase = 17000
     | WoViewBase = 18000
     | RoJsRefBase = 19000
+    | IntDimBase = 20000
 
 type StateSlot =
     | TokCnt = 0
@@ -883,7 +890,8 @@ let classifyType (ty: int) : TypeKind =
     elif ty < int TypeRange.ByRefBase then TypeKind.OutRef
     elif ty < int TypeRange.WoViewBase then TypeKind.ByRef
     elif ty < int TypeRange.RoJsRefBase then TypeKind.WoView
-    elif ty < int TypeRange.RoJsRefBase + 1000 then TypeKind.RoJsRef
+    elif ty < int TypeRange.IntDimBase then TypeKind.RoJsRef
+    elif ty < int TypeRange.IntDimBase + 1000 then TypeKind.Prim
     else TypeKind.Unknown
 
 let arrCompExCount (k: ArrCompKind) (varTokOrCnt: int) : int =
@@ -914,7 +922,8 @@ prove phg_type_id_roundtrip (id: int) =
             typePayload (makeTypeId TypeRange.OutRefBase id) TypeRange.OutRefBase = id &&
             typePayload (makeTypeId TypeRange.ByRefBase id) TypeRange.ByRefBase = id &&
             typePayload (makeTypeId TypeRange.WoViewBase id) TypeRange.WoViewBase = id &&
-            typePayload (makeTypeId TypeRange.RoJsRefBase id) TypeRange.RoJsRefBase = id)
+            typePayload (makeTypeId TypeRange.RoJsRefBase id) TypeRange.RoJsRefBase = id &&
+            typePayload (makeTypeId TypeRange.IntDimBase id) TypeRange.IntDimBase = id)
 
 prove phg_for_loop_mode_roundtrip (seqP1: int) =
     require (seqP1 >= 0 && seqP1 <= 4095)
@@ -1180,6 +1189,7 @@ type TypeRangeMax =
     | ByRefMax = 17999
     | WoViewMax = 18999
     | RoJsRefMax = 19999
+    | IntDimMax = 20999
 
 let toPrimType (raw: int) : PrimType =
     if raw >= 0 && raw <= 12 then enum<PrimType>(raw)
@@ -1198,7 +1208,8 @@ prove phg_contract_type_ranges_disjoint =
         && (int TypeRangeMax.ViewMax) < (int TypeRange.RoViewBase) && (int TypeRangeMax.RoViewMax) < (int TypeRange.ListBase)
         && (int TypeRangeMax.ListMax) < (int TypeRange.InRefBase) && (int TypeRangeMax.InRefMax) < (int TypeRange.OutRefBase)
         && (int TypeRangeMax.OutRefMax) < (int TypeRange.ByRefBase) && (int TypeRangeMax.ByRefMax) < (int TypeRange.WoViewBase)
-        && (int TypeRangeMax.WoViewMax) < (int TypeRange.RoJsRefBase) && (int TypeRangeMax.RoJsRefMax) < 32768
+        && (int TypeRangeMax.WoViewMax) < (int TypeRange.RoJsRefBase) && (int TypeRangeMax.RoJsRefMax) < (int TypeRange.IntDimBase)
+        && (int TypeRange.IntDimBase) + 999 = (int TypeRangeMax.IntDimMax) && (int TypeRangeMax.IntDimMax) < 32768
     )
 
 // Live Clef proof guard for flat closure layout (slot 0 = selector, slots 1..capCnt = captures; Rocq closure_capture_layout_sound).
@@ -1209,6 +1220,12 @@ prove phg_closure_env_slots_disjoint (capCnt: int) (ci: int) =
     ensure (totalSlots >= 2 && slotIdx >= 1 && slotIdx < totalSlots && slotIdx <> 0)
 
 // Extern return ABI tags
+
+// Sort tag in a generic header's parameter metadata.
+type TyparSort =
+    | Type = 0
+    | Dimension = 1
+    | Measure = 2
 
 // Settled PHG/IR node kinds (stride 8: kind, a, b, c, d, e, ty, aux)
 type NodeKind =
@@ -1299,6 +1316,7 @@ type NodeKind =
     | ProveLetTup = 115
     | ParseErr = 116
     | DeclDo = 117
+    | DeclDimension = 118
     | SigElem = 40
     | TyNamed = 41
     | TyArr = 42
@@ -1317,8 +1335,17 @@ type NodeKind =
     | PatQual = 58
 
 let toNodeKind (raw: int) : NodeKind =
-    if raw >= 1 && raw <= 117 then enum<NodeKind>(raw)
+    if raw >= 1 && raw <= 118 then enum<NodeKind>(raw)
     else NodeKind.None
+
+prove phg_rfc0011_enum_values =
+    ensure (int NodeKind.DeclDimension = 118
+            && int DiagKind.MeasureSortMismatch = 97
+            && int DiagKind.MeasureScaleDimMismatch = 98
+            && int DiagKind.InconsistentScaleCycle = 99
+            && int DiagKind.DisconnectedMeasureScale = 100
+            && int DiagKind.NonIntegerMeasureConvert = 101
+            && int DiagKind.NonRationalMeasureScale = 102)
 
 prove phg_rfc0006_phase2_node_kinds =
     ensure (int NodeKind.DeclRequireLet = 111 && int NodeKind.DeclProveLet = 112 &&
@@ -1488,6 +1515,9 @@ prove ck_simd_promise_disjoint =
 
 let isFloatTy (t: int) : bool =
     t >= (int TypeRange.FloatDimBase) && t <= (int TypeRangeMax.FloatDimMax)
+
+let isIntDimType (t: int) : bool =
+    t >= (int TypeRange.IntDimBase) && t <= (int TypeRangeMax.IntDimMax)
 
 let isEnumTy (t: int) : bool =
     t >= (int TypeRange.EnumBase) && t <= (int TypeRangeMax.EnumMax)

@@ -5,7 +5,7 @@ open Fidelity.PHG.PhgTypes
 // Compiler Scratch-Region & Table Slot Bases/Caps (SymRegion, ProofKernel,
 // ContractChecker, CE & Closed-Set bounds + structural disjointness proves)
 // =========================================================================
-let literal SYM_CAP = 827392
+let literal SYM_CAP = 844000
 let literal SYM_FN_CAP = 16384
 
 type SymRegion =
@@ -35,7 +35,6 @@ type SymRegion =
     | DuInvBase = 338000
     | DiagBase = 340000
     | MeasBase = 342000
-    | DimBase = 343000
     | JsRefCnt = 348000
     | JsRefBase = 348004
     | ArrCnt = 349000
@@ -134,6 +133,7 @@ type SymRegion =
     | CeExtendsBase = 659792
     | FnBase = 663552
     | HashFnBase = 794624
+    | DimBase = 827392
 
 let symSlot (r: SymRegion) : int =
     require (int r >= 0 && int r < SYM_CAP)
@@ -167,13 +167,15 @@ prove sym_enum_mod_hash_regions_disjoint =
             && (int SymRegion.ModOuterOpenSnapBase) + 1364 <= (int SymRegion.FnOpenSnapBase)
             && (int SymRegion.FnOpenSnapBase) + SYM_FN_CAP <= (int SymRegion.CeExtendsCnt)
             && (int SymRegion.CeExtendsCnt) + 4 <= (int SymRegion.CeExtendsBase)
-            && (int SymRegion.CeExtendsBase) + SYM_CE_EXTENDS_CAP * 2 <= (int SymRegion.FnBase))
+            && (int SymRegion.CeExtendsBase) + SYM_CE_EXTENDS_CAP * 2 <= (int SymRegion.FnBase)
+            && (int SymRegion.HashFnBase) + SYM_HASH_FN_MASK + 1 <= (int SymRegion.DimBase)
+            && (int SymRegion.DimBase) + SYM_DIM_CAP * SYM_DIM_STRIDE < SYM_CAP)
 // Structured diagnostics table inside `sym` (stride 4: off, len, codeId, aux; cap 256 -> 340000..341023)
 let literal SYM_DIAG_CAP = 256
 // Units-of-Measure & Dimension Vector tables inside `sym`
-let literal SYM_MEAS_CAP = 64
+let literal SYM_MEAS_CAP = 128
 let literal SYM_DIM_CAP = 256
-let literal SYM_DIM_STRIDE = 16
+let literal SYM_DIM_STRIDE = 64
 // Foreign JsRef<'T> and generic typed array interning tables inside `sym`
 let literal SYM_JSREF_CAP = 512
 let literal SYM_ARR_CAP = 512
@@ -249,7 +251,7 @@ let literal SYM_CE_EXT_STRIDE = 2
 // SYM_CE_OPEN_BASE (stride 4, cap 512): lexical `open Mod` rows [modId, openByteOff, scopeEndOff, 0]
 let literal SYM_CE_OPEN_CAP = 512
 let literal SYM_CE_OPEN_STRIDE = 4
-// SYM_DOC_ATTR_BASE (stride 6, cap 2048): discovery/lifecycle/safety attributes (`source-documentation.md §2.4`)
+// SYM_DOC_ATTR_BASE (stride 6, cap 2048): discovery/lifecycle/safety attributes (`source-documentation.md Â§2.4`)
 // [itemKind (1=fn, 2=mod, 3=rec, 4=du, 5=enum, 6=lit, 7=modHdr), itemId, docFlags, docGroupTok, lifecycleMsgTok, mustUseMsgTok]
 let literal SYM_DOC_ATTR_CAP = 2048
 let literal SYM_DOC_ATTR_STRIDE = 6
@@ -479,8 +481,8 @@ prove phg_rfc0008_sym_tables_in_bounds =
 prove phg_contract_sym_tables_in_bounds =
     ensure (
         (int SymRegion.DiagBase) + SYM_DIAG_CAP * 4 < (int SymRegion.MeasBase)
-        && (int SymRegion.MeasBase) + SYM_MEAS_CAP * 4 < (int SymRegion.DimBase)
-        && (int SymRegion.DimBase) + SYM_DIM_CAP * SYM_DIM_STRIDE < (int SymRegion.JsRefCnt)
+        && (int SymRegion.MeasBase) + SYM_MEAS_CAP * 4 < (int SymRegion.JsRefCnt)
+        && (int SymRegion.DimBase) + SYM_DIM_CAP * SYM_DIM_STRIDE < SYM_CAP
         && (int SymRegion.JsRefBase) + SYM_JSREF_CAP < (int SymRegion.ArrCnt)
         && (int SymRegion.ArrBase) + SYM_ARR_CAP < (int SymRegion.CapCnt)
         && (int SymRegion.CapBase) + SYM_CAP_CAP * 4 < (int SymRegion.LamMetaBase)
