@@ -304,9 +304,9 @@ type CsOwnerKind =
     | Abbrev = 4
 
 type CsPromoteMode =
-    | NonHeader = 0
-    | HeaderPhase1Bare = 1
-    | HeaderPhase2Validate = 2
+    | NonHeader
+    | HeaderPhase1Bare
+    | HeaderPhase2Validate
 
 type CsGuardVerdict =
     | Unknown = -1
@@ -314,13 +314,13 @@ type CsGuardVerdict =
     | True = 1
 
 type CsEvalKind =
-    | Guard = 0
-    | IntVal = 1
+    | Guard
+    | IntVal
 
 type CsPlatMode =
-    | Any = 0
-    | Bits32 = 1
-    | Bits64 = 2
+    | Any
+    | Bits32
+    | Bits64
 
 type CeScore =
     | Mismatch = 0
@@ -330,10 +330,10 @@ type CeScore =
     | Concrete = 4
 
 type TypePatMode =
-    | Or = 0
-    | Tuple = 1
-    | And = 2
-    | Atom = 3
+    | Or
+    | Tuple
+    | And
+    | Atom
 
 type SigElemKind =
     | Unknown = 0
@@ -350,10 +350,10 @@ type GenericTypeKind =
     | Union = 1
 
 type CsHeadFilterStatus =
-    | Unconstrained = 0
-    | NoMatch = 1
-    | Unique = 2
-    | Ambiguous = 3
+    | Unconstrained
+    | NoMatch
+    | Unique
+    | Ambiguous
 
 type CsArmOverlapRel =
     | Disjoint = 0
@@ -414,25 +414,25 @@ type ForLoopMode =
     | ContigIn = 2
 
 type ParserMode =
-    | Block = 0
-    | Stmt = 1
-    | Infix = 2
-    | App = 3
-    | Atom = 4
-    | BracketArr = 5
+    | Block
+    | Stmt
+    | Infix
+    | App
+    | Atom
+    | BracketArr
 
 type TypeParseMode =
-    | Arrow = 0
-    | Tuple = 1
-    | Atom = 2
+    | Arrow
+    | Tuple
+    | Atom
 
 type PatParseMode =
-    | Or = 0
-    | Tuple = 1
-    | And = 2
-    | Cons = 3
-    | CtorApp = 4
-    | Atom = 5
+    | Or
+    | Tuple
+    | And
+    | Cons
+    | CtorApp
+    | Atom
 
 type LastDiagKind =
     | None = 0
@@ -858,10 +858,6 @@ let packForLoopMode (m: ForLoopMode) (seqIdxPlus1: int) : int =
     | ForLoopMode.ContigIn -> 2 ||| (seqIdxPlus1 <<< 4)
     | _ -> 0 ||| (seqIdxPlus1 <<< 4)
 
-let toParserMode (raw: int) : ParserMode =
-    if raw >= 0 && raw <= 5 then enum<ParserMode>(raw)
-    else ParserMode.Block
-
 let toLastDiagKind (raw: int) : LastDiagKind =
     if raw >= 0 && raw <= 3 then enum<LastDiagKind>(raw)
     else LastDiagKind.None
@@ -1083,20 +1079,15 @@ let toTupleKind (raw: int) : TupleKind =
 
 prove phg_cs_enum_wire_tags_core =
     ensure (int CsOwnerKind.None = 0 && int CsOwnerKind.Fn = 1 && int CsOwnerKind.GenericType = 2 && int CsOwnerKind.SigElem = 3 && int CsOwnerKind.Abbrev = 4 &&
-            int CsPromoteMode.NonHeader = 0 && int CsPromoteMode.HeaderPhase1Bare = 1 && int CsPromoteMode.HeaderPhase2Validate = 2 &&
-            int CsGuardVerdict.Unknown = -1 && int CsGuardVerdict.False = 0 && int CsGuardVerdict.True = 1 &&
-            int CsEvalKind.Guard = 0 && int CsEvalKind.IntVal = 1 &&
-            int CsPlatMode.Any = 0 && int CsPlatMode.Bits32 = 1 && int CsPlatMode.Bits64 = 2)
+            int CsGuardVerdict.Unknown = -1 && int CsGuardVerdict.False = 0 && int CsGuardVerdict.True = 1)
 
 prove phg_cs_enum_wire_tags_ce_parser =
     ensure (int CeScore.Mismatch = 0 && int CeScore.Unconstrained = 1 && int CeScore.ClosedSet = 2 && int CeScore.Parametric = 3 && int CeScore.Concrete = 4 &&
-            int TypePatMode.Or = 0 && int TypePatMode.Tuple = 1 && int TypePatMode.And = 2 && int TypePatMode.Atom = 3 &&
             int SigElemKind.Val = 1 && int SigElemKind.TypeDef = 2 && int SigElemKind.AbstractType = 3 && int SigElemKind.ProveLaw = 4 &&
             int SigElemKind.RequirePred = 5 && int SigElemKind.RequireLet = 6 && int SigElemKind.ProveLet = 7)
 
 prove phg_cs_enum_wire_tags_meta =
     ensure (int GenericTypeKind.Record = 0 && int GenericTypeKind.Union = 1 &&
-            int CsHeadFilterStatus.Unconstrained = 0 && int CsHeadFilterStatus.NoMatch = 1 && int CsHeadFilterStatus.Unique = 2 && int CsHeadFilterStatus.Ambiguous = 3 &&
             int CsArmOverlapRel.Disjoint = 0 && int CsArmOverlapRel.StrictPriority = 1 && int CsArmOverlapRel.MisorderedShadow = 2 && int CsArmOverlapRel.Identical = 3 && int CsArmOverlapRel.Incomparable = 4 &&
             int AbbrevCycleState.Acyclic = 0 && int AbbrevCycleState.Cyclic = 1 &&
             int TupleKind.Ref = 0 && int TupleKind.Struct = 1)
