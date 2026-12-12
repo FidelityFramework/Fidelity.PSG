@@ -1730,6 +1730,11 @@ type CallKind =
     | ActorReceive = 177
     | ActorSpawnState = 178
     | ActorPostAndReplyContract = 179
+    // Incremental demand, constant and dynamic-dependency intrinsics (180..183): lowered like 171..176.
+    | IncrementalObserve = 180
+    | IncrementalUnobserve = 181
+    | IncrementalReturnVal = 182
+    | IncrementalBind = 183
 
 type AtomicOrder =
     | Relaxed = 0
@@ -1739,7 +1744,7 @@ type AtomicOrder =
     | SeqCst = 4
 
 let toCallKind (raw: int) : CallKind =
-    if raw >= 0 && raw <= (int CallKind.ActorPostAndReplyContract) then enum<CallKind>(raw)
+    if raw >= 0 && raw <= (int CallKind.IncrementalBind) then enum<CallKind>(raw)
     else CallKind.User
 // RFC 0005/0007 View, Owned Array Slice, Built-in List & Arena call kinds (disjoint 101..121)
 
@@ -1775,6 +1780,11 @@ prove ck_simd_promise_disjoint =
         && (int CallKind.ActorReceive) = 177
         && (int CallKind.ActorSpawnState) = 178
         && (int CallKind.ActorPostAndReplyContract) = 179
+        && (int CallKind.IncrementalObserve) = 180
+        && (int CallKind.IncrementalUnobserve) = 181
+        && (int CallKind.IncrementalReturnVal) = 182
+        && (int CallKind.IncrementalBind) = 183
+        && (int CallKind.IncrementalObserve) > (int CallKind.ActorPostAndReplyContract)
         && (int CallKind.ActorReceive) > (int CallKind.IncrementalRead)
         && (int CallKind.ActorRunSystem) > (int CallKind.DContAbort)
         && (int CallKind.DContCreate) > (int CallKind.IncrementalWithCutoff)
