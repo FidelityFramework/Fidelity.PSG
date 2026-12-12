@@ -5,7 +5,7 @@ open Fidelity.PHG.PhgTypes
 // Compiler Scratch-Region & Table Slot Bases/Caps (SymRegion, ProofKernel,
 // ContractChecker, CE & Closed-Set bounds + structural disjointness proves)
 // =========================================================================
-let literal SYM_CAP = 844000
+let literal SYM_CAP = 848200
 let literal SYM_FN_CAP = 16384
 
 type SymRegion =
@@ -145,6 +145,10 @@ type SymRegion =
     | LiveBodyBase = 843776
     | LiveBodyCnt = 843997
     | LiveFlag = 843998
+    // Settled wait classes of synchronous actor calls: `[callNode, RpcWaitClass, payload, anchorTok]` rows
+    // (`SYM_RPC_WAIT_CAP` of them) and the number of calls settled, which may exceed the rows kept.
+    | RpcWaitBase = 844000
+    | RpcWaitCnt = 848096
 
 let symSlot (r: SymRegion) : int =
     require (int r >= 0 && int r < SYM_CAP)
@@ -182,7 +186,9 @@ prove sym_enum_mod_hash_regions_disjoint =
             && (int SymRegion.HashFnBase) + SYM_HASH_FN_MASK + 1 <= (int SymRegion.DimBase)
             && (int SymRegion.DimBase) + SYM_DIM_CAP * SYM_DIM_STRIDE <= (int SymRegion.LiveBodyBase)
             && (int SymRegion.LiveBodyBase) + SYM_LIVE_CAP * 3 <= (int SymRegion.LiveBodyCnt)
-            && (int SymRegion.LiveBodyCnt) < (int SymRegion.LiveFlag) && (int SymRegion.LiveFlag) < SYM_CAP)
+            && (int SymRegion.LiveBodyCnt) < (int SymRegion.LiveFlag) && (int SymRegion.LiveFlag) < (int SymRegion.RpcWaitBase)
+            && (int SymRegion.RpcWaitBase) + SYM_RPC_WAIT_CAP * 4 <= (int SymRegion.RpcWaitCnt)
+            && (int SymRegion.RpcWaitCnt) < SYM_CAP)
 // Structured diagnostics table inside `sym` (stride 4: off, len, codeId, aux; cap 256 -> 340000..341023)
 let literal SYM_DIAG_CAP = 256
 // Units-of-Measure & Dimension Vector tables inside `sym`
@@ -191,6 +197,8 @@ let literal SYM_DIM_CAP = 256
 let literal SYM_DIM_STRIDE = 64
 // Pristine behaviors recorded for live actor lowering (triples at `SymRegion.LiveBodyBase`).
 let literal SYM_LIVE_CAP = 72
+// Synchronous actor calls with a recorded wait class (rows at `SymRegion.RpcWaitBase`).
+let literal SYM_RPC_WAIT_CAP = 1024
 // Foreign JsRef<'T> and generic typed array interning tables inside `sym`
 let literal SYM_JSREF_CAP = 512
 let literal SYM_ARR_CAP = 512

@@ -802,6 +802,57 @@ let phgThmInsert (phgHdr: int array) (soa: PhgTheoremSoA) (thmId: int) (premiseF
             if isNew then phgHdr.[(phgHdrSlot PhgHdrSlot.ThmCnt)] <- phgHdr.[(phgHdrSlot PhgHdrSlot.ThmCnt)] + 1
         else ()
 
+/// Forget every settled wait class.
+let rpcWaitReset (sym: SymStore) : unit =
+    prove (0 <= symSlot SymRegion.RpcWaitCnt && symSlot SymRegion.RpcWaitCnt < SYM_CAP)
+    sym.Raw.[symSlot SymRegion.RpcWaitCnt] <- 0
+
+/// Number of synchronous actor calls settled so far, including those past the table's capacity.
+let rpcWaitTotal (sym: SymStore) : int =
+    ensure fun r -> r >= 0
+    let n = sym.Raw.[symSlot SymRegion.RpcWaitCnt]
+    if n > 0 then n else 0
+
+/// Number of rows in the wait table.
+let rpcWaitCnt (sym: SymStore) : int =
+    ensure fun r -> 0 <= r && r <= SYM_RPC_WAIT_CAP
+    let n = rpcWaitTotal sym
+    if n < SYM_RPC_WAIT_CAP then n else SYM_RPC_WAIT_CAP
+
+/// Record the wait class of call node `callNode`, anchored at token `anchorTok`: the new row, or `-1` when full.
+let rpcWaitAdd (sym: SymStore) (callNode: int) (cls: RpcWaitClass) (payload: int) (anchorTok: int) : int =
+    ensure fun r -> -1 <= r && r < SYM_RPC_WAIT_CAP
+    let n = rpcWaitTotal sym
+    sym.Raw.[symSlot SymRegion.RpcWaitCnt] <- n + 1
+    if n >= SYM_RPC_WAIT_CAP then -1
+    else
+        let b = (symSlot SymRegion.RpcWaitBase) + n * 4
+        sym.Raw.[b] <- callNode
+        sym.Raw.[b + 1] <- (int cls)
+        sym.Raw.[b + 2] <- payload
+        sym.Raw.[b + 3] <- anchorTok
+        n
+
+let rpcWaitClassAt (sym: SymStore) (row: int) : RpcWaitClass =
+    require (0 <= row && row < SYM_RPC_WAIT_CAP)
+    toRpcWaitClass sym.Raw.[(symSlot SymRegion.RpcWaitBase) + row * 4 + 1]
+
+/// Priority of an `OrderedCyclic` row (`-1` when not a constant), or the `RpcWaitReason` of an `Unresolved` one.
+let rpcWaitPayloadAt (sym: SymStore) (row: int) : int =
+    require (0 <= row && row < SYM_RPC_WAIT_CAP)
+    sym.Raw.[(symSlot SymRegion.RpcWaitBase) + row * 4 + 2]
+
+let rpcWaitAnchorAt (sym: SymStore) (row: int) : int =
+    require (0 <= row && row < SYM_RPC_WAIT_CAP)
+    sym.Raw.[(symSlot SymRegion.RpcWaitBase) + row * 4 + 3]
+
+/// Weaken row `row` to `Unresolved reason`.
+let rpcWaitDemote (sym: SymStore) (row: int) (reason: RpcWaitReason) : unit =
+    require (0 <= row && row < SYM_RPC_WAIT_CAP)
+    let b = (symSlot SymRegion.RpcWaitBase) + row * 4
+    sym.Raw.[b + 1] <- (int RpcWaitClass.Unresolved)
+    sym.Raw.[b + 2] <- (int reason)
+
 /// Stamp a T4 lowering-preservation flag (`PHG_T4_NO_FASTMATH` or `PHG_T4_BRANCHLESS`) onto the settled PHG header.
 let phgSetT4Flag (phgHdr: int array) (flag: int) : unit =
     phgHdr.[(phgHdrSlot PhgHdrSlot.T4Flags)] <- phgHdr.[(phgHdrSlot PhgHdrSlot.T4Flags)] ||| flag

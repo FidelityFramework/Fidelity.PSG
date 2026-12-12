@@ -827,6 +827,23 @@ let decSlot (slot: DecInfoSlot) : int =
     ensure fun r -> r >= 0 && r <= 3
     int slot
 
+/// Settled `WaitClass` of a synchronous actor call (synchronous-rpc-liveness.md), as stored in the wait table.
+type RpcWaitClass =
+    | AcyclicStatic = 0
+    | OrderedCyclic = 1
+    | Unresolved = 2
+
+/// Why a synchronous actor call has no settled wait order (payload of `RpcWaitClass.Unresolved`).
+type RpcWaitReason =
+    | DynamicHandle = 0
+    | UnprovedWaitOrder = 1
+    | RequestedSupervision = 2
+
+let toRpcWaitClass (raw: int) : RpcWaitClass =
+    ensure fun r -> (int r) >= 0 && (int r) <= 2
+    if raw >= 0 && raw <= 2 then enum<RpcWaitClass>(raw)
+    else RpcWaitClass.Unresolved
+
 let toArrCompKind (raw: int) : ArrCompKind =
     ensure fun r ->
         int r >= int ArrCompKind.Range && int r <= int ArrCompKind.YieldBlock &&
@@ -1226,9 +1243,12 @@ type TokenKind =
     | Typar = 101
     | Coloncolon = 102
     | LexErr = 103
+    // Infix send `actor <! msg` (synchronous-rpc-liveness.md Scope).
+    | TellOp = 104
 
 let toTokenKind (raw: int) : TokenKind =
-    if raw >= 0 && raw <= 103 then enum<TokenKind>(raw)
+    ensure fun r -> (int r) >= 0 && (int r) <= (int TokenKind.TellOp)
+    if raw >= 0 && raw <= (int TokenKind.TellOp) then enum<TokenKind>(raw)
     else TokenKind.Eof
 
 // Type tags (pure NTU)
@@ -1705,6 +1725,11 @@ type CallKind =
     | IncrementalMap2 = 174
     | IncrementalStabilize = 175
     | IncrementalRead = 176
+    // Parked receive, state-passing spawn and contracted call (177..179): typed in place by ExprChecker and lowered
+    // before Alex, as the other actor kinds.
+    | ActorReceive = 177
+    | ActorSpawnState = 178
+    | ActorPostAndReplyContract = 179
 
 type AtomicOrder =
     | Relaxed = 0
@@ -1714,7 +1739,7 @@ type AtomicOrder =
     | SeqCst = 4
 
 let toCallKind (raw: int) : CallKind =
-    if raw >= 0 && raw <= 176 then enum<CallKind>(raw)
+    if raw >= 0 && raw <= (int CallKind.ActorPostAndReplyContract) then enum<CallKind>(raw)
     else CallKind.User
 // RFC 0005/0007 View, Owned Array Slice, Built-in List & Arena call kinds (disjoint 101..121)
 
@@ -1747,6 +1772,10 @@ prove ck_simd_promise_disjoint =
         && (int CallKind.IncrementalMap2) = 174
         && (int CallKind.IncrementalStabilize) = 175
         && (int CallKind.IncrementalRead) = 176
+        && (int CallKind.ActorReceive) = 177
+        && (int CallKind.ActorSpawnState) = 178
+        && (int CallKind.ActorPostAndReplyContract) = 179
+        && (int CallKind.ActorReceive) > (int CallKind.IncrementalRead)
         && (int CallKind.ActorRunSystem) > (int CallKind.DContAbort)
         && (int CallKind.DContCreate) > (int CallKind.IncrementalWithCutoff)
         && (int CallKind.AtomicLoad) > (int CallKind.Id)
