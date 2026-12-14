@@ -1583,6 +1583,11 @@ type CallKind =
     | AtomicLoadAt = 127
     | AtomicStoreAt = 128
     | FnPtrOfFunction = 129
+    | SimdBarrettButterflyFwd4 = 130
+    | SimdBarrettButterflyInv4 = 131
+    | SimdBarrettScale4 = 132
+    | SimdBarrettMac4 = 133
+    | SimdBarrettMulVec4 = 134
 
 type AtomicOrder =
     | Relaxed = 0
@@ -1592,7 +1597,7 @@ type AtomicOrder =
     | SeqCst = 4
 
 let toCallKind (raw: int) : CallKind =
-    if raw >= 0 && raw <= 129 then enum<CallKind>(raw)
+    if raw >= 0 && raw <= 134 then enum<CallKind>(raw)
     else CallKind.User
 // RFC 0005/0007 View, Owned Array Slice, Built-in List & Arena call kinds (disjoint 101..121)
 
@@ -1630,6 +1635,12 @@ prove ck_simd_promise_disjoint =
         && (int CallKind.ArenaAllocInit) = 118
         && (int CallKind.ArenaRemaining) = 119
         && (int CallKind.ArenaReset) = 120
+        && (int CallKind.SimdBarrettButterflyFwd4) = 130
+        && (int CallKind.SimdBarrettButterflyInv4) = 131
+        && (int CallKind.SimdBarrettScale4) = 132
+        && (int CallKind.SimdBarrettMac4) = 133
+        && (int CallKind.SimdBarrettMulVec4) = 134
+        && (int CallKind.SimdBarrettButterflyFwd4) > (int CallKind.FnPtrOfFunction)
     )
 
 let isFloatTy (t: int) : bool =
