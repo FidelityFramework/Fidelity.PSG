@@ -353,6 +353,67 @@ let phgRepTy (sym: SymStore) (ty: int) : int =
         steps <- steps + 1
     cur
 
+/// True iff `t` is a 1-word (<= 64-bit) pure scalar value type that packs/unpacks to `i64` with zero heap allocation.
+let isUnboxedScalarWordTy (sym: SymStore) (t: int) : bool =
+    let r = phgRepTy sym t
+    r = (int PrimType.Int) || r = (int PrimType.Bool) || r = (int PrimType.Unit) || r = (int PrimType.Char) ||
+    isFloatTy r || isEnumTy r || isTagOnlyDuTy sym r || isBitPackedTy sym r || isBoundedSingleIntStructTy sym r ||
+    isCHandleTy r || isFnPtrTy r || isNicheOptCHandleTy sym r
+
+/// True iff `t` is a non-struct payload DU whose every case has at most 1 pure scalar payload word (`vector<2xi64>` `[tag, payload]`).
+let isUnboxedScalarDuTy (sym: SymStore) (t: int) : bool =
+    let r = phgRepTy sym t
+    if r >= (int TypeRange.DuBase) && r < (int TypeRange.TupBase) && not (isTagOnlyDuTy sym r) && not (isStructDuTy sym r) then
+        let di = r - (int TypeRange.DuBase)
+        let _sDu = sym.Core.Du
+        let _sDuCase = sym.Core.DuCase
+        if di >= 0 && di < _sDu.CaseStart.Length && _sDu.DeclNode.[di] = 1 then
+            let cStart = _sDu.CaseStart.[di]
+            let cCnt = _sDu.CaseCnt.[di]
+            if cCnt >= 1 && cStart >= 0 && cStart + cCnt <= _sDuCase.PayCnt.Length then
+                let mutable ok = true
+                let mutable ci = 0
+                while ci < cCnt && ok do
+                    invariant (0 <= ci && ci <= cCnt)
+                    decreases (cCnt - ci)
+                    let co = cStart + ci
+                    let pc = _sDuCase.PayCnt.[co]
+                    if pc = 0 then ()
+                    elif pc = 1 then
+                        if not (isUnboxedScalarWordTy sym _sDuCase.P0.[co]) then ok <- false
+                    else ok <- false
+                    ci <- ci + 1
+                ok
+            else false
+        else false
+    else false
+
+/// True iff `t` is `Result<'T, 'E>` whose both arms are pure unboxed scalars or `isUnboxedScalarDuTy` (`vector<2xi64>` or `vector<4xi64>`).
+let isUnboxedResTy (sym: SymStore) (t: int) : bool =
+    let r = phgRepTy sym t
+    if r >= (int TypeRange.ResBase) && r < (int TypeRange.FnBase) then
+        let ri = r - (int TypeRange.ResBase)
+        let _sRes = sym.Core.Res
+        if ri >= 0 && ri < _sRes.OkTy.Length && ri < _sRes.ErrTy.Length then
+            let okT = _sRes.OkTy.[ri]
+            let errT = _sRes.ErrTy.[ri]
+            (isUnboxedScalarWordTy sym okT || isUnboxedScalarDuTy sym okT) &&
+            (isUnboxedScalarWordTy sym errT || isUnboxedScalarDuTy sym errT)
+        else false
+    else false
+
+/// Portable MLIR vector lane count (`2` or `4`, or `0` if not an unboxed vector DU/Result) for `t`.
+let unboxedVecWidth (sym: SymStore) (t: int) : int =
+    let r = phgRepTy sym t
+    if isUnboxedScalarDuTy sym r then 2
+    elif isUnboxedResTy sym r then
+        let ri = r - (int TypeRange.ResBase)
+        let _sRes = sym.Core.Res
+        if ri >= 0 && ri < _sRes.OkTy.Length && ri < _sRes.ErrTy.Length &&
+           (isUnboxedScalarDuTy sym _sRes.OkTy.[ri] || isUnboxedScalarDuTy sym _sRes.ErrTy.[ri]) then 4
+        else 2
+    else 0
+
 /// Pure-NTU settled element storage carrier width in `{8, 16, 32, 64}` bits for any element type in a contiguous container.
 /// Witnessed passively by Alex (`MlirEmitter`) to emit `memref<?xi{8|16|32|64}>` and byte-strided `Arena` sub-allocations.
 let elemStorageBits (sym: SymStore) (elemTy: int) : int =

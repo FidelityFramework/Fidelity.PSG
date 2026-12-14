@@ -2097,6 +2097,7 @@ type PlacementKind =
     | Stack = 0
     | Arena = 1
     | Heap = 2
+    | Static = 3
 
 type EscapeKind =
     | Local = 0
@@ -2178,7 +2179,7 @@ type DispatchFallbackReason =
     | ArmCntLimit = 8
 
 let toPlacementKind (raw: int) : PlacementKind =
-    if raw >= 0 && raw <= 2 then enum<PlacementKind>(raw) else PlacementKind.Stack
+    if raw >= 0 && raw <= 3 then enum<PlacementKind>(raw) else PlacementKind.Stack
 
 let toEscapeKind (raw: int) : EscapeKind =
     if raw >= 0 && raw <= 2 then enum<EscapeKind>(raw) else EscapeKind.Local
