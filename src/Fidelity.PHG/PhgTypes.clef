@@ -61,6 +61,10 @@ type RecFlag =
     | Struct = 1
     | Mono = 2
     | Geo = 4
+    | RefCell = 8
+    | HasMutFld = 16
+    | NoCopy = 32
+    | HasDispose = 64
 
 type RecFldFlag =
     | Mutable = 1073741824
@@ -280,6 +284,13 @@ type DiagKind =
     | InvalidNoWarn = 131
     | ArenaUseAfterReset = 132
     | PowerMeasureNonConst = 133
+    | OpenRequireQualified = 134
+    | StructCyclic = 135
+    | StructWrongKind = 136
+    | InlineNonParam = 137
+    | UseEscapesScope = 138
+    | UseNotDisposable = 139
+    | UseManualDispose = 140
 
 type AbiRetKind =
     | None = 0
@@ -305,7 +316,7 @@ type ProofOutcome =
     | Refuted = 2
 
 let toDiagKind (raw: int) : DiagKind =
-    if raw >= 0 && raw <= 133 then enum<DiagKind>(raw)
+    if raw >= 0 && raw <= 140 then enum<DiagKind>(raw)
     else DiagKind.Unknown
 
 // Pure-NTU unboxed closed-set, CE specificity, parser, signature, and generic-type enums
@@ -428,6 +439,7 @@ type ForLoopMode =
     | RangeUp = 0
     | RangeDown = 1
     | ContigIn = 2
+    | RangeStepped = 3
 
 type ParserMode =
     | Block
@@ -868,12 +880,24 @@ let toPatCtorKind (raw: int) : PatCtorKind =
 
 let forLoopMode (raw: int) : ForLoopMode =
     let lo = raw &&& 15
-    if lo >= 0 && lo <= 2 then enum<ForLoopMode>(lo)
+    if lo >= 0 && lo <= 3 then enum<ForLoopMode>(lo)
     else ForLoopMode.RangeUp
 
 let forLoopSeqIdxPlus1 (raw: int) : int =
     ensure fun r -> 0 <= r && r <= 4095
     (raw >>> 4) &&& 4095
+
+let forLoopStepNode (raw: int) : int =
+    ensure fun r -> r >= -1
+    if (raw &&& 15) = 3 then
+        let enc = (raw >>> 16) &&& 268435455
+        if enc > 0 then enc - 1 else -1
+    else -1
+
+let packForLoopStepped (stepNPlus1: int) : int =
+    require (1 <= stepNPlus1 && stepNPlus1 <= 268435455)
+    ensure fun r -> (r &&& 15) = 3 && ((r >>> 16) &&& 268435455) = stepNPlus1
+    3 ||| (stepNPlus1 <<< 16)
 
 let packForLoopMode (m: ForLoopMode) (seqIdxPlus1: int) : int =
     require (seqIdxPlus1 >= 0 && seqIdxPlus1 <= 4095)
@@ -881,11 +905,13 @@ let packForLoopMode (m: ForLoopMode) (seqIdxPlus1: int) : int =
         ((r >>> 4) &&& 4095) = seqIdxPlus1 &&
         (m <> ForLoopMode.RangeUp || (r &&& 15) = 0) &&
         (m <> ForLoopMode.RangeDown || (r &&& 15) = 1) &&
-        (m <> ForLoopMode.ContigIn || (r &&& 15) = 2)
+        (m <> ForLoopMode.ContigIn || (r &&& 15) = 2) &&
+        (m <> ForLoopMode.RangeStepped || (r &&& 15) = 3)
     match m with
     | ForLoopMode.RangeUp -> 0 ||| (seqIdxPlus1 <<< 4)
     | ForLoopMode.RangeDown -> 1 ||| (seqIdxPlus1 <<< 4)
     | ForLoopMode.ContigIn -> 2 ||| (seqIdxPlus1 <<< 4)
+    | ForLoopMode.RangeStepped -> 3 ||| (seqIdxPlus1 <<< 4)
     | _ -> 0 ||| (seqIdxPlus1 <<< 4)
 
 let toLastDiagKind (raw: int) : LastDiagKind =
@@ -1242,9 +1268,11 @@ type TokenKind =
     | PipeBack2 = 107
     | ComposeR = 108
     | ComposeL = 109
+    | ColonEq = 110
+    | Bang = 111
 
 let toTokenKind (raw: int) : TokenKind =
-    if raw >= 0 && raw <= 109 then enum<TokenKind>(raw)
+    if raw >= 0 && raw <= 111 then enum<TokenKind>(raw)
     else TokenKind.Eof
 
 // Type tags (pure NTU)
@@ -1666,6 +1694,7 @@ type CallKind =
     | Atan2Pi = 170
     | Fma = 171
     | Dot = 172
+    | RefNew = 173
 
 /// @spec-rule: rule.atomic.portable-ordering@0177, rule.atomic.supplied@0177
 type AtomicOrder =
@@ -1676,7 +1705,7 @@ type AtomicOrder =
     | SeqCst = 4
 
 let toCallKind (raw: int) : CallKind =
-    if raw >= 0 && raw <= 172 then enum<CallKind>(raw)
+    if raw >= 0 && raw <= 173 then enum<CallKind>(raw)
     else CallKind.User
 // RFC 0005/0007 View, Owned Array Slice, Built-in List & Arena call kinds (disjoint 101..121)
 
