@@ -64,11 +64,20 @@ let parseIntVal (src: int array) (tok: TokenSoA) (ti: int) : int =
         let l = tokLen tok ti
         if l <= 0 then 0
         elif src.[s] = int '\'' then
-            if l = 8 && src.[s + 1] = int '\\' && src.[s + 2] = int 'u' then
+            if l = 12 && src.[s + 1] = int '\\' && src.[s + 2] = int 'U' then
+                (hexNibble src.[s + 3] <<< 28) ||| (hexNibble src.[s + 4] <<< 24) ||| (hexNibble src.[s + 5] <<< 20) ||| (hexNibble src.[s + 6] <<< 16)
+                ||| (hexNibble src.[s + 7] <<< 12) ||| (hexNibble src.[s + 8] <<< 8) ||| (hexNibble src.[s + 9] <<< 4) ||| hexNibble src.[s + 10]
+            elif l = 8 && src.[s + 1] = int '\\' && src.[s + 2] = int 'u' then
                 (hexNibble src.[s + 3] <<< 12) ||| (hexNibble src.[s + 4] <<< 8) ||| (hexNibble src.[s + 5] <<< 4) ||| hexNibble src.[s + 6]
             elif l = 6 && src.[s + 1] = int '\\' && src.[s + 2] >= int '0' && src.[s + 2] <= int '9' then
                 (src.[s + 2] - int '0') * 100 + (src.[s + 3] - int '0') * 10 + (src.[s + 4] - int '0')
             elif l >= 3 && src.[s + 1] = int '\\' then decodeEscape src.[s + 2]
+            elif l = 4 && src.[s + 1] >= 194 && src.[s + 1] <= 223 then
+                ((src.[s + 1] &&& 31) <<< 6) ||| (src.[s + 2] &&& 63)
+            elif l = 5 && src.[s + 1] >= 224 && src.[s + 1] <= 239 then
+                ((src.[s + 1] &&& 15) <<< 12) ||| ((src.[s + 2] &&& 63) <<< 6) ||| (src.[s + 3] &&& 63)
+            elif l = 6 && src.[s + 1] >= 240 && src.[s + 1] <= 244 then
+                ((src.[s + 1] &&& 7) <<< 18) ||| ((src.[s + 2] &&& 63) <<< 12) ||| ((src.[s + 3] &&& 63) <<< 6) ||| (src.[s + 4] &&& 63)
             elif l >= 2 then src.[s + 1]
             else 0
         else

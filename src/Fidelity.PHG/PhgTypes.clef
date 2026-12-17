@@ -278,6 +278,7 @@ type DiagKind =
     | CompSymbolUndeclared = 129
     | DirectiveUnbalanced = 130
     | InvalidNoWarn = 131
+    | ArenaUseAfterReset = 132
 
 type AbiRetKind =
     | None = 0
@@ -301,7 +302,7 @@ type ProofOutcome =
     | Refuted = 2
 
 let toDiagKind (raw: int) : DiagKind =
-    if raw >= 0 && raw <= 131 then enum<DiagKind>(raw)
+    if raw >= 0 && raw <= 132 then enum<DiagKind>(raw)
     else DiagKind.Unknown
 
 // Pure-NTU unboxed closed-set, CE specificity, parser, signature, and generic-type enums
@@ -387,6 +388,7 @@ type PatConsKind =
     | OctetArr = 5
     | OctetMutView = 6
     | OctetRoView = 7
+    | StrCons = 8
 
 type VarKind =
     | Unresolved = 0
@@ -552,6 +554,8 @@ type MlirFlagSlot =
     | UseAtomicsMask = 16
     | UseFfiViewMask = 17
     | UseFnPtr = 18
+    | UseStrUtf8Mask = 19
+    | UseNumParseMask = 20
 
 type TcFlagSlot =
     | InEnsure = 0
@@ -834,7 +838,7 @@ let toArrCompKind (raw: int) : ArrCompKind =
     else enum<ArrCompKind>(raw)
 
 let toPatConsKind (raw: int) : PatConsKind =
-    if raw >= 1 && raw <= 7 then enum<PatConsKind>(raw)
+    if raw >= 1 && raw <= 8 then enum<PatConsKind>(raw)
     else PatConsKind.RoView
 
 let toVarKind (raw: int) : VarKind =
@@ -1244,6 +1248,7 @@ type PrimType =
     | OctetView = 10
     | OctetRoView = 11
     | Arena = 12
+    | ParseError = 13
     | Float = 8000
 
 type TypeRangeMax =
@@ -1264,7 +1269,7 @@ type TypeRangeMax =
     | FnPtrMax = 22999
 
 let toPrimType (raw: int) : PrimType =
-    if raw >= 0 && raw <= 12 then enum<PrimType>(raw)
+    if raw >= 0 && raw <= 13 then enum<PrimType>(raw)
     elif raw = 8000 then PrimType.Float
     else PrimType.Unknown
 
@@ -1613,6 +1618,22 @@ type CallKind =
     | AtomicExchangeAt = 136
     | AtomicCompareExchangeAt = 137
     | ViewItemRef = 138
+    | StrCharLen = 139
+    | StrIsEmpty = 140
+    | StrTryFromBytes = 141
+    | StrTryItem = 142
+    | StrIndexOf = 143
+    | StrOfChars = 144
+    | StrToChars = 145
+    | IntParse = 146
+    | FloatParse = 147
+    | ArenaAllocAligned = 148
+    | ArenaTryAlloc = 149
+    | ArenaTryAllocFill = 150
+    | ArenaTryAllocInit = 151
+    | ArenaTryAllocAligned = 152
+    | ArenaCreateWithFloor = 153
+    | ArenaFloor = 154
 
 /// @spec-rule: rule.atomic.portable-ordering@0177, rule.atomic.supplied@0177
 type AtomicOrder =
@@ -1623,7 +1644,7 @@ type AtomicOrder =
     | SeqCst = 4
 
 let toCallKind (raw: int) : CallKind =
-    if raw >= 0 && raw <= 138 then enum<CallKind>(raw)
+    if raw >= 0 && raw <= 154 then enum<CallKind>(raw)
     else CallKind.User
 // RFC 0005/0007 View, Owned Array Slice, Built-in List & Arena call kinds (disjoint 101..121)
 

@@ -365,7 +365,7 @@ let phgRepTy (sym: SymStore) (ty: int) : int =
 /// @spec-rule: rule.type.representation-fixed@0023, rule.ntu.coeffects-preserved@0232
 let isUnboxedScalarWordTy (sym: SymStore) (t: int) : bool =
     let r = phgRepTy sym t
-    r = (int PrimType.Int) || r = (int PrimType.Bool) || r = (int PrimType.Unit) || r = (int PrimType.Char) ||
+    r = (int PrimType.Int) || r = (int PrimType.Bool) || r = (int PrimType.Unit) || r = (int PrimType.Char) || r = (int PrimType.ParseError) ||
     isFloatTy r || isEnumTy r || isTagOnlyDuTy sym r || isBitPackedTy sym r || isBoundedSingleIntStructTy sym r ||
     isCHandleTy r || isFnPtrTy r || isNicheOptCHandleTy sym r
 
