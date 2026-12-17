@@ -61,7 +61,8 @@ let parseIntVal (src: int array) (tok: TokenSoA) (ti: int) : int =
     if ti < 0 then -(ti + 1)
     else
         let s = tokStart tok ti
-        let l = tokLen tok ti
+        let rawLen = tokLen tok ti
+        let l = if rawLen >= 2 && src.[s] = int '\'' && src.[s + rawLen - 1] = int 'B' then rawLen - 1 else rawLen
         if l <= 0 then 0
         elif src.[s] = int '\'' then
             if l = 12 && src.[s + 1] = int '\\' && src.[s + 2] = int 'U' then

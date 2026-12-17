@@ -5,7 +5,7 @@ open Fidelity.PHG.PhgTypes
 // Compiler Scratch-Region & Table Slot Bases/Caps (SymRegion, ProofKernel,
 // ContractChecker, CE & Closed-Set bounds + structural disjointness proves)
 // =========================================================================
-let literal SYM_CAP = 860000
+let literal SYM_CAP = 890000
 let literal SYM_FN_CAP = 16384
 
 type SymRegion =
@@ -140,6 +140,9 @@ type SymRegion =
     | HashFnBase = 794624
     | DimBase = 827392
     | DuCaseFldBase = 843776
+    | FnMemConstrBase = 860160
+    | ActivePatCnt = 876544
+    | ActivePatBase = 876548
 
 let symSlot (r: SymRegion) : int =
     require (int r >= 0 && int r < SYM_CAP)
@@ -176,7 +179,10 @@ prove sym_enum_mod_hash_regions_disjoint =
             && (int SymRegion.CeExtendsBase) + SYM_CE_EXTENDS_CAP * 2 <= (int SymRegion.FnBase)
             && (int SymRegion.HashFnBase) + SYM_HASH_FN_MASK + 1 <= (int SymRegion.DimBase)
             && (int SymRegion.DimBase) + SYM_DIM_CAP * SYM_DIM_STRIDE <= (int SymRegion.DuCaseFldBase)
-            && (int SymRegion.DuCaseFldBase) + 2560 * 6 < SYM_CAP)
+            && (int SymRegion.DuCaseFldBase) + 2560 * 6 <= (int SymRegion.FnMemConstrBase)
+            && (int SymRegion.FnMemConstrBase) + SYM_FN_CAP <= (int SymRegion.ActivePatCnt)
+            && (int SymRegion.ActivePatCnt) + 4 <= (int SymRegion.ActivePatBase)
+            && (int SymRegion.ActivePatBase) + 256 * 8 < SYM_CAP)
 // Structured diagnostics table inside `sym` (stride 4: off, len, codeId, aux; cap 256 -> 340000..341023)
 let literal SYM_DIAG_CAP = 256
 // Units-of-Measure & Dimension Vector tables inside `sym`

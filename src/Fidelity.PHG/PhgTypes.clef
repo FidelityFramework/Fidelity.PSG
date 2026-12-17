@@ -61,6 +61,9 @@ type DuFlag =
     | RequireQualifiedAccess = 64
     | Private = 128
     | Internal = 256
+    | CustomEquality = 512
+    | CustomComparison = 1024
+    | ActivePatDu = 2048
 
 type RecFlag =
     | None = 0
@@ -77,6 +80,8 @@ type RecFlag =
     | Private = 1024
     | Internal = 2048
     | Anon = 4096
+    | CustomEquality = 8192
+    | CustomComparison = 16384
 
 type RecFldFlag =
     | Mutable = 1073741824
@@ -91,6 +96,8 @@ type GTypeFlag =
     | RequireQualifiedAccess = 64
     | Private = 128
     | Internal = 256
+    | CustomEquality = 512
+    | CustomComparison = 1024
 
 type ContractTier =
     | Runtime = 0
@@ -329,6 +336,19 @@ type DiagKind =
     | UnionFieldTwice = 154
     | UnionNoSuchField = 155
     | AnonUpdateUnknownSource = 156
+    | MemberConstraintNotMet = 157
+    | InvalidComparisonTraitCombo = 158
+    | MissingCustomComparisonMember = 159
+    | TypeAppArgCount = 160
+    | TypeAppNoList = 161
+    | InlineRecursive = 162
+    | OpDefFirstChar = 163
+    | OpDefLanguageOp = 164
+    | OpMemberAmbiguous = 165
+    | OpMemberExcluded = 166
+    | ActivePatMultiPartial = 167
+    | ActivePatNotPure = 168
+    | OctetAbove127 = 169
 
 type AbiRetKind =
     | None = 0
@@ -354,7 +374,7 @@ type ProofOutcome =
     | Refuted = 2
 
 let toDiagKind (raw: int) : DiagKind =
-    if raw >= 0 && raw <= 156 then enum<DiagKind>(raw)
+    if raw >= 0 && raw <= 169 then enum<DiagKind>(raw)
     else DiagKind.Unknown
 
 // Pure-NTU unboxed closed-set, CE specificity, parser, signature, and generic-type enums
@@ -818,6 +838,12 @@ type FnFlag =
     | StaticMember = 1125899906842624
     | PropMember = 2251799813685248
     | OptionalExt = 4503599627370496
+    | Inline = 9007199254740992
+    | ActivePat = 18014398509481984
+    | CustomOpFn = 36028797018963968
+    | PrefixOp = 72057594037927936
+    | OpMember = 144115188075855872
+    | TupleParamMember = 288230376151711744
 
 /// Extract 4-bit `AbiRetKind` (`bits 8..11`) from `FnFlag` word (disjoint from `GradeZero..JsGlobal` at bits `12..15`).
 let externRetAbiOf (flags: int) : int = (flags >>> 8) &&& 15
@@ -1316,9 +1342,12 @@ type TokenKind =
     | Bang = 111
     | LbraceBar = 112
     | RbraceBar = 113
+    | OctetStr = 114
+    | OctetChar = 115
+    | CustomOp = 116
 
 let toTokenKind (raw: int) : TokenKind =
-    if raw >= 0 && raw <= 113 then enum<TokenKind>(raw)
+    if raw >= 0 && raw <= 116 then enum<TokenKind>(raw)
     else TokenKind.Eof
 
 // Type tags (pure NTU)
@@ -1501,6 +1530,10 @@ type NodeKind =
     | TyAnonRec = 127
     | AnonRecord = 128
     | TyNamedFld = 129
+    | TyWild = 130
+    | TyMemConstr = 131
+    | TyVarRef = 132
+    | PatActive = 133
     | SigElem = 40
     | TyNamed = 41
     | TyArr = 42
@@ -1519,7 +1552,7 @@ type NodeKind =
     | PatQual = 58
 
 let toNodeKind (raw: int) : NodeKind =
-    if raw >= 1 && raw <= 129 then enum<NodeKind>(raw)
+    if raw >= 1 && raw <= 133 then enum<NodeKind>(raw)
     else NodeKind.None
 
 prove phg_rfc0011_enum_values =
