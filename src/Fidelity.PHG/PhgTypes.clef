@@ -90,6 +90,7 @@ type ModFlag =
     | GradeZero = 1024
 
 // RFC 0008 native type traits (`type T : struct, noEquality = ...`), one bit per trait.
+/// @spec-rule: rule.trait.closed-table@0211, rule.type-trait.known@0074, rule.struct.records-and-unions-only@0139, rule.struct-of-arrays.columnar-record@0154, rule.no-copy.requires-struct@0142
 type TypeTraitFlag =
     | Struct = 1
     | StructOfArrays = 2
@@ -102,6 +103,7 @@ type TypeTraitFlag =
     | RequireQualifiedAccess = 256
 
 // RFC 0008 record field modifiers (`mutable volatile x: T with offset(n), defaultValue`).
+/// @spec-rule: rule.field-offset.explicit-struct@0155, rule.volatile.requires-mutable@0155
 type FieldModFlag =
     | Mutable = 1
     | Volatile = 2
@@ -137,6 +139,7 @@ type CeOpKind =
     | AppendLit = 25
     | AppendHole = 26
 
+/// @spec-rule: rule.attribute.must-use@0211, rule.doc-tag.experimental-warning@0212, rule.doc-tag.deprecated-warning@0212
 type DocFlag =
     | Unlisted = 1
     | Advanced = 2
@@ -269,6 +272,7 @@ type DiagKind =
     | BareWireAxisStrideMismatch = 123
     | LinearInverseMultiplicity = 124
     | ReservedRuntimeExtern = 125
+    | LexTabChar = 126
 
 type AbiRetKind =
     | None = 0
@@ -285,13 +289,14 @@ type AbiRetKind =
     | MmapLenParam = 11
     | BytesLenParam = 12
 
+/// @spec-rule: rule.standing.exactly-one@0009
 type ProofOutcome =
     | Unsettled = 0
     | Proved = 1
     | Refuted = 2
 
 let toDiagKind (raw: int) : DiagKind =
-    if raw >= 0 && raw <= 125 then enum<DiagKind>(raw)
+    if raw >= 0 && raw <= 126 then enum<DiagKind>(raw)
     else DiagKind.Unknown
 
 // Pure-NTU unboxed closed-set, CE specificity, parser, signature, and generic-type enums
@@ -504,6 +509,7 @@ type ArrFlag =
 type ArrCompFlag =
     | ArenaBacked = 4
 
+/// @spec-rule: rule.access-kind.passing-types@0145, rule.ffi.uncounted-string-staging@0172, rule.inline-callback.supplied@0211
 type ParamAttrFlag =
     | NullTerminated = 1
     | ByRef = 2
@@ -713,6 +719,7 @@ type StateSlot =
     | C1Idx = 62
     | C0I32 = 63
 
+/// @spec-rule: rule.entry-point.placement-and-type@0206, rule.startup.eager-frontiers-ordered@0206, rule.js-boundary.grade-isolation@0180, rule.contracts.erased-clauses-proof-only@0038
 type FnFlag =
     | Extern = 1
     | Entry = 2
@@ -1275,6 +1282,7 @@ prove phg_contract_type_ranges_disjoint =
     )
 
 // Live Clef proof guard for flat closure layout (slot 0 = selector, slots 1..capCnt = captures; Rocq closure_capture_layout_sound).
+/// @spec-rule: rule.closure.flat-and-non-null@0217
 prove phg_closure_env_slots_disjoint (capCnt: int) (ci: int) =
     require (capCnt >= 0 && ci >= 0 && ci < capCnt)
     let totalSlots = 1 + capCnt
@@ -1284,6 +1292,7 @@ prove phg_closure_env_slots_disjoint (capCnt: int) (ci: int) =
 // Extern return ABI tags
 
 // Sort tag in a generic header's parameter metadata.
+/// @spec-rule: rule.generic-parameter.type-sort-unless-named@0132, rule.generic-parameter.dimension-sort@0132, rule.basis-frame.sort-mismatch@0174, rule.axis.sort-and-identity@0178
 type TyparSort =
     | Type = 0
     | Dimension = 1
@@ -1465,6 +1474,7 @@ prove phg_rfc0006_phase2_node_kinds =
 // RFC 0005 Native Contiguous Array, Slice, Comprehension & Pattern node kinds (all < 128)
 
 // Call target kinds (stored in node.[n*8 + 4] for NK_CALL)
+/// @spec-rule: rule.atomic.supplied@0177, rule.arena.supplied@0167, rule.view.operations.supplied@0216, rule.view.disjoint.supplied@0154, rule.array.operations.supplied@0216, rule.list.operations.supplied@0208
 type CallKind =
     | User = 0
     | CastInt = 1
@@ -1598,6 +1608,7 @@ type CallKind =
     | AtomicExchangeAt = 136
     | AtomicCompareExchangeAt = 137
 
+/// @spec-rule: rule.atomic.portable-ordering@0177, rule.atomic.supplied@0177
 type AtomicOrder =
     | Relaxed = 0
     | Acquire = 1
@@ -1719,11 +1730,13 @@ type LayoutKind =
     | Explicit = 1
     | BitPacked = 2
 
+/// @spec-rule: rule.ntu.alignment-resolution@0232
 type AlignmentKind =
     | Natural = 0
     | CacheLine = 1
     | Page = 2
 
+/// @spec-rule: rule.struct-of-arrays.columnar-record@0154
 type SoaTier =
     | None = 0
     | SharedLength = 1
@@ -1826,6 +1839,7 @@ let arenaAlignFlagForKind (ak: AlignmentKind) : int =
     | AlignmentKind.CacheLine -> int ArenaAlignFlag.CacheLine
     | _ -> int ArenaAlignFlag.Natural
 
+/// @spec-rule: rule.arena.backing-alignment@0167, rule.ntu.alignment-resolution@0232
 let arenaAlignBytesOfMask (mask: int) : int =
     ensure fun r -> r = 8 || r = 64 || r = 4096
     if (mask &&& (int ArenaAlignFlag.Page)) <> 0 then 4096
@@ -1840,6 +1854,7 @@ let arenaAlignSlotsOfMask (mask: int) : int =
 
 /// Pure-NTU native carrier width & unsignedness from an interval `[lo, hi]` (`spec/width-inference.md` §3).
 /// Returns `bits ||| (if lo >= 0 then 256 else 0)` where `bits in {8, 16, 32, 64}`.
+/// @spec-rule: rule.width-inference.from-range@0170, rule.width-inference.no-silent-overflow@0234, rule.ntu.width-dimension-boundary-only@0232
 let phgSelectNtuCarrierBits (lo: int) (hi: int) : int =
     ensure fun r ->
         ((r &&& 255) = 8 || (r &&& 255) = 16 || (r &&& 255) = 32 || (r &&& 255) = 64)
@@ -1902,6 +1917,7 @@ let bitMaskForWidth (w: int) : int =
     elif w = 63 then 9223372036854775807
     else -1
 
+/// @spec-rule: rule.ntu.alignment-resolution@0232
 let alignBytesForKind (ak: AlignmentKind) : int =
     ensure fun b -> b = 8 || b = 64 || b = 4096
     match ak with
@@ -2102,6 +2118,7 @@ let pnFieldOff (f: PhgNodeField) : int =
     ensure fun r -> r >= 0 && r < PN_STRIDE && r = int f
     int f
 
+/// @spec-rule: rule.placement.general-four-point-lattice@0225
 type PlacementKind =
     | Stack = 0
     | Arena = 1
@@ -2136,12 +2153,14 @@ type ObligationKind =
     | RealRange = 7
     | ContractCheck = 8
 
+/// @spec-rule: rule.standing.exactly-one@0009, rule.standing.pending-during-design@0009
 type ObligationStatus =
     | Static = 0
     | Pending = 1
     | Solver = 2
     | Violated = 3
 
+/// @spec-rule: rule.contracts.erased-clauses-proof-only@0038, rule.invariant.type.required@0159
 type ContractKind =
     | Require = 0
     | Ensure = 1
@@ -2296,6 +2315,7 @@ prove phg_selw_packed_fits_i64 =
 /// RFC 0007 BitPacked column element for `PhgNodesCoreSoA.Selw` (49 bits in `i64`).
 /// Eliminates all manual bit shifts/masks on settled NTU width, unsignedness, loop nesting,
 /// dispatch plan/reason/meta/slot, and exact minimal bit-width.
+/// @spec-rule: rule.ntu.coeffects-preserved@0232
 type PhgSelwPacked : struct(layout = BitPacked) = {
     ExactBits  : int
     PlanIdx1   : int
@@ -2361,6 +2381,7 @@ prove phg_selw_exact_bits_disjoint (wWord: int) (inLoop: int) (dp: int) (rsn: in
     ensure ((packed &&& 511) = wWord && ((packed >>> 10) &&& 1) = inLoop && ((packed >>> 12) &&& 15) = dp && ((packed >>> 16) &&& 15) = rsn && ((packed >>> 20) &&& 255) = meta && ((packed >>> 28) &&& 65535) = planIdx1 && ((packed >>> 44) &&& 127) = exactBits)
 
 /// Exact minimal unsigned bit-width `max(1, ceil(log2(maxVal + 1)))` (`width-inference.md` §3).
+/// @spec-rule: rule.width-inference.from-range@0170, rule.ntu.width-dimension-boundary-only@0232
 let phgExactBitsUnsigned (maxVal: int) : int =
     require (maxVal >= 0)
     ensure fun r -> 1 <= r && r <= 64
@@ -2376,6 +2397,7 @@ let phgExactBitsUnsigned (maxVal: int) : int =
         bits
 
 /// Exact minimal bit-width covering integer interval `[lo, hi]` (`width-inference.md` §3).
+/// @spec-rule: rule.width-inference.from-range@0170, rule.ntu.width-dimension-boundary-only@0232
 let phgExactBitsRange (lo: int) (hi: int) : int =
     require (lo <= hi)
     ensure fun r -> 1 <= r && r <= 64
@@ -2391,6 +2413,7 @@ let phgExactBitsRange (lo: int) (hi: int) : int =
             if b < 64 then b + 1 else 64
 
 /// Smallest native CPU/MCU power-of-two carrier covering `exactBits` (`8, 16, 32, 64`).
+/// @spec-rule: rule.width-inference.from-range@0170, rule.width-inference.no-silent-overflow@0234
 let phgNativeCarrierBits (exactBits: int) : int =
     require (1 <= exactBits && exactBits <= 64)
     ensure fun r -> 8 <= r && r <= 64 && r >= exactBits && (r = 8 || r = 16 || r = 32 || r = 64)
@@ -2400,6 +2423,7 @@ let phgNativeCarrierBits (exactBits: int) : int =
     else 64
 
 /// Minimum DU discriminant tag width in bytes (`discriminated-union-representation.md` §3.3).
+/// @spec-rule: rule.type.representation-fixed@0023
 let phgDuTagBytes (caseCnt: int) : int =
     require (caseCnt >= 1)
     ensure fun r -> r = 1 || r = 2 || r = 4

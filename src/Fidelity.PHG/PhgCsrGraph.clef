@@ -17,6 +17,7 @@ let phgAddEdge (phgHdr: int array) (phgEdges: PhgEdgesSoA) (cro: int) (target: i
         idx
     else -1
 
+/// @spec-rule: rule.standing.exactly-one@0009
 let phgAddObligation (phgHdr: int array) (phgObs: PhgObsSoA) (siteNodeId: int) (kind: int) (status: int) (lo: int) (hi: int) (auxBits: int) : int =
     let idx = phgHdr.[(phgHdrSlot PhgHdrSlot.ObCnt)]
     check (phgObsSlotValid phgObs idx) then
@@ -57,6 +58,7 @@ let phgRecountObligations (phgHdr: int array) (phgObs: PhgObsSoA) : unit =
     phgHdr.[(phgHdrSlot PhgHdrSlot.ObSolver)] <- s2
     phgHdr.[(phgHdrSlot PhgHdrSlot.ObViolated)] <- s3
 
+/// @spec-rule: rule.contracts.erased-clauses-proof-only@0038
 let phgAddContract (phgHdr: int array) (phgCts: PhgCtsSoA) (ownerId: int) (clauseId: int) (predId: int) (elseId: int) (clauseKind: int) (discharge: int) (flags: int) (auxId: int) : int =
     let idx = phgHdr.[(phgHdrSlot PhgHdrSlot.CtCnt)]
     check (phgCtsSlotValid phgCts idx) then
@@ -274,6 +276,7 @@ let phgSimdCollectKind (kindCol: int array) (n: int) (needle: int) (outIdx: int 
     cnt
 
 /// Vectorized closed-set entailment (`s1 ⊆ s2`) using ephemeral `scratch` (`wc % 4 = 0`).
+/// @spec-rule: rule.constraint.closed-set.same-type-decides@0027
 let phgCsEntails (s1: int array) (s2: int array) (scratch: int array) (wordCount: int) : bool =
     require (wordCount >= 0 && wordCount <= s1.Length && wordCount <= s2.Length && wordCount <= scratch.Length)
     phgBitsetCopy scratch s1 wordCount
@@ -281,6 +284,7 @@ let phgCsEntails (s1: int array) (s2: int array) (scratch: int array) (wordCount
     not (phgBitsetAnyNonZero4 scratch wordCount)
 
 /// Vectorized closed-set meet (`dst := s1 ∩ s2`). Returns 0 if empty, 1 if singleton, 2 if multi-member.
+/// @spec-rule: rule.constraint.closed-set.same-type-decides@0027
 let phgCsMeet (dst: int array) (s1: int array) (s2: int array) (wordCount: int) : int =
     require (wordCount >= 0 && wordCount <= dst.Length && wordCount <= s1.Length && wordCount <= s2.Length)
     phgBitsetCopy dst s1 wordCount

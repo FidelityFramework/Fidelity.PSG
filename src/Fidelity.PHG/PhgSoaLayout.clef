@@ -740,6 +740,7 @@ type SymCsSoA : struct =
     { Abbrev: SymAbbrevSoA; CsConstr: SymCsConstrSoA; CsMem: SymCsMemSoA
       CsLaw: SymCsLawSoA; FnCsMap: SymFnCsMapSoA; CsAblaw: SymCsAblawSoA }
 
+/// @spec-rule: rule.arena.alloc-zero-inhabited@0167, rule.array.zero-create.zero-inhabited@0216
 type ZiBitsetSoA : struct(alignment = CacheLine) = {
     Settled : View<int>
     Values  : View<int>
@@ -863,6 +864,7 @@ let tokIsLineStart (tok: TokenSoA) (ti: int) : bool = tok.Meta.[ti].LineStart
 /// RFC 0007 Dogfooding (T06): Tier-2 Inferred `StructOfArrays` (`DisjointColumns`, `CacheLine`-aligned) for PHG nodes.
 /// Split cleanly into 6 hot structural/graph columns (`PhgNodesCoreSoA`) + 6 analysis/range/reachability columns (`PhgNodesAnaSoA`),
 /// both allocated from one contiguous `Arena` in `phgNodesSoaCreate`.
+/// @spec-rule: rule.ntu.coeffects-preserved@0232, rule.struct-of-arrays.columnar-record@0154, rule.view.disjoint.supplied@0154
 type PhgNodesCoreSoA : struct(alignment = CacheLine) = {
     Kind   : View<NodeKind>
     Parent : View<NodeIndex>
@@ -880,6 +882,7 @@ type PhgNodesCoreSoA : struct(alignment = CacheLine) = {
     View.disjoint RefTgt Type && View.disjoint RefTgt Selw && View.disjoint Type Selw
 )
 
+/// @spec-rule: rule.placement.general-four-point-lattice@0225, rule.ntu.coeffects-preserved@0232, rule.width-inference.from-range@0170
 type PhgNodesAnaSoA : struct(alignment = CacheLine) = {
     Esc    : View<EscapeKind>
     Plc    : View<PlacementKind>
@@ -905,6 +908,7 @@ type PhgNodesSoA : struct = {
 require let phgNodeSlotValid (ns: PhgNodesSoA) (nid: int) : bool =
     0 <= nid && nid < ns.Core.Kind.Length && nid < ns.Ana.Esc.Length
 
+/// @spec-rule: rule.arena.supplied@0167, rule.placement.general-four-point-lattice@0225
 let phgNodesSoaCreate (cap: int) : PhgNodesSoA =
     let n = if cap > 0 then cap else 1
     let ar = Arena.create ((n + 8) * 6 + 32)
@@ -950,6 +954,7 @@ let phgEdgesSoaCreate (cap: int) : PhgEdgesSoA =
     { Cro = c0; Target = c1; SrcStart = c2; SrcCount = c3 }
 
 /// RFC 0007 Dogfooding (T03): Tier-2 Inferred `StructOfArrays` (`DisjointColumns`, `CacheLine`-aligned) for PHG obligations.
+/// @spec-rule: rule.standing.exactly-one@0009
 type PhgObsSoA : struct(alignment = CacheLine) = {
     Site   : View<NodeIndex>
     Kind   : View<ObligationKind>
@@ -982,6 +987,7 @@ let phgObsSoaCreate (cap: int) : PhgObsSoA =
     { Site = c0; Kind = c1; Status = c2; Lo = c3; Hi = c4; Aux = c5 }
 
 /// RFC 0007 Dogfooding (T04): Tier-2 Inferred `StructOfArrays` (`DisjointColumns`, `CacheLine`-aligned) for PHG contracts.
+/// @spec-rule: rule.contracts.erased-clauses-proof-only@0038
 type PhgCtsSoA : struct(alignment = CacheLine) = {
     Owner  : View<NodeIndex>
     Clause : View<NodeIndex>

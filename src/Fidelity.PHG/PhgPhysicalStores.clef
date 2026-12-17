@@ -70,6 +70,7 @@ let phgCsAblawSetArg (ab: SymCsAblawSoA) (row: int) (ai: int) (v: int) : unit =
         | 7 -> ab.Tail.C9.[row] <- v
         | _ -> ()
 
+/// @spec-rule: rule.ntu.alignment-resolution@0232
 let recLayoutAlignKind (sym: SymStore) (ri: int) : AlignmentKind =
     let rl = sym.Ext.RecLayout
     if ri >= 0 && ri < rl.AlignAndMeta.Length then
@@ -106,6 +107,7 @@ let recLayoutSoaColCnt (sym: SymStore) (ri: int) : int =
         (rl.AlignAndMeta.[ri] >>> 12) &&& 255
     else 0
 
+/// @spec-rule: rule.struct-of-arrays.columnar-record@0154
 let isSoaRec (sym: SymStore) (ri: int) : bool =
     recLayoutSoaTier sym ri <> SoaTier.None && recLayoutSoaColCnt sym ri >= 2
 
@@ -113,6 +115,7 @@ let isSoaTy (sym: SymStore) (ty: int) : bool =
     ty >= (int TypeRange.RecBase) && ty < (int TypeRange.DuBase) && isSoaRec sym (ty - (int TypeRange.RecBase))
 
 /// O(1) read of settled `ZeroInhabited` bit for record `ri` (defaults true if unset).
+/// @spec-rule: rule.arena.alloc-zero-inhabited@0167, rule.array.zero-create.zero-inhabited@0216
 let recIsZeroInhabitedSettled (sym: SymStore) (ri: int) : bool =
     if ri >= 0 && ri < SYM_REC_FLAGS_CAP then
         let rTy = makeTypeId TypeRange.RecBase ri
@@ -198,6 +201,7 @@ let contiguousElemTy (sym: SymStore) (t: int) : int =
     else (int PrimType.Unknown)
 
 /// Returns `true` iff `t` is an interned passing-reference type (`inref<'T>`, `outref<'T>`, or `byref<'T>`).
+/// @spec-rule: rule.access-kind.passing-types@0145
 let isPassingRefTy (t: int) : bool =
     isInRefTy t || isOutRefTy t || isByRefTy t
 
@@ -215,6 +219,7 @@ let passingRefElemTy (sym: SymStore) (t: int) : int =
     else (int PrimType.Unknown)
 
 /// Resolve the target element type of `ReadOnlyJsRef<'T>`.
+/// @spec-rule: rule.js-boundary.no-widening@0180
 let roJsRefElemTy (sym: SymStore) (t: int) : int =
     if isRoJsRefTy t then
         let idx = t - (int TypeRange.RoJsRefBase)
@@ -222,6 +227,7 @@ let roJsRefElemTy (sym: SymStore) (t: int) : int =
     else (int PrimType.Unknown)
 
 /// Resolve the phantom tag type `'T` of `CHandle<'T>` (`spec/ffi-boundary.md` §2.1).
+/// @spec-rule: rule.ffi.handle-opaque@0172
 let chandleInnerTy (sym: SymStore) (t: int) : int =
     if isCHandleTy t then
         let idx = t - (int TypeRange.CHandleBase)
@@ -229,6 +235,7 @@ let chandleInnerTy (sym: SymStore) (t: int) : int =
     else (int PrimType.Unknown)
 
 /// Resolve the function signature type `'F` of `FnPtr<'F>` (`spec/ffi-boundary.md` §3.1).
+/// @spec-rule: rule.ffi.fn-ptr-requires-function@0172
 let fnptrInnerTy (sym: SymStore) (t: int) : int =
     if isFnPtrTy t then
         let idx = t - (int TypeRange.FnPtrBase)
@@ -240,6 +247,7 @@ let chandleElemTy (sym: SymStore) (t: int) : int = chandleInnerTy sym t
 let fnPtrSigTy (sym: SymStore) (t: int) : int = fnptrInnerTy sym t
 
 /// True iff `t` is `Option<CHandle<'T>>` or `Option<FnPtr<'F>>`, represented with zero-overhead null-niche (`None = 0`, `Some h = h` as unboxed `i64`).
+/// @spec-rule: rule.ffi.null-confined-to-boundary@0172
 let isNicheOptCHandleTy (sym: SymStore) (t: int) : bool =
     let r = phgRepTy sym t
     if r >= (int TypeRange.OptBase) && r < (int TypeRange.ResBase) then
@@ -354,6 +362,7 @@ let phgRepTy (sym: SymStore) (ty: int) : int =
     cur
 
 /// True iff `t` is a 1-word (<= 64-bit) pure scalar value type that packs/unpacks to `i64` with zero heap allocation.
+/// @spec-rule: rule.type.representation-fixed@0023, rule.ntu.coeffects-preserved@0232
 let isUnboxedScalarWordTy (sym: SymStore) (t: int) : bool =
     let r = phgRepTy sym t
     r = (int PrimType.Int) || r = (int PrimType.Bool) || r = (int PrimType.Unit) || r = (int PrimType.Char) ||
@@ -361,6 +370,7 @@ let isUnboxedScalarWordTy (sym: SymStore) (t: int) : bool =
     isCHandleTy r || isFnPtrTy r || isNicheOptCHandleTy sym r
 
 /// True iff `t` is a non-struct payload DU whose every case has at most 1 pure scalar payload word (`vector<2xi64>` `[tag, payload]`).
+/// @spec-rule: rule.type.representation-fixed@0023, rule.ntu.coeffects-preserved@0232
 let isUnboxedScalarDuTy (sym: SymStore) (t: int) : bool =
     let r = phgRepTy sym t
     if r >= (int TypeRange.DuBase) && r < (int TypeRange.TupBase) && not (isTagOnlyDuTy sym r) && not (isStructDuTy sym r) then
@@ -389,6 +399,7 @@ let isUnboxedScalarDuTy (sym: SymStore) (t: int) : bool =
     else false
 
 /// True iff `t` is `Result<'T, 'E>` whose both arms are pure unboxed scalars or `isUnboxedScalarDuTy` (`vector<2xi64>` or `vector<4xi64>`).
+/// @spec-rule: rule.type.representation-fixed@0023, rule.ntu.coeffects-preserved@0232
 let isUnboxedResTy (sym: SymStore) (t: int) : bool =
     let r = phgRepTy sym t
     if r >= (int TypeRange.ResBase) && r < (int TypeRange.FnBase) then
@@ -416,6 +427,7 @@ let unboxedVecWidth (sym: SymStore) (t: int) : int =
 
 /// Pure-NTU settled element storage carrier width in `{8, 16, 32, 64}` bits for any element type in a contiguous container.
 /// Witnessed passively by Alex (`MlirEmitter`) to emit `memref<?xi{8|16|32|64}>` and byte-strided `Arena` sub-allocations.
+/// @spec-rule: rule.ntu.coeffects-preserved@0232, rule.width-inference.from-range@0170
 let elemStorageBits (sym: SymStore) (elemTy: int) : int =
     ensure fun r -> r = 8 || r = 16 || r = 32 || r = 64
     let rty = phgRepTy sym elemTy
@@ -459,6 +471,7 @@ let elemStorageSigned (sym: SymStore) (elemTy: int) : bool =
     else false
 
 /// Pure-NTU settled storage carrier width in `{8, 16, 32, 64}` bits for any contiguous container (`array<'T>`, `View<'T>`, `ReadOnlyView<'T>`, `string`).
+/// @spec-rule: rule.ntu.coeffects-preserved@0232, rule.width-inference.from-range@0170
 let containerStorageBits (sym: SymStore) (ty: int) : int =
     ensure fun r -> r = 8 || r = 16 || r = 32 || r = 64
     let rty = phgRepTy sym ty
@@ -631,6 +644,7 @@ let phgDuCasePayloadTy (sym: SymStore) (caseId: int) (idx: int) : int =
             else (int PrimType.Unknown)
 
 /// Returns `true` iff function symbol `fi` is a non-trivial 0-parameter module-level binding requiring call-by-need memoization.
+/// @spec-rule: rule.startup.lazy-by-default@0206
 let fnNeedsGlobalMemo (fi: int) (ast: AstSoA) (sym: SymStore) (st: int array) : bool =
     let sFn = sym.Core.Fn
     if fi < 0 || fi >= sFn.ParamCnt.Length then false
@@ -658,6 +672,7 @@ let insertEagerSorted (sym: SymStore) (outFns: int array) (cnt: int) (fi: int) (
     outFns.[j] <- fi
 
 /// Collect active explicit `let x = eager expr` module-level bindings sorted by source/compilation byte offset.
+/// @spec-rule: rule.startup.eager-frontiers-ordered@0206
 let collectEagerGlobalsSorted (sym: SymStore) (st: int array) (outFns: int array) : int =
     ensure fun r -> 0 <= r && r <= outFns.Length
     let _sFn = sym.Core.Fn
@@ -678,6 +693,7 @@ let collectEagerGlobalsSorted (sym: SymStore) (st: int array) (outFns: int array
             fi <- fi + 1
         cnt
 /// Pure contracted reader for NTU width bits on a PHG node (`PhgSelwPacked.WidthBits`).
+/// @spec-rule: rule.ntu.coeffects-preserved@0232
 let phgGetWidthBits (phgNodes: PhgNodesSoA) (nid: int) : int =
     ensure fun r -> 0 <= r && r <= SELW_META_MAX
     if nid >= 0 && nid < phgNodes.Core.Selw.Length then
@@ -864,5 +880,6 @@ let phgThmInsert (phgHdr: int array) (soa: PhgTheoremSoA) (thmId: int) (premiseF
         else ()
 
 /// Stamp a T4 lowering-preservation flag (`PHG_T4_NO_FASTMATH` or `PHG_T4_BRANCHLESS`) onto the settled PHG header.
+/// @spec-rule: rule.exact-accumulation.no-unproved-reassociation@0226, rule.arithmetic.not-fused@0108
 let phgSetT4Flag (phgHdr: int array) (flag: int) : unit =
     phgHdr.[(phgHdrSlot PhgHdrSlot.T4Flags)] <- phgHdr.[(phgHdrSlot PhgHdrSlot.T4Flags)] ||| flag

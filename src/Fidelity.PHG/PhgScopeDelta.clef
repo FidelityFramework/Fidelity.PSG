@@ -86,6 +86,7 @@ let fphg4RequiredBytes (phgHdr: int array) : int =
     + phg4Align8 (ctc * 24) // Contracts (Schema v2)
 
 /// Encode full SoA PHG Revision into an FPHGIDX4 Schema v2 byte buffer (returns total bytes written).
+/// @spec-rule: rule.phase.design-time-fact-not-recomputed@0008, rule.ntu.coeffects-preserved@0232
 let encodeFphgIdx4 (phgHdr: int array) (phgNodes: PhgNodesSoA) (phgEdges: PhgEdgesSoA) (phgObs: PhgObsSoA) (phgCts: PhgCtsSoA) (strBuf: int array) (dest: int array) : int =
     let n = phgHdr.[(phgHdrSlot PhgHdrSlot.NodeCnt)]
     let nCore = if n <= 0 then 0 elif n <= phgNodes.Core.Kind.Length then n else phgNodes.Core.Kind.Length
@@ -306,6 +307,7 @@ let verifyFphgIdx4 (data: int array) (dataLen: int) (expectedFp: int) : int =
 
 /// Symmetric FPHGIDX4 Schema v2 decoder: verifies integrity and restores header counts, obligations, and contracts.
 /// Returns 1 on valid decode, 0 on any magic/version/checksum/bounds failure (fail-closed).
+/// @spec-rule: rule.phase.design-time-fact-not-recomputed@0008, rule.ntu.coeffects-preserved@0232
 let decodeFphgIdx4 (data: int array) (dataLen: int) (expectedFp: int) (phgHdr: int array) (phgObs: PhgObsSoA) (phgCts: PhgCtsSoA) : int =
     require (phgHdr.Length >= 32)
     if verifyFphgIdx4 data dataLen expectedFp = 0 then 0
