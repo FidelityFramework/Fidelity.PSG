@@ -739,6 +739,7 @@ type FnFlag =
     | LocalErased = 274877906944
     | CoreIntrinsic = 549755813888
     | CoreAttribute = 1099511627776
+    | CExport = 35184372088832
 
 /// Extract 4-bit `AbiRetKind` (`bits 8..11`) from `FnFlag` word (disjoint from `GradeZero..JsGlobal` at bits `12..15`).
 let externRetAbiOf (flags: int) : int = (flags >>> 8) &&& 15
@@ -758,7 +759,12 @@ prove phg_contract_fnflag_retabi_disjoint =
         ((15 <<< 8) &&& (int FnFlag.JsGlobal)) = 0 &&
         ((15 <<< 41) &&& (int FnFlag.CoreAttribute)) = 0 &&
         ((15 <<< 41) &&& (4095 <<< 16)) = 0 &&
-        ((15 <<< 8) &&& (15 <<< 41)) = 0
+        ((15 <<< 8) &&& (15 <<< 41)) = 0 &&
+        ((int FnFlag.CExport) &&& (15 <<< 8)) = 0 &&
+        ((int FnFlag.CExport) &&& (4095 <<< 16)) = 0 &&
+        ((int FnFlag.CExport) &&& (15 <<< 41)) = 0 &&
+        ((int FnFlag.CExport) &&& (int FnFlag.CoreAttribute)) = 0 &&
+        ((int FnFlag.CExport) &&& (int FnFlag.Extern)) = 0
     )
 
 let hasAnyForeignFnFlag (flags: int) : bool =
