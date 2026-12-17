@@ -76,6 +76,7 @@ type RecFlag =
     | RequireQualifiedAccess = 512
     | Private = 1024
     | Internal = 2048
+    | Anon = 4096
 
 type RecFldFlag =
     | Mutable = 1073741824
@@ -324,6 +325,10 @@ type DiagKind =
     | TypeExtFieldsNotAllowed = 150
     | ProofVacuous = 151
     | ContractFalsifiable = 152
+    | RecFieldTwice = 153
+    | UnionFieldTwice = 154
+    | UnionNoSuchField = 155
+    | AnonUpdateUnknownSource = 156
 
 type AbiRetKind =
     | None = 0
@@ -349,7 +354,7 @@ type ProofOutcome =
     | Refuted = 2
 
 let toDiagKind (raw: int) : DiagKind =
-    if raw >= 0 && raw <= 152 then enum<DiagKind>(raw)
+    if raw >= 0 && raw <= 156 then enum<DiagKind>(raw)
     else DiagKind.Unknown
 
 // Pure-NTU unboxed closed-set, CE specificity, parser, signature, and generic-type enums
@@ -1309,9 +1314,11 @@ type TokenKind =
     | ComposeL = 109
     | ColonEq = 110
     | Bang = 111
+    | LbraceBar = 112
+    | RbraceBar = 113
 
 let toTokenKind (raw: int) : TokenKind =
-    if raw >= 0 && raw <= 111 then enum<TokenKind>(raw)
+    if raw >= 0 && raw <= 113 then enum<TokenKind>(raw)
     else TokenKind.Eof
 
 // Type tags (pure NTU)
@@ -1491,6 +1498,9 @@ type NodeKind =
     | TyAxisSlot = 124
     | PatRec = 125
     | DeclTypeExt = 126
+    | TyAnonRec = 127
+    | AnonRecord = 128
+    | TyNamedFld = 129
     | SigElem = 40
     | TyNamed = 41
     | TyArr = 42
@@ -1509,7 +1519,7 @@ type NodeKind =
     | PatQual = 58
 
 let toNodeKind (raw: int) : NodeKind =
-    if raw >= 1 && raw <= 126 then enum<NodeKind>(raw)
+    if raw >= 1 && raw <= 129 then enum<NodeKind>(raw)
     else NodeKind.None
 
 prove phg_rfc0011_enum_values =

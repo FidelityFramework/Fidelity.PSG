@@ -660,6 +660,29 @@ let phgDuCasePayloadTy (sym: SymStore) (caseId: int) (idx: int) : int =
                 sym.Raw.[(symSlot SymRegion.CsMonoArgBase) + exOff + (idx - 2)]
             else (int PrimType.Unknown)
 
+/// Store optional named payload field `(off, len)` on DU case `caseId` at payload slot `slot` (`0..2`).
+/// @spec-rule: rule.pattern.union-case.by-field-name.matches@0071
+let phgSetDuCaseFldName (sym: SymStore) (caseId: int) (slot: int) (nameOff: int) (nameLen: int) : unit =
+    if caseId >= 0 && caseId < SYM_DU_CASE_CAP && slot >= 0 && slot < 3 then
+        let idx = (symSlot SymRegion.DuCaseFldBase) + caseId * 6 + slot * 2
+        if idx + 1 < sym.Raw.Length then
+            sym.Raw.[idx] <- nameOff
+            sym.Raw.[idx + 1] <- nameLen
+
+/// Read named payload field offset for DU case `caseId` at slot `slot` (`0..2`), or `0` if unnamed.
+let phgDuCaseFldNameOff (sym: SymStore) (caseId: int) (slot: int) : int =
+    if caseId >= 0 && caseId < SYM_DU_CASE_CAP && slot >= 0 && slot < 3 then
+        let idx = (symSlot SymRegion.DuCaseFldBase) + caseId * 6 + slot * 2
+        if idx + 1 < sym.Raw.Length then sym.Raw.[idx] else 0
+    else 0
+
+/// Read named payload field length for DU case `caseId` at slot `slot` (`0..2`), or `0` if unnamed.
+let phgDuCaseFldNameLen (sym: SymStore) (caseId: int) (slot: int) : int =
+    if caseId >= 0 && caseId < SYM_DU_CASE_CAP && slot >= 0 && slot < 3 then
+        let idx = (symSlot SymRegion.DuCaseFldBase) + caseId * 6 + slot * 2
+        if idx + 1 < sym.Raw.Length then sym.Raw.[idx + 1] else 0
+    else 0
+
 /// Returns `true` iff function symbol `fi` is a non-trivial 0-parameter module-level binding requiring call-by-need memoization.
 /// @spec-rule: rule.startup.lazy-by-default@0206
 let fnNeedsGlobalMemo (fi: int) (ast: AstSoA) (sym: SymStore) (st: int array) : bool =
