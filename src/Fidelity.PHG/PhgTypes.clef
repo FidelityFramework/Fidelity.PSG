@@ -274,6 +274,10 @@ type DiagKind =
     | ReservedRuntimeExtern = 125
     | LexTabChar = 126
     | BorrowAliasingWrite = 127
+    | DirectiveNotAlone = 128
+    | CompSymbolUndeclared = 129
+    | DirectiveUnbalanced = 130
+    | InvalidNoWarn = 131
 
 type AbiRetKind =
     | None = 0
@@ -297,7 +301,7 @@ type ProofOutcome =
     | Refuted = 2
 
 let toDiagKind (raw: int) : DiagKind =
-    if raw >= 0 && raw <= 127 then enum<DiagKind>(raw)
+    if raw >= 0 && raw <= 131 then enum<DiagKind>(raw)
     else DiagKind.Unknown
 
 // Pure-NTU unboxed closed-set, CE specificity, parser, signature, and generic-type enums

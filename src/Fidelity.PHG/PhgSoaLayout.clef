@@ -752,12 +752,47 @@ let ziBitsetSoaOfSym (sym: int array) : ZiBitsetSoA =
     let vCol = View.slice (int SymRegion.ZiValBase) ((int SymRegion.ZiValBase) + SYM_ZI_WORDS - 1) sym
     { Settled = sCol; Values = vCol }
 
+let literal DIR_LINE_CAP = 256
+let literal DIR_NOWARN_CAP = 256
+let literal DIR_FILE_CAP = 2048
+
+type DirState : struct =
+    { FilePaths: string array
+      FileStart: int array
+      FileEnd: int array
+      FileCnt: int array
+      LineFileIdx: int array
+      LinePhys: int array
+      LineLog: int array
+      LineName: string array
+      LineCnt: int array
+      NoWarnFileIdx: int array
+      NoWarnOff: int array
+      NoWarnDiagId: int array
+      NoWarnCnt: int array }
+
+let dirStateCreate () : DirState =
+    { FilePaths = Array.create DIR_FILE_CAP ""
+      FileStart = Array.zeroCreate DIR_FILE_CAP
+      FileEnd = Array.zeroCreate DIR_FILE_CAP
+      FileCnt = Array.zeroCreate 1
+      LineFileIdx = Array.zeroCreate DIR_LINE_CAP
+      LinePhys = Array.zeroCreate DIR_LINE_CAP
+      LineLog = Array.zeroCreate DIR_LINE_CAP
+      LineName = Array.create DIR_LINE_CAP ""
+      LineCnt = Array.zeroCreate 1
+      NoWarnFileIdx = Array.zeroCreate DIR_NOWARN_CAP
+      NoWarnOff = Array.zeroCreate DIR_NOWARN_CAP
+      NoWarnDiagId = Array.zeroCreate DIR_NOWARN_CAP
+      NoWarnCnt = Array.zeroCreate 1 }
+
 type SymStore : struct =
     { Raw: int array
       Core: SymCoreSoA
       Ext: SymExtSoA
       Cs: SymCsSoA
-      Zi: ZiBitsetSoA }
+      Zi: ZiBitsetSoA
+      Dir: DirState }
 
 let symStoreCreate (cap: int) : SymStore =
     let n = if cap >= SYM_CAP then cap else SYM_CAP
@@ -776,7 +811,8 @@ let symStoreCreate (cap: int) : SymStore =
       Cs =
         { Abbrev = symAbbrevSoaOfSym raw; CsConstr = symCsConstrSoaOfSym raw; CsMem = symCsMemSoaOfSym raw
           CsLaw = symCsLawSoaOfSym raw; FnCsMap = symFnCsMapSoaOfSym raw; CsAblaw = symCsAblawSoaOfSym raw }
-      Zi = ziBitsetSoaOfSym raw }
+      Zi = ziBitsetSoaOfSym raw
+      Dir = dirStateCreate () }
 
 type AstSoA : struct(alignment = CacheLine) =
     { Kind: View<NodeKind>
