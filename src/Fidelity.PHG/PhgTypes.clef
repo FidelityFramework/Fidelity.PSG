@@ -295,6 +295,8 @@ type AbiRetKind =
     | LenParam = 10
     | MmapLenParam = 11
     | BytesLenParam = 12
+    | F32 = 13
+    | F64 = 14
 
 /// @spec-rule: rule.standing.exactly-one@0009
 type ProofOutcome =
