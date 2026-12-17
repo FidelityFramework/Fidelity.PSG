@@ -55,6 +55,10 @@ type DuFlag =
     | TagOnly = 1
     | Struct = 2
     | Abstract = 4
+    | NoCopy = 8
+    | NoEquality = 16
+    | NoComparison = 32
+    | RequireQualifiedAccess = 64
 
 type RecFlag =
     | None = 0
@@ -65,6 +69,9 @@ type RecFlag =
     | HasMutFld = 16
     | NoCopy = 32
     | HasDispose = 64
+    | NoEquality = 128
+    | NoComparison = 256
+    | RequireQualifiedAccess = 512
 
 type RecFldFlag =
     | Mutable = 1073741824
@@ -73,6 +80,10 @@ type GTypeFlag =
     | IsUnion = 1
     | Struct = 2
     | Abstract = 4
+    | NoCopy = 8
+    | NoEquality = 16
+    | NoComparison = 32
+    | RequireQualifiedAccess = 64
 
 type ContractTier =
     | Runtime = 0
@@ -291,6 +302,10 @@ type DiagKind =
     | UseEscapesScope = 138
     | UseNotDisposable = 139
     | UseManualDispose = 140
+    | NoCopyRequiresStruct = 141
+    | NoCopyImplicitCopy = 142
+    | RqaCaseAlone = 143
+    | NotComparable = 144
 
 type AbiRetKind =
     | None = 0
@@ -316,7 +331,7 @@ type ProofOutcome =
     | Refuted = 2
 
 let toDiagKind (raw: int) : DiagKind =
-    if raw >= 0 && raw <= 140 then enum<DiagKind>(raw)
+    if raw >= 0 && raw <= 144 then enum<DiagKind>(raw)
     else DiagKind.Unknown
 
 // Pure-NTU unboxed closed-set, CE specificity, parser, signature, and generic-type enums
@@ -1291,6 +1306,7 @@ type PrimType =
     | OctetRoView = 11
     | Arena = 12
     | ParseError = 13
+    | Comparison = 14
     | Float = 8000
 
 type TypeRangeMax =
@@ -1311,7 +1327,7 @@ type TypeRangeMax =
     | FnPtrMax = 22999
 
 let toPrimType (raw: int) : PrimType =
-    if raw >= 0 && raw <= 13 then enum<PrimType>(raw)
+    if raw >= 0 && raw <= 14 then enum<PrimType>(raw)
     elif raw = 8000 then PrimType.Float
     else PrimType.Unknown
 
@@ -1449,6 +1465,7 @@ type NodeKind =
     | DeclAxis = 122
     | TyAxisList = 123
     | TyAxisSlot = 124
+    | PatRec = 125
     | SigElem = 40
     | TyNamed = 41
     | TyArr = 42
@@ -1467,7 +1484,7 @@ type NodeKind =
     | PatQual = 58
 
 let toNodeKind (raw: int) : NodeKind =
-    if raw >= 1 && raw <= 124 then enum<NodeKind>(raw)
+    if raw >= 1 && raw <= 125 then enum<NodeKind>(raw)
     else NodeKind.None
 
 prove phg_rfc0011_enum_values =
@@ -1695,6 +1712,7 @@ type CallKind =
     | Fma = 171
     | Dot = 172
     | RefNew = 173
+    | Compare = 174
 
 /// @spec-rule: rule.atomic.portable-ordering@0177, rule.atomic.supplied@0177
 type AtomicOrder =
@@ -1705,7 +1723,7 @@ type AtomicOrder =
     | SeqCst = 4
 
 let toCallKind (raw: int) : CallKind =
-    if raw >= 0 && raw <= 173 then enum<CallKind>(raw)
+    if raw >= 0 && raw <= 174 then enum<CallKind>(raw)
     else CallKind.User
 // RFC 0005/0007 View, Owned Array Slice, Built-in List & Arena call kinds (disjoint 101..121)
 
