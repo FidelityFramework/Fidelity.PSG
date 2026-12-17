@@ -273,6 +273,7 @@ type DiagKind =
     | LinearInverseMultiplicity = 124
     | ReservedRuntimeExtern = 125
     | LexTabChar = 126
+    | BorrowAliasingWrite = 127
 
 type AbiRetKind =
     | None = 0
@@ -296,7 +297,7 @@ type ProofOutcome =
     | Refuted = 2
 
 let toDiagKind (raw: int) : DiagKind =
-    if raw >= 0 && raw <= 126 then enum<DiagKind>(raw)
+    if raw >= 0 && raw <= 127 then enum<DiagKind>(raw)
     else DiagKind.Unknown
 
 // Pure-NTU unboxed closed-set, CE specificity, parser, signature, and generic-type enums
@@ -1607,6 +1608,7 @@ type CallKind =
     | AtomicFetchAddAt = 135
     | AtomicExchangeAt = 136
     | AtomicCompareExchangeAt = 137
+    | ViewItemRef = 138
 
 /// @spec-rule: rule.atomic.portable-ordering@0177, rule.atomic.supplied@0177
 type AtomicOrder =
@@ -1617,7 +1619,7 @@ type AtomicOrder =
     | SeqCst = 4
 
 let toCallKind (raw: int) : CallKind =
-    if raw >= 0 && raw <= 137 then enum<CallKind>(raw)
+    if raw >= 0 && raw <= 138 then enum<CallKind>(raw)
     else CallKind.User
 // RFC 0005/0007 View, Owned Array Slice, Built-in List & Arena call kinds (disjoint 101..121)
 
