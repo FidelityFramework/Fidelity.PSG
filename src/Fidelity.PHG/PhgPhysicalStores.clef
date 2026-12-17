@@ -413,7 +413,19 @@ let isUnboxedResTy (sym: SymStore) (t: int) : bool =
         else false
     else false
 
-/// Portable MLIR vector lane count (`2` or `4`, or `0` if not an unboxed vector DU/Result) for `t`.
+/// True iff `t` is `Option<'T>` (non-niche) whose payload is a pure unboxed scalar or `isUnboxedScalarDuTy` (`vector<2xi64>` or `vector<4xi64>`).
+/// @spec-rule: rule.type.representation-fixed@0023, rule.ntu.coeffects-preserved@0232
+let isUnboxedOptTy (sym: SymStore) (t: int) : bool =
+    let r = phgRepTy sym t
+    if r >= (int TypeRange.OptBase) && r < (int TypeRange.ResBase) && not (isNicheOptCHandleTy sym r) then
+        let oi = r - (int TypeRange.OptBase)
+        if oi >= 0 && (symSlot SymRegion.OptBase) + oi < sym.Raw.Length then
+            let inner = sym.Raw.[(symSlot SymRegion.OptBase) + oi]
+            isUnboxedScalarWordTy sym inner || isUnboxedScalarDuTy sym inner
+        else false
+    else false
+
+/// Portable MLIR vector lane count (`2` or `4`, or `0` if not an unboxed vector DU/Result/Option) for `t`.
 let unboxedVecWidth (sym: SymStore) (t: int) : int =
     let r = phgRepTy sym t
     if isUnboxedScalarDuTy sym r then 2
@@ -422,6 +434,11 @@ let unboxedVecWidth (sym: SymStore) (t: int) : int =
         let _sRes = sym.Core.Res
         if ri >= 0 && ri < _sRes.OkTy.Length && ri < _sRes.ErrTy.Length &&
            (isUnboxedScalarDuTy sym _sRes.OkTy.[ri] || isUnboxedScalarDuTy sym _sRes.ErrTy.[ri]) then 4
+        else 2
+    elif isUnboxedOptTy sym r then
+        let oi = r - (int TypeRange.OptBase)
+        if oi >= 0 && (symSlot SymRegion.OptBase) + oi < sym.Raw.Length &&
+           isUnboxedScalarDuTy sym sym.Raw.[(symSlot SymRegion.OptBase) + oi] then 4
         else 2
     else 0
 

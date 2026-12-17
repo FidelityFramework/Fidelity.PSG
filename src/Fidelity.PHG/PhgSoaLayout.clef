@@ -920,20 +920,22 @@ type PhgNodesCoreSoA : struct(alignment = CacheLine) = {
 
 /// @spec-rule: rule.placement.general-four-point-lattice@0225, rule.ntu.coeffects-preserved@0232, rule.width-inference.from-range@0170
 type PhgNodesAnaSoA : struct(alignment = CacheLine) = {
-    Esc    : View<EscapeKind>
-    Plc    : View<PlacementKind>
-    Reach  : View<bool>
-    RValid : View<bool>
-    RMin   : View<int>
-    RMax   : View<int>
+    Esc       : View<EscapeKind>
+    Plc       : View<PlacementKind>
+    Reach     : View<bool>
+    RValid    : View<bool>
+    RMin      : View<int>
+    RMax      : View<int>
+    FreshHeap : View<bool>
 } invariant (
     Plc.Length = Esc.Length && Reach.Length = Esc.Length && RValid.Length = Esc.Length &&
-    RMin.Length = Esc.Length && RMax.Length = Esc.Length &&
+    RMin.Length = Esc.Length && RMax.Length = Esc.Length && FreshHeap.Length = Esc.Length &&
     View.disjoint Esc Plc && View.disjoint Esc Reach && View.disjoint Esc RValid &&
-    View.disjoint Esc RMin && View.disjoint Esc RMax &&
-    View.disjoint Plc Reach && View.disjoint Plc RValid && View.disjoint Plc RMin && View.disjoint Plc RMax &&
-    View.disjoint Reach RValid && View.disjoint Reach RMin && View.disjoint Reach RMax &&
-    View.disjoint RValid RMin && View.disjoint RValid RMax && View.disjoint RMin RMax
+    View.disjoint Esc RMin && View.disjoint Esc RMax && View.disjoint Esc FreshHeap &&
+    View.disjoint Plc Reach && View.disjoint Plc RValid && View.disjoint Plc RMin && View.disjoint Plc RMax && View.disjoint Plc FreshHeap &&
+    View.disjoint Reach RValid && View.disjoint Reach RMin && View.disjoint Reach RMax && View.disjoint Reach FreshHeap &&
+    View.disjoint RValid RMin && View.disjoint RValid RMax && View.disjoint RValid FreshHeap &&
+    View.disjoint RMin RMax && View.disjoint RMin FreshHeap && View.disjoint RMax FreshHeap
 )
 
 type PhgNodesSoA : struct = {
@@ -947,7 +949,7 @@ require let phgNodeSlotValid (ns: PhgNodesSoA) (nid: int) : bool =
 /// @spec-rule: rule.arena.supplied@0167, rule.placement.general-four-point-lattice@0225
 let phgNodesSoaCreate (cap: int) : PhgNodesSoA =
     let n = if cap > 0 then cap else 1
-    let ar = Arena.create ((n + 8) * 6 + 32)
+    let ar = Arena.create ((n + 8) * 7 + 32)
     let c0 : View<NodeKind> = Arena.alloc ar n
     let c1 : View<NodeIndex> = Arena.alloc ar n
     let c2 : View<NodeIndex> = Arena.alloc ar n
@@ -960,9 +962,10 @@ let phgNodesSoaCreate (cap: int) : PhgNodesSoA =
     let a3 : View<bool> = Arena.alloc ar n
     let a4 : View<int> = Arena.alloc ar n
     let a5 : View<int> = Arena.alloc ar n
+    let a6 : View<bool> = Arena.alloc ar n
     {
         Core = { Kind = c0; Parent = c1; Scope = c2; RefTgt = c3; Type = c4; Selw = c5 }
-        Ana  = { Esc = a0; Plc = a1; Reach = a2; RValid = a3; RMin = a4; RMax = a5 }
+        Ana  = { Esc = a0; Plc = a1; Reach = a2; RValid = a3; RMin = a4; RMax = a5; FreshHeap = a6 }
     }
 
 /// RFC 0007 Dogfooding (T05): Tier-2 Inferred `StructOfArrays` (`DisjointColumns`, `CacheLine`-aligned) for PHG hyperedges.
