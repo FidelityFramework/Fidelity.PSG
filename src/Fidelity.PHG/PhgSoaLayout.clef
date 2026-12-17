@@ -760,6 +760,7 @@ type DirState : struct =
     { FilePaths: string array
       FileStart: int array
       FileEnd: int array
+      FileProjId: int array
       FileCnt: int array
       LineFileIdx: int array
       LinePhys: int array
@@ -775,6 +776,7 @@ let dirStateCreate () : DirState =
     { FilePaths = Array.create DIR_FILE_CAP ""
       FileStart = Array.zeroCreate DIR_FILE_CAP
       FileEnd = Array.zeroCreate DIR_FILE_CAP
+      FileProjId = Array.zeroCreate DIR_FILE_CAP
       FileCnt = Array.zeroCreate 1
       LineFileIdx = Array.zeroCreate DIR_LINE_CAP
       LinePhys = Array.zeroCreate DIR_LINE_CAP

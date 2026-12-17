@@ -59,6 +59,8 @@ type DuFlag =
     | NoEquality = 16
     | NoComparison = 32
     | RequireQualifiedAccess = 64
+    | Private = 128
+    | Internal = 256
 
 type RecFlag =
     | None = 0
@@ -72,6 +74,8 @@ type RecFlag =
     | NoEquality = 128
     | NoComparison = 256
     | RequireQualifiedAccess = 512
+    | Private = 1024
+    | Internal = 2048
 
 type RecFldFlag =
     | Mutable = 1073741824
@@ -84,6 +88,8 @@ type GTypeFlag =
     | NoEquality = 16
     | NoComparison = 32
     | RequireQualifiedAccess = 64
+    | Private = 128
+    | Internal = 256
 
 type ContractTier =
     | Runtime = 0
@@ -103,6 +109,8 @@ type ModFlag =
     | CeOpInheritedBit = 256
     | RequireQualifiedAccess = 512
     | GradeZero = 1024
+    | Private = 2048
+    | Internal = 4096
 
 // RFC 0008 native type traits (`type T : struct, noEquality = ...`), one bit per trait.
 /// @spec-rule: rule.trait.closed-table@0211, rule.type-trait.known@0074, rule.struct.records-and-unions-only@0139, rule.struct-of-arrays.columnar-record@0154, rule.no-copy.requires-struct@0142
@@ -116,6 +124,8 @@ type TypeTraitFlag =
     | CustomEquality = 64
     | CustomComparison = 128
     | RequireQualifiedAccess = 256
+    | Private = 512
+    | Internal = 1024
 
 // RFC 0008 record field modifiers (`mutable volatile x: T with offset(n), defaultValue`).
 /// @spec-rule: rule.field-offset.explicit-struct@0155, rule.volatile.requires-mutable@0155
@@ -306,6 +316,14 @@ type DiagKind =
     | NoCopyImplicitCopy = 142
     | RqaCaseAlone = 143
     | NotComparable = 144
+    | AccessLeak = 145
+    | AccessNotAccessible = 146
+    | MemberClashFieldOrCase = 147
+    | MemberDuplicate = 148
+    | TypeExtAbbrev = 149
+    | TypeExtFieldsNotAllowed = 150
+    | ProofVacuous = 151
+    | ContractFalsifiable = 152
 
 type AbiRetKind =
     | None = 0
@@ -331,7 +349,7 @@ type ProofOutcome =
     | Refuted = 2
 
 let toDiagKind (raw: int) : DiagKind =
-    if raw >= 0 && raw <= 144 then enum<DiagKind>(raw)
+    if raw >= 0 && raw <= 152 then enum<DiagKind>(raw)
     else DiagKind.Unknown
 
 // Pure-NTU unboxed closed-set, CE specificity, parser, signature, and generic-type enums
@@ -789,6 +807,12 @@ type FnFlag =
     | CoreAttribute = 1099511627776
     | CExport = 35184372088832
     | ReturnsFreshOwned = 70368744177664
+    | Private = 140737488355328
+    | Internal = 281474976710656
+    | TypeMember = 562949953421312
+    | StaticMember = 1125899906842624
+    | PropMember = 2251799813685248
+    | OptionalExt = 4503599627370496
 
 /// Extract 4-bit `AbiRetKind` (`bits 8..11`) from `FnFlag` word (disjoint from `GradeZero..JsGlobal` at bits `12..15`).
 let externRetAbiOf (flags: int) : int = (flags >>> 8) &&& 15
@@ -1466,6 +1490,7 @@ type NodeKind =
     | TyAxisList = 123
     | TyAxisSlot = 124
     | PatRec = 125
+    | DeclTypeExt = 126
     | SigElem = 40
     | TyNamed = 41
     | TyArr = 42
@@ -1484,7 +1509,7 @@ type NodeKind =
     | PatQual = 58
 
 let toNodeKind (raw: int) : NodeKind =
-    if raw >= 1 && raw <= 125 then enum<NodeKind>(raw)
+    if raw >= 1 && raw <= 126 then enum<NodeKind>(raw)
     else NodeKind.None
 
 prove phg_rfc0011_enum_values =
@@ -2032,6 +2057,8 @@ let alignBytesForKind (ak: AlignmentKind) : int =
     | _ -> 8
 
 let literal ENUM_META_FLAGS_BIT = 1073741824
+let literal ENUM_META_PRIV_BIT = 2147483648
+let literal ENUM_META_INT_BIT = 4294967296
 
 // RFC 0007 Dogfooding: Bit-packed `EnumMetaPacked` (29/32 bits, exact match to `SYM_ENUM_BASE + 6` word layout).
 let literal ENUM_OWNER_MOD_MAX = 4095
@@ -2282,6 +2309,7 @@ type ContractKind =
     | DistBound = 11
     | TypeInvariant = 12
 
+/// @spec-rule: rule.standing.exactly-one@0009, rule.proof-view.vacuous-refused@0209
 type ContractDischarge =
     | Proved = 0
     | Dynamic = 1
@@ -2290,6 +2318,8 @@ type ContractDischarge =
     | Assumed = 4
     | Kernel = 5
     | Product = 6
+    | Falsifiable = 7
+    | Vacuous = 8
 
 // =========================================================================
 // Settled PHG `MatchDispatch` & Loop-Vectorization Plan Tags
@@ -2334,7 +2364,20 @@ let toContractKind (raw: int) : ContractKind =
     if raw >= 0 && raw <= 12 then enum<ContractKind>(raw) else ContractKind.Prove
 
 let toContractDischarge (raw: int) : ContractDischarge =
-    if raw >= 0 && raw <= 6 then enum<ContractDischarge>(raw) else ContractDischarge.Unsettled
+    if raw >= 0 && raw <= 8 then enum<ContractDischarge>(raw) else ContractDischarge.Unsettled
+
+prove phg_wave3d_flags_disjoint =
+    ensure (
+        ((int FnFlag.Private) &&& (int FnFlag.ReturnsFreshOwned)) = 0 &&
+        ((int FnFlag.Internal) &&& (int FnFlag.Private)) = 0 &&
+        ((int FnFlag.TypeMember) &&& (int FnFlag.Internal)) = 0 &&
+        ((int FnFlag.StaticMember) &&& (int FnFlag.TypeMember)) = 0 &&
+        ((int FnFlag.PropMember) &&& (int FnFlag.StaticMember)) = 0 &&
+        ((int FnFlag.OptionalExt) &&& (int FnFlag.PropMember)) = 0 &&
+        int NodeKind.DeclTypeExt = 126 &&
+        int ContractDischarge.Falsifiable = 7 &&
+        int ContractDischarge.Vacuous = 8
+    )
 
 type MatchPlanFlag =
     | ArmLut = 1
