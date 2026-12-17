@@ -279,6 +279,7 @@ type DiagKind =
     | DirectiveUnbalanced = 130
     | InvalidNoWarn = 131
     | ArenaUseAfterReset = 132
+    | PowerMeasureNonConst = 133
 
 type AbiRetKind =
     | None = 0
@@ -302,7 +303,7 @@ type ProofOutcome =
     | Refuted = 2
 
 let toDiagKind (raw: int) : DiagKind =
-    if raw >= 0 && raw <= 132 then enum<DiagKind>(raw)
+    if raw >= 0 && raw <= 133 then enum<DiagKind>(raw)
     else DiagKind.Unknown
 
 // Pure-NTU unboxed closed-set, CE specificity, parser, signature, and generic-type enums
@@ -398,6 +399,7 @@ type VarKind =
     | OptionNone = 4
     | NullaryDu = 5
     | ZeroArgFn = 6
+    | BuiltinPi = 7
     | ListEmpty = 12
 
 type FieldKind =
@@ -556,6 +558,7 @@ type MlirFlagSlot =
     | UseFnPtr = 18
     | UseStrUtf8Mask = 19
     | UseNumParseMask = 20
+    | UseExtMathMask = 21
 
 type TcFlagSlot =
     | InEnsure = 0
@@ -846,7 +849,7 @@ let toPatConsKind (raw: int) : PatConsKind =
 
 let toVarKind (raw: int) : VarKind =
     if raw = 12 then VarKind.ListEmpty
-    elif raw >= 0 && raw <= 6 then enum<VarKind>(raw)
+    elif raw >= 0 && raw <= 7 then enum<VarKind>(raw)
     else VarKind.Unresolved
 
 let toFieldKind (raw: int) : FieldKind =
@@ -1231,9 +1234,15 @@ type TokenKind =
     | Typar = 101
     | Coloncolon = 102
     | LexErr = 103
+    | Pow = 104
+    | PipeBack = 105
+    | Pipe2 = 106
+    | PipeBack2 = 107
+    | ComposeR = 108
+    | ComposeL = 109
 
 let toTokenKind (raw: int) : TokenKind =
-    if raw >= 0 && raw <= 103 then enum<TokenKind>(raw)
+    if raw >= 0 && raw <= 109 then enum<TokenKind>(raw)
     else TokenKind.Eof
 
 // Type tags (pure NTU)
@@ -1637,6 +1646,24 @@ type CallKind =
     | ArenaTryAllocAligned = 152
     | ArenaCreateWithFloor = 153
     | ArenaFloor = 154
+    | Log10 = 155
+    | Tan = 156
+    | Asin = 157
+    | Acos = 158
+    | Atan = 159
+    | Atan2 = 160
+    | Sinh = 161
+    | Cosh = 162
+    | Tanh = 163
+    | SinPi = 164
+    | CosPi = 165
+    | TanPi = 166
+    | AsinPi = 167
+    | AcosPi = 168
+    | AtanPi = 169
+    | Atan2Pi = 170
+    | Fma = 171
+    | Dot = 172
 
 /// @spec-rule: rule.atomic.portable-ordering@0177, rule.atomic.supplied@0177
 type AtomicOrder =
@@ -1647,7 +1674,7 @@ type AtomicOrder =
     | SeqCst = 4
 
 let toCallKind (raw: int) : CallKind =
-    if raw >= 0 && raw <= 154 then enum<CallKind>(raw)
+    if raw >= 0 && raw <= 172 then enum<CallKind>(raw)
     else CallKind.User
 // RFC 0005/0007 View, Owned Array Slice, Built-in List & Arena call kinds (disjoint 101..121)
 
