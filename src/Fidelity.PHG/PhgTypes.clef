@@ -363,6 +363,25 @@ type DiagKind =
     | UnobservableRealRange = 181
     | RoundingUnavailable = 182
     | TransferFidelityLossy = 183
+    | RpcDeadlockCycle = 184
+    | RpcUnresolvedWait = 185
+    | DurabilityCapMissing = 186
+    | ProsperoGenWrapUnbounded = 187
+    | ProsperoHandleEscape = 188
+    | ProsperoOpaqueFfiNoWatchdog = 189
+    | PlatformAsyncPostQuiesce = 190
+    | ProsperoStaleIncarnation = 191
+    | ProsperoDataPlaneContention = 192
+    | DContVcState = 193
+    | DContVcOne = 194
+    | DContVcMulti = 195
+    | DContVcAbortDrop = 196
+    | ReplyTokenUnconsumed = 197
+    | ReplyTokenDoubleUse = 198
+    | PatUnboundedStar = 199
+    | PatMultisetViolation = 200
+    | PatDuplicateTag = 201
+    | ReactorCombineNotAssoc = 202
 
 type AbiRetKind =
     | None = 0
@@ -388,7 +407,7 @@ type ProofOutcome =
     | Refuted = 2
 
 let toDiagKind (raw: int) : DiagKind =
-    if raw >= 0 && raw <= 183 then enum<DiagKind>(raw)
+    if raw >= 0 && raw <= 202 then enum<DiagKind>(raw)
     else DiagKind.Unknown
 
 // Pure-NTU unboxed closed-set, CE specificity, parser, signature, and generic-type enums
