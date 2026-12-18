@@ -349,6 +349,8 @@ type DiagKind =
     | ActivePatMultiPartial = 167
     | ActivePatNotPure = 168
     | OctetAbove127 = 169
+    | WhileBangOutsideCe = 170
+    | YieldOutsideSeq = 171
 
 type AbiRetKind =
     | None = 0
@@ -374,7 +376,7 @@ type ProofOutcome =
     | Refuted = 2
 
 let toDiagKind (raw: int) : DiagKind =
-    if raw >= 0 && raw <= 169 then enum<DiagKind>(raw)
+    if raw >= 0 && raw <= 171 then enum<DiagKind>(raw)
     else DiagKind.Unknown
 
 // Pure-NTU unboxed closed-set, CE specificity, parser, signature, and generic-type enums
@@ -646,6 +648,7 @@ type TcFlagSlot =
     | AuditFailed = 10
     | FoldMask = 11
     | TargetPlat = 12
+    | InYieldCtx = 13
 
 type AstSlot =
     | Kind = 0
@@ -1345,9 +1348,11 @@ type TokenKind =
     | OctetStr = 114
     | OctetChar = 115
     | CustomOp = 116
+    | WhileBang = 117
+    | Lazy = 118
 
 let toTokenKind (raw: int) : TokenKind =
-    if raw >= 0 && raw <= 116 then enum<TokenKind>(raw)
+    if raw >= 0 && raw <= 118 then enum<TokenKind>(raw)
     else TokenKind.Eof
 
 // Type tags (pure NTU)
@@ -1534,6 +1539,10 @@ type NodeKind =
     | TyMemConstr = 131
     | TyVarRef = 132
     | PatActive = 133
+    | LazyExpr = 134
+    | CeWhileBang = 135
+    | SeqExpr = 136
+    | SeqRange = 137
     | SigElem = 40
     | TyNamed = 41
     | TyArr = 42
@@ -1552,7 +1561,7 @@ type NodeKind =
     | PatQual = 58
 
 let toNodeKind (raw: int) : NodeKind =
-    if raw >= 1 && raw <= 133 then enum<NodeKind>(raw)
+    if raw >= 1 && raw <= 137 then enum<NodeKind>(raw)
     else NodeKind.None
 
 prove phg_rfc0011_enum_values =
