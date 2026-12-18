@@ -356,6 +356,13 @@ type DiagKind =
     | UncancelledNegativeResidual = 174
     | FractionalValueDischargeUnsat = 175
     | NumericalReversalUnwitnessed = 176
+    | MeasureExponentZeroDenominator = 177
+    | PowerMeasureExponentNoValue = 178
+    | RealConstantNoValue = 179
+    | SuboptimalRealBoundary = 180
+    | UnobservableRealRange = 181
+    | RoundingUnavailable = 182
+    | TransferFidelityLossy = 183
 
 type AbiRetKind =
     | None = 0
@@ -381,7 +388,7 @@ type ProofOutcome =
     | Refuted = 2
 
 let toDiagKind (raw: int) : DiagKind =
-    if raw >= 0 && raw <= 176 then enum<DiagKind>(raw)
+    if raw >= 0 && raw <= 183 then enum<DiagKind>(raw)
     else DiagKind.Unknown
 
 // Pure-NTU unboxed closed-set, CE specificity, parser, signature, and generic-type enums
