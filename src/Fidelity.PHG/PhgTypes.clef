@@ -351,6 +351,11 @@ type DiagKind =
     | OctetAbove127 = 169
     | WhileBangOutsideCe = 170
     | YieldOutsideSeq = 171
+    | WriteOnlySplit = 172
+    | ParallelLaneViolation = 173
+    | UncancelledNegativeResidual = 174
+    | FractionalValueDischargeUnsat = 175
+    | NumericalReversalUnwitnessed = 176
 
 type AbiRetKind =
     | None = 0
@@ -376,7 +381,7 @@ type ProofOutcome =
     | Refuted = 2
 
 let toDiagKind (raw: int) : DiagKind =
-    if raw >= 0 && raw <= 171 then enum<DiagKind>(raw)
+    if raw >= 0 && raw <= 176 then enum<DiagKind>(raw)
     else DiagKind.Unknown
 
 // Pure-NTU unboxed closed-set, CE specificity, parser, signature, and generic-type enums

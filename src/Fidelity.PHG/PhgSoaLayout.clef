@@ -893,11 +893,11 @@ let tokenSoaCreate (cap: int) : TokenSoA =
     let c3 : View<TokMetaPacked> = Arena.alloc a n
     { Kind = c0; Start = c1; Len = c2; Meta = c3 }
 
-let tokKind (tok: TokenSoA) (ti: int) : int = int tok.Kind.[ti]
-let tokStart (tok: TokenSoA) (ti: int) : int = tok.Start.[ti].Pos
-let tokLen (tok: TokenSoA) (ti: int) : int = tok.Len.[ti].Pos
-let tokCol (tok: TokenSoA) (ti: int) : int = tok.Meta.[ti].Col
-let tokIsLineStart (tok: TokenSoA) (ti: int) : bool = tok.Meta.[ti].LineStart
+let tokKind (tok: TokenSoA) (ti: int) : int = if ti >= 0 && ti < tok.Kind.Length then int tok.Kind.[ti] else 0
+let tokStart (tok: TokenSoA) (ti: int) : int = if ti >= 0 && ti < tok.Start.Length then tok.Start.[ti].Pos else 0
+let tokLen (tok: TokenSoA) (ti: int) : int = if ti >= 0 && ti < tok.Len.Length then tok.Len.[ti].Pos else 0
+let tokCol (tok: TokenSoA) (ti: int) : int = if ti >= 0 && ti < tok.Meta.Length then tok.Meta.[ti].Col else 0
+let tokIsLineStart (tok: TokenSoA) (ti: int) : bool = if ti >= 0 && ti < tok.Meta.Length then tok.Meta.[ti].LineStart else false
 
 /// RFC 0007 Dogfooding (T06): Tier-2 Inferred `StructOfArrays` (`DisjointColumns`, `CacheLine`-aligned) for PHG nodes.
 /// Split cleanly into 6 hot structural/graph columns (`PhgNodesCoreSoA`) + 6 analysis/range/reachability columns (`PhgNodesAnaSoA`),
