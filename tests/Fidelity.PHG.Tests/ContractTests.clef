@@ -1,0 +1,57 @@
+module Fidelity.PHG.Tests
+open Fidelity.PHG.PhgTypes
+open Fidelity.PHG.PhgScopeDelta
+open Fidelity.Data.Json
+
+let endpointRoundTrip (value: IntrinsicWriteEndpoint) : bool =
+    match encodeWriteEndpoint value, writeEndpointJson value with
+    | Ok bytes, Ok json ->
+        let src = String.toBytes json
+        let nodes = jsonNodeSoaCreate 4
+        let text : int array = Array.zeroCreate src.Length
+        let meta : int array = Array.zeroCreate 8
+        let root = jsonParseBytes src src.Length nodes text meta
+        let name = jsonAsString nodes text (jsonProp nodes text root "Case")
+        let item = jsonProp nodes text root "Item"
+        match value, decodeWriteEndpoint bytes with
+        | SyscallNumber n, Ok (SyscallNumber m) ->
+            bytes.[0] = 0 && n = m && name = "SyscallNumber" && jsonNumText nodes text item = Format.int n
+        | HostApiSymbol s, Ok (HostApiSymbol t) ->
+            bytes.[0] = 1 && s = t && name = "HostApiSymbol" && jsonAsString nodes text item = s
+        | _ -> false
+    | _ -> false
+
+let rejectsEndpoint (value: IntrinsicWriteEndpoint) (reason: WriteEndpointError) : bool =
+    match encodeWriteEndpoint value, writeEndpointJson value with
+    | Error e, Error f -> e = reason && f = reason
+    | _ -> false
+
+let rejectsBytes (bytes: int array) (reason: WriteEndpointError) : bool =
+    match decodeWriteEndpoint bytes with
+    | Error e -> e = reason
+    | Ok _ -> false
+
+let writeEndpoints () : bool =
+    let badName = WriteEndpointError.InvalidHostApiSymbol
+    let badBytes = WriteEndpointError.InvalidEndpointEncoding
+    let badNumber = WriteEndpointError.InvalidSyscallNumber
+    endpointRoundTrip (SyscallNumber 0) && endpointRoundTrip (SyscallNumber 1)
+    && endpointRoundTrip (SyscallNumber 9223372036854775807)
+    && endpointRoundTrip (HostApiSymbol "WriteFile") && endpointRoundTrip (HostApiSymbol "_Write2")
+    && rejectsEndpoint (SyscallNumber (-1)) badNumber
+    && rejectsEndpoint (HostApiSymbol "") badName && rejectsEndpoint (HostApiSymbol "  ") badName
+    && rejectsEndpoint (HostApiSymbol "Write File") badName && rejectsEndpoint (HostApiSymbol "9WriteFile") badName
+    && rejectsEndpoint (HostApiSymbol "Write-File") badName && rejectsEndpoint (HostApiSymbol "Writeλ") badName
+    && rejectsBytes mutable [ 2 ] WriteEndpointError.UnknownEndpointTag
+    && rejectsBytes mutable [ 0; 1 ] badBytes && rejectsBytes mutable [ 1; 1; 0; 0; 0; 65; 66 ] badBytes
+    && rejectsBytes mutable [ 1; 1; 0; 0; 0; 57 ] badName && rejectsBytes mutable [ 1; 1; 0; 0; 0; 321 ] badBytes
+    && rejectsBytes mutable [ 0; 255; 255; 255; 255; 255; 255; 255; 255 ] badNumber
+
+[<EntryPoint>]
+let main (_argv: string array) : int =
+    if not (writeEndpoints ()) then
+        Console.ewriteln "Write endpoint contract failed"
+        1
+    else
+        Console.writeln "PHG contracts passed"
+        0

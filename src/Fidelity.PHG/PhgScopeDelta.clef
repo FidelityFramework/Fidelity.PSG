@@ -47,6 +47,77 @@ let phg4ReadI64LE (buf: int array) (off: int) : int =
     let hi = (buf.[off + 4] &&& 255) ||| ((buf.[off + 5] &&& 255) <<< 8) ||| ((buf.[off + 6] &&& 255) <<< 16) ||| ((buf.[off + 7] &&& 255) <<< 24)
     (lo &&& 0xFFFFFFFF) ||| (hi <<< 32)
 
+let isSymbolLetter (c: int) : bool =
+    c = int '_' || (int 'A' <= c && c <= int 'Z') || (int 'a' <= c && c <= int 'z')
+
+let isWriteSymbol (name: string) : bool =
+    require (name.Length > 0)
+    let mutable valid = isSymbolLetter (int name.[0])
+    let mutable i = 1
+    while valid && i < name.Length do
+        invariant (1 <= i && i <= name.Length)
+        decreases (name.Length - i)
+        let c = int name.[i]
+        valid <- isSymbolLetter c || (int '0' <= c && c <= int '9')
+        i <- i + 1
+    valid
+
+/// Both projections use the same admission rule on every compiler host.
+let validateWriteEndpoint (endpoint: IntrinsicWriteEndpoint) : Result<IntrinsicWriteEndpoint, WriteEndpointError> =
+    match endpoint with
+    | SyscallNumber n ->
+        if n < 0 then Error WriteEndpointError.InvalidSyscallNumber else Ok endpoint
+    | HostApiSymbol name ->
+        if name.Length > 0 && isWriteSymbol name then Ok endpoint else Error WriteEndpointError.InvalidHostApiSymbol
+
+/// One complete endpoint field, separate from the FPHGIDX4 node image.
+/// Tag 0 carries a signed 64-bit number. Tag 1 carries a 32-bit byte
+/// length followed by the exact ASCII identifier. Integers are little-endian.
+let encodeWriteEndpoint (endpoint: IntrinsicWriteEndpoint) : Result<int array, WriteEndpointError> =
+    match validateWriteEndpoint endpoint with
+    | Error reason -> Error reason
+    | Ok (SyscallNumber n) ->
+        let buf : int array = Array.zeroCreate 9
+        buf.[0] <- 0
+        phg4WriteI64LE buf 1 n
+        Ok buf
+    | Ok (HostApiSymbol name) ->
+        if name.Length > 2147483647 then Error WriteEndpointError.InvalidEndpointEncoding
+        else
+            let buf : int array = Array.zeroCreate (5 + name.Length)
+            buf.[0] <- 1
+            phg4WriteI32LE buf 1 name.Length
+            for i = 0 to name.Length - 1 do
+                buf.[5 + i] <- int name.[i]
+            Ok buf
+
+let decodeWriteEndpoint (buf: int array) : Result<IntrinsicWriteEndpoint, WriteEndpointError> =
+    let mutable i = 0
+    while i < buf.Length && 0 <= buf.[i] && buf.[i] <= 255 do
+        invariant (0 <= i && i <= buf.Length)
+        decreases (buf.Length - i)
+        i <- i + 1
+    if i <> buf.Length || i = 0 then Error WriteEndpointError.InvalidEndpointEncoding
+    elif buf.[0] = 0 then
+        if buf.Length <> 9 then Error WriteEndpointError.InvalidEndpointEncoding
+        else validateWriteEndpoint (SyscallNumber (phg4ReadI64LE buf 1))
+    elif buf.[0] = 1 then
+        if buf.Length < 5 || phg4ReadI32LE buf 1 <> buf.Length - 5 then Error WriteEndpointError.InvalidEndpointEncoding
+        else
+            let bytes : int array = Array.zeroCreate (buf.Length - 5)
+            Array.blit buf 5 bytes 0 bytes.Length
+            match String.tryFromBytes bytes with
+            | Some name -> validateWriteEndpoint (HostApiSymbol name)
+            | None -> Error WriteEndpointError.InvalidHostApiSymbol
+    else Error WriteEndpointError.UnknownEndpointTag
+
+/// Only validated ASCII identifiers enter the string field, so it needs no escaping.
+let writeEndpointJson (endpoint: IntrinsicWriteEndpoint) : Result<string, WriteEndpointError> =
+    match validateWriteEndpoint endpoint with
+    | Error reason -> Error reason
+    | Ok (SyscallNumber n) -> Ok ("{\"Case\":\"SyscallNumber\",\"Item\":" + Format.int n + "}")
+    | Ok (HostApiSymbol name) -> Ok ("{\"Case\":\"HostApiSymbol\",\"Item\":\"" + name + "\"}")
+
 let phg4Fnv1a64 (data: int array) (off: int) (len: int) : int =
     let mutable h = -3750763034362895579
     let prime = 1099511628211

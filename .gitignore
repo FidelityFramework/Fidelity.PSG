@@ -2,6 +2,8 @@
 bin/
 obj/
 out/
+artifacts/
+.clef/
 
 # NuGet packages
 *.nupkg

@@ -1,0 +1,14 @@
+[package]
+name = "Fidelity.PHG.Tests"
+version = "0.5.0"
+
+[compilation]
+target = "cpu"
+
+[dependencies]
+Fidelity.PHG = { path = "../../src/Fidelity.PHG/Fidelity.PHG.fidproj" }
+Fidelity.Data = { path = "../../../Fidelity.Data/clef/Fidelity.Data.fidproj" }
+
+[build]
+output_kind = "console"
+sources = ["ContractTests.clef"]

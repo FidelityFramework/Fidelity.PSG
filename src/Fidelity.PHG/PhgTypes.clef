@@ -383,6 +383,19 @@ type DiagKind =
     | PatDuplicateTag = 201
     | ReactorCombineNotAssoc = 202
 
+/// A described write import carries identity only. The selected backend
+/// owns the calling convention and the realization of console operations.
+/// @spec-rule: rule.platform-bindings.backend-independent@0201
+type IntrinsicWriteEndpoint =
+    | SyscallNumber of int
+    | HostApiSymbol of string
+
+type WriteEndpointError =
+    | InvalidSyscallNumber = 1
+    | InvalidHostApiSymbol = 2
+    | UnknownEndpointTag = 3
+    | InvalidEndpointEncoding = 4
+
 type AbiRetKind =
     | None = 0
     | I32 = 1
