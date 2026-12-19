@@ -1183,6 +1183,8 @@ type PhgShortcutFlow : struct =
 /// @spec-rule: rule.saturation.dependencies@0239, rule.premise.arm.earlier-not-selected@0033
 type PhgMatchFlow : struct =
     { Slot: View<int>
+      /// One-based join of an exclusive body. Zero for tests, guards and other operands.
+      Choice: View<int>
       Shortcuts: PhgShortcutFlow
       MatchSite: View<int>
       NeedsCoverage: View<bool>
@@ -1210,9 +1212,10 @@ let phgShortcutFlow (logical: int) : PhgShortcutFlow =
 
 let phgControlFlow (nodes: int) (arms: int) (logical: int) : PhgMatchFlow =
     require (nodes >= 0 && arms >= 0 && logical >= 0)
-    ensure fun r -> r.Slot.Length = nodes && r.Arm.Length = arms
-    let arena = Arena.create (nodes + 12 * arms + 104)
+    ensure fun r -> r.Slot.Length = nodes && r.Choice.Length = nodes && r.Arm.Length = arms
+    let arena = Arena.create (2 * nodes + 12 * arms + 112)
     { Slot = Arena.alloc arena nodes
+      Choice = Arena.alloc arena nodes
       Shortcuts = phgShortcutFlow logical
       MatchSite = Arena.alloc arena arms
       NeedsCoverage = Arena.alloc arena arms
@@ -1229,7 +1232,7 @@ let phgControlFlow (nodes: int) (arms: int) (logical: int) : PhgMatchFlow =
 
 let phgMatchFlow (nodes: int) (arms: int) : PhgMatchFlow =
     require (nodes >= 0 && arms >= 0)
-    ensure fun r -> r.Slot.Length = nodes && r.Arm.Length = arms
+    ensure fun r -> r.Slot.Length = nodes && r.Choice.Length = nodes && r.Arm.Length = arms
     phgControlFlow nodes arms 0
 
 /// The guard defines a post-write value. The arm defines the distinct merge
@@ -1304,7 +1307,8 @@ type SymStore : struct =
       Dir: DirState }
 
 let symStoreCreate (cap: int) : SymStore =
-    let n = if cap >= SYM_CAP then cap else SYM_CAP
+    ensure fun r -> r.Raw.Length >= SYM_CAP
+    let n = max cap SYM_CAP
     let raw : int array = Array.zeroCreate n
     { Raw = raw
       Actors = { Bodies = symLiveBodies raw (symSlot SymRegion.LiveBodyBase) SYM_LIVE_CAP
@@ -1433,13 +1437,16 @@ type AstSoA : struct(alignment = CacheLine) =
       StorageEffects: View<int>
       ValueArgs: View<int>
       Values: PhgValueTable array
+      // One-based proof links from constant arithmetic to its case and
+      // from a successfully computed case to the declaring enumeration.
+      EnumProof: View<int>
       BoundsConflict: View<bool>
       Definition: View<NodeIndex> }
-    invariant (F1.Length = Kind.Length && F2.Length = Kind.Length && F3.Length = Kind.Length && F4.Length = Kind.Length && F5.Length = Kind.Length && Ty.Length = Kind.Length && Aux.Length = Kind.Length && Owner.Length = Kind.Length && Target.Length = Kind.Length && FirstUse.Length = Kind.Length && NextUse.Length = Kind.Length && FirstCaller.Length = Kind.Length && NextCaller.Length = Kind.Length && Erased.Length = Kind.Length && Escapes.Length = Kind.Length && Pure.Length = Kind.Length && DirectCalls.Length = Kind.Length && Definition.Length = Kind.Length && Extent.Length = Kind.Length && BoundsConflict.Length = Kind.Length && Control.Length = Kind.Length && FirstWrite.Length = Kind.Length && NextWrite.Length = Kind.Length && LoopOwner.Length = Kind.Length && WriteStart.Length = Kind.Length && WriteSites.Length = Kind.Length && WriteCount.Length = Kind.Length && GuardTerms.Length = Kind.Length && Arithmetic.Length = Kind.Length + 1 && BlockBindings.Length = Kind.Length && StorageEffects.Length = Kind.Length && ValueArgs.Length = Kind.Length)
+    invariant (F1.Length = Kind.Length && F2.Length = Kind.Length && F3.Length = Kind.Length && F4.Length = Kind.Length && F5.Length = Kind.Length && Ty.Length = Kind.Length && Aux.Length = Kind.Length && Owner.Length = Kind.Length && Target.Length = Kind.Length && FirstUse.Length = Kind.Length && NextUse.Length = Kind.Length && FirstCaller.Length = Kind.Length && NextCaller.Length = Kind.Length && Erased.Length = Kind.Length && Escapes.Length = Kind.Length && Pure.Length = Kind.Length && DirectCalls.Length = Kind.Length && Definition.Length = Kind.Length && Extent.Length = Kind.Length && EnumProof.Length = Kind.Length && BoundsConflict.Length = Kind.Length && Control.Length = Kind.Length && FirstWrite.Length = Kind.Length && NextWrite.Length = Kind.Length && LoopOwner.Length = Kind.Length && WriteStart.Length = Kind.Length && WriteSites.Length = Kind.Length && WriteCount.Length = Kind.Length && GuardTerms.Length = Kind.Length && Arithmetic.Length = Kind.Length + 1 && BlockBindings.Length = Kind.Length && StorageEffects.Length = Kind.Length && ValueArgs.Length = Kind.Length)
 
 let astSoaCreate (cap: int) : AstSoA =
     let n = if cap > 0 then cap else 1
-    let a = Arena.create ((n + 8) * 33 + 32)
+    let a = Arena.create ((n + 8) * 34 + 32)
     let c0 : View<NodeKind> = Arena.alloc a n
     let c1 : View<NodeIndex> = Arena.alloc a n
     let c2 : View<NodeIndex> = Arena.alloc a n
@@ -1456,6 +1463,7 @@ let astSoaCreate (cap: int) : AstSoA =
       Pure = Arena.alloc a n
       DirectCalls = Arena.alloc a n
       Control = Arena.alloc a n; FirstWrite = Arena.alloc a n; NextWrite = Arena.alloc a n; BoundsConflict = Arena.alloc a n
+      EnumProof = Arena.alloc a n
       LoopOwner = Arena.alloc a n; WriteStart = Arena.alloc a n; WriteSites = Arena.alloc a n
       Arithmetic = Arena.alloc a (n + 1)
       WriteCount = Arena.alloc a n; GuardTerms = Arena.alloc a n; BlockBindings = Arena.alloc a n; StorageEffects = Arena.alloc a n; ValueArgs = Arena.alloc a n

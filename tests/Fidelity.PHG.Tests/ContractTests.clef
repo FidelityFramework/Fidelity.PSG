@@ -67,7 +67,10 @@ let actorTags () : bool =
     && toCallKind 130 = CallKind.SimdBarrettButterflyFwd4 && toCallKind 175 = CallKind.ActorSelf
     && toCallKind 228 = CallKind.IncrementalBind && toDiagKind 202 = DiagKind.ReactorCombineNotAssoc && toDiagKind 203 = DiagKind.DurationNotPositive
     && toTokenKind 120 = TokenKind.Eof && toNodeKind 149 = NodeKind.None
-    && toCallKind 229 = CallKind.User && toDiagKind 203 = DiagKind.Unknown
+    && toDiagKind 204 = DiagKind.EnumConstantTwice && toDiagKind 205 = DiagKind.EnumConstantValue
+    && toDiagKind 206 = DiagKind.EnumConstantUndefined
+    && toDiagKind 207 = DiagKind.InvalidEntryPoint
+    && toCallKind 229 = CallKind.User && toDiagKind 208 = DiagKind.Unknown
 
 /// @spec-test: rule.saturation.unbounded@0239, rule.rpc.unresolved-supervised@0173
 let actorTables () : bool =
@@ -100,6 +103,20 @@ let actorTables () : bool =
     && rpcWaitClassAt sym (-1) = RpcWaitClass.Unresolved && rpcWaitClassAt sym 0 = RpcWaitClass.Unresolved
     && rpcWaitAdd sym 8 RpcWaitClass.AcyclicStatic 0 11 = 0 && rpcWaitAnchorAt sym 0 = 11
 
+/// @spec-test: rule.width-inference.from-range@0170
+let enumMetadata () : bool =
+    let mutable valid = true
+    for bits = 0 to 15 do
+        let u = bits &&& 1
+        let c = (bits >>> 1) &&& 1
+        let a = (bits >>> 2) &&& 1
+        let f = (bits >>> 3) &&& 1
+        let word = packEnumMetaWithFlags 64 u 64 c 4095 f ||| (a <<< 29)
+        let m = unpackEnumMeta (word ||| ENUM_META_PRIV_BIT ||| ENUM_META_INT_BIT)
+        if m.IsFlags <> (f = 1) || m.IsAbstract <> (a = 1) || m.IsChar <> (c = 1) || m.IsUnsigned <> (u = 1) ||
+           m.CarrierBits <> 64 || m.ExactBits <> 64 || m.OwnerMod <> 4095 || packEnumMetaRecord m <> word then valid <- false
+    valid
+
 [<EntryPoint>]
 let main (_argv: string array) : int =
     if not (writeEndpoints ()) then
@@ -111,6 +128,9 @@ let main (_argv: string array) : int =
     elif not (actorTables ()) then
         Console.ewriteln "Actor table contract failed"
         3
+    elif not (enumMetadata ()) then
+        Console.ewriteln "Enum metadata contract failed"
+        4
     else
         Console.writeln "PHG contracts passed"
         0

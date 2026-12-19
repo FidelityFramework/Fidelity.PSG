@@ -383,6 +383,10 @@ type DiagKind =
     | PatDuplicateTag = 201
     | ReactorCombineNotAssoc = 202
     | DurationNotPositive = 203
+    | EnumConstantTwice = 204
+    | EnumConstantValue = 205
+    | EnumConstantUndefined = 206
+    | InvalidEntryPoint = 207
 
 /// A described write import carries identity only. The selected backend
 /// owns the calling convention and the realization of console operations.
@@ -421,7 +425,7 @@ type ProofOutcome =
     | Refuted = 2
 
 let toDiagKind (raw: int) : DiagKind =
-    if raw >= 0 && raw <= (int DiagKind.DurationNotPositive) then enum<DiagKind>(raw)
+    if raw >= 0 && raw <= (int DiagKind.InvalidEntryPoint) then enum<DiagKind>(raw)
     else DiagKind.Unknown
 
 /// The payload of an ordered wait is a priority. An unresolved wait carries
@@ -2307,11 +2311,13 @@ let alignBytesForKind (ak: AlignmentKind) : int =
     | AlignmentKind.Page -> 4096
     | _ -> 8
 
+let literal ENUM_META_ABSTRACT_BIT = 536870912
 let literal ENUM_META_FLAGS_BIT = 1073741824
 let literal ENUM_META_PRIV_BIT = 2147483648
 let literal ENUM_META_INT_BIT = 4294967296
 
-// RFC 0007 Dogfooding: Bit-packed `EnumMetaPacked` (29/32 bits, exact match to `SYM_ENUM_BASE + 6` word layout).
+// The low 31 bits include the abstract and flags marks. Visibility is
+// stored separately in bits 31 and 32 of the symbol word.
 let literal ENUM_OWNER_MOD_MAX = 4095
 let literal ENUM_EXACT_BITS_MAX = 127
 let literal ENUM_CARRIER_BITS_MAX = 255
@@ -2321,25 +2327,47 @@ require let enumMetaFieldsValid (carrierBits: int) (exactBits: int) (ownerMod: i
     && 0 <= exactBits && exactBits <= ENUM_EXACT_BITS_MAX
     && 0 <= ownerMod && ownerMod <= ENUM_OWNER_MOD_MAX
 
+// The six fields accepted by packEnumMetaWithFlags occupy 30 bits.
 prove let enumMetaBitWidthTotal : int =
     1 + 12 + 1 + 7 + 1 + 8
+
+prove let enumMetaRecordBits : int =
+    1 + 1 + 12 + 1 + 7 + 1 + 8
 
 prove enum_meta_bitpacked_fits_i32 =
     ensure (
         enumMetaBitWidthTotal = 30
         && enumMetaBitWidthTotal <= 32
+        && enumMetaRecordBits = enumMetaBitWidthTotal + 1
+        && enumMetaRecordBits = 31 && enumMetaRecordBits <= 32
+        && ENUM_META_ABSTRACT_BIT = (1 <<< 29)
+        && ((ENUM_OWNER_MOD_MAX <<< 17) &&& ENUM_META_ABSTRACT_BIT) = 0
+        && (ENUM_META_ABSTRACT_BIT &&& ENUM_META_FLAGS_BIT) = 0
         && ENUM_META_FLAGS_BIT = (1 <<< 30)
         && ((ENUM_OWNER_MOD_MAX <<< 17) &&& ENUM_META_FLAGS_BIT) = 0
     )
 
 type EnumMetaPacked : struct(layout = BitPacked) = {
     IsFlags     : bool
+    IsAbstract  : bool
     OwnerMod    : int
     IsChar      : bool
     ExactBits   : int
     IsUnsigned  : bool
     CarrierBits : int
 } invariant (enumMetaFieldsValid CarrierBits ExactBits OwnerMod)
+
+let packEnumMetaWord (carrierBits: int) (isU: int) (exactBits: int) (isChar: int) (ownerMod: int) (isAbstract: int) (isFlags: int) : int =
+    require (0 <= carrierBits && carrierBits <= ENUM_CARRIER_BITS_MAX && 0 <= isU && isU <= 1 && 0 <= exactBits && exactBits <= ENUM_EXACT_BITS_MAX && 0 <= isChar && isChar <= 1 && 0 <= ownerMod && ownerMod <= ENUM_OWNER_MOD_MAX && 0 <= isAbstract && isAbstract <= 1 && 0 <= isFlags && isFlags <= 1)
+    ensure fun r ->
+        (r &&& ENUM_CARRIER_BITS_MAX) = carrierBits
+        && ((r >>> 8) &&& 1) = isU
+        && ((r >>> 9) &&& ENUM_EXACT_BITS_MAX) = exactBits
+        && ((r >>> 16) &&& 1) = isChar
+        && ((r >>> 17) &&& ENUM_OWNER_MOD_MAX) = ownerMod
+        && ((r >>> 29) &&& 1) = isAbstract
+        && ((r >>> 30) &&& 1) = isFlags
+    carrierBits ||| (isU <<< 8) ||| (exactBits <<< 9) ||| (isChar <<< 16) ||| (ownerMod <<< 17) ||| (isAbstract <<< 29) ||| (isFlags <<< 30)
 
 let packEnumMetaWithFlags (carrierBits: int) (isU: int) (exactBits: int) (isChar: int) (ownerMod: int) (isFlags: int) : int =
     require (0 <= carrierBits && carrierBits <= ENUM_CARRIER_BITS_MAX && 0 <= isU && isU <= 1 && 0 <= exactBits && exactBits <= ENUM_EXACT_BITS_MAX && 0 <= isChar && isChar <= 1 && 0 <= ownerMod && ownerMod <= ENUM_OWNER_MOD_MAX && 0 <= isFlags && isFlags <= 1)
@@ -2358,10 +2386,17 @@ let packEnumMetaRecord (m: EnumMetaPacked) : int =
         && ((r >>> 9) &&& ENUM_EXACT_BITS_MAX) = m.ExactBits
         && ((r >>> 17) &&& ENUM_OWNER_MOD_MAX) = m.OwnerMod
         && ((r >>> 30) &&& 1) >= 0 && ((r >>> 30) &&& 1) <= 1
+        && ((r >>> 8) &&& 1) >= 0 && ((r >>> 8) &&& 1) <= 1
+        && ((r >>> 16) &&& 1) >= 0 && ((r >>> 16) &&& 1) <= 1
+        && ((r >>> 29) &&& 1) >= 0 && ((r >>> 29) &&& 1) <= 1
     let uBit = if m.IsUnsigned then 1 else 0
     let cBit = if m.IsChar then 1 else 0
     let fBit = if m.IsFlags then 1 else 0
-    packEnumMetaWithFlags m.CarrierBits uBit m.ExactBits cBit m.OwnerMod fBit
+    let aBit = if m.IsAbstract then 1 else 0
+    let word = packEnumMetaWord m.CarrierBits uBit m.ExactBits cBit m.OwnerMod aBit fBit
+    prove (((word >>> 8) &&& 1) = uBit && ((word >>> 16) &&& 1) = cBit)
+    prove (((word >>> 29) &&& 1) = aBit && ((word >>> 30) &&& 1) = fBit)
+    word
 
 prove enum_meta_flags_roundtrip_bit30 =
     let wOn = packEnumMetaWithFlags 32 1 16 0 123 1
@@ -2378,6 +2413,7 @@ prove enum_meta_flags_roundtrip_bit30 =
 let unpackEnumMeta (meta: int) : EnumMetaPacked =
     {
         IsFlags     = (meta &&& ENUM_META_FLAGS_BIT) <> 0
+        IsAbstract  = (meta &&& ENUM_META_ABSTRACT_BIT) <> 0
         OwnerMod    = (meta >>> 17) &&& ENUM_OWNER_MOD_MAX
         IsChar      = ((meta >>> 16) &&& 1) <> 0
         ExactBits   = (meta >>> 9) &&& ENUM_EXACT_BITS_MAX
@@ -2390,6 +2426,7 @@ let enumMetaIsUnsigned (meta: int) : bool = (unpackEnumMeta meta).IsUnsigned
 let enumMetaExactBits (meta: int) : int = (unpackEnumMeta meta).ExactBits
 let enumMetaIsChar (meta: int) : bool = (unpackEnumMeta meta).IsChar
 let enumMetaIsFlags (meta: int) : bool = (unpackEnumMeta meta).IsFlags
+let enumMetaIsAbstract (meta: int) : bool = (unpackEnumMeta meta).IsAbstract
 
 let packEnumMeta (carrierBits: int) (isU: int) (exactBits: int) (isChar: int) (ownerMod: int) : int =
     require (0 <= carrierBits && carrierBits <= ENUM_CARRIER_BITS_MAX && 0 <= isU && isU <= 1 && 0 <= exactBits && exactBits <= 64 && 0 <= isChar && isChar <= 1 && 0 <= ownerMod && ownerMod <= ENUM_OWNER_MOD_MAX)
@@ -2540,6 +2577,7 @@ type ObligationKind =
     | AxisShape = 9
     | BitsDomain = 10
     | ArenaCapacity = 11
+    | EnumConstant = 12
 
 /// @spec-rule: rule.standing.exactly-one@0009, rule.standing.pending-during-design@0009
 type ObligationStatus =
@@ -2610,7 +2648,7 @@ let toFallbackReason (raw: int) : DispatchFallbackReason =
     if raw >= 0 && raw <= 8 then enum<DispatchFallbackReason>(raw) else DispatchFallbackReason.None
 
 let toObligationKind (raw: int) : ObligationKind =
-    if raw >= 1 && raw <= int ObligationKind.ArenaCapacity then enum<ObligationKind>(raw) else ObligationKind.None
+    if raw >= 1 && raw <= int ObligationKind.EnumConstant then enum<ObligationKind>(raw) else ObligationKind.None
 
 let toObligationStatus (raw: int) : ObligationStatus =
     if raw >= 0 && raw <= 3 then enum<ObligationStatus>(raw) else ObligationStatus.Pending
