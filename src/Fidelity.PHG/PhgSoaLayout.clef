@@ -936,6 +936,7 @@ type PhgInference =
     | ShortcutVersion = 39
     | Coverage = 40
     | FloatDivisor = 41
+    | CursorEffect = 42
 
 // Low bits identify reads. Corresponding high bits identify possible writes.
 // Direct scalar writes additionally have exact binder incidence in WriteSites.
@@ -1072,13 +1073,14 @@ let phgRequestPurity (requests: PhgPurityRequests) (kind: PhgPurityUse) (fi: int
 type PhgParamEffects =
     { mutable Invalid: bool
       mutable Written: int array
+      mutable Cursor: int array
       mutable Head: int array
       mutable Source: int array
       mutable Edges: PhgTraceBlock
       mutable Used: int }
 
 let phgParamEffectsCreate () : PhgParamEffects =
-    { Invalid = false; Written = Array.zeroCreate 0; Head = Array.zeroCreate 0; Source = Array.zeroCreate 0
+    { Invalid = false; Written = Array.zeroCreate 0; Cursor = Array.zeroCreate 0; Head = Array.zeroCreate 0; Source = Array.zeroCreate 0
       Edges = { Words = Array.zeroCreate 80 }; Used = 0 }
 
 /// The PHG owns one effect summary per resolved callable. Field sets grow
@@ -1900,19 +1902,37 @@ let phgMarkWrite (effects: PhgParamEffects) (work: PhgFrontier) (slot: int) (sit
         phgSchedule work slot
         phgRecord work.Journal PhgInference.ParamWrite slot site source 1
 
+let literal CURSOR_ADVANCE = 1
+let literal CURSOR_RESET = 2
+
+/// An allocation can consume space without reclaiming any existing view.
+/// Propagate both effects on the resolved parameter and alias edges.
+/// @spec-rule: rule.saturation.dependencies@0239, rule.saturation.delta@0239, rule.arena.reset-invalidates-views@0223
+let phgMarkCursor (effects: PhgParamEffects) (work: PhgFrontier) (slot: int) (site: int) (source: int) (bits: int) : unit =
+    if slot <= 0 || slot >= effects.Cursor.Length then work.Journal.State.[7] <- 1
+    else
+        let next = effects.Cursor.[slot] ||| bits
+        if next <> effects.Cursor.[slot] then
+            effects.Cursor.[slot] <- next
+            phgSchedule work slot
+            phgRecord work.Journal PhgInference.CursorEffect slot site source next
+
 /// The least closed set of writes is reachability from actual mutations.
-/// No cycle can add a write without a seed. Each changed slot fires once.
+/// No cycle can add an effect without a seed. Requeue only on new bits.
 /// @spec-rule: rule.saturation.delta@0239, rule.saturation.closure@0239
 let phgCloseWrites (effects: PhgParamEffects) (work: PhgFrontier) : unit =
     if effects.Invalid then work.Journal.State.[7] <- 1
     let edges = effects.Edges.Words
     while work.Count.[0] > 0 do
         let slot = phgTake work
-        if slot > 0 && slot < effects.Head.Length then
+        if slot > 0 && slot < effects.Head.Length && slot < effects.Written.Length && slot < effects.Cursor.Length then
+            let written = effects.Written.[slot]
+            let cursor = effects.Cursor.[slot]
             let mutable i = effects.Head.[slot]
             while i >= 0 do
                 if i < effects.Used && i + 3 < edges.Length && i + 3 >= 0 && edges.[i] = slot then
-                    phgMarkWrite effects work edges.[i + 1] edges.[i + 2] slot
+                    if written <> 0 then phgMarkWrite effects work edges.[i + 1] edges.[i + 2] slot
+                    if cursor <> 0 then phgMarkCursor effects work edges.[i + 1] edges.[i + 2] slot cursor
                     let next = edges.[i + 3]
                     if next < i then i <- next
                     else
