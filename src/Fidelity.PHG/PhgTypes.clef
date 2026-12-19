@@ -395,6 +395,9 @@ type DiagKind =
     | AbiRangeOverflow = 213
     | AbiRangeUnbounded = 214
     | CeStatementOutside = 215
+    | ModuleNotInScope = 216
+    | ValueNotInScope = 217
+    | ReservedKeyword = 218
 
 /// A described write import carries identity only. The selected backend
 /// owns the calling convention and the realization of console operations.
@@ -433,7 +436,7 @@ type ProofOutcome =
     | Refuted = 2
 
 let toDiagKind (raw: int) : DiagKind =
-    if raw >= 0 && raw <= (int DiagKind.CeStatementOutside) then enum<DiagKind>(raw)
+    if raw >= 0 && raw <= (int DiagKind.ReservedKeyword) then enum<DiagKind>(raw)
     else DiagKind.Unknown
 
 /// The payload of an ordered wait is a priority. An unresolved wait carries
