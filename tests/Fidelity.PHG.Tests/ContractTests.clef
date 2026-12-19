@@ -65,7 +65,7 @@ let actorTags () : bool =
     && not (tokIsTellOp tok 0) && not (tokIsTellOp tok (-1)) && not (tokIsTellOp tok 2)
     && toNodeKind 125 = NodeKind.PatRec && toNodeKind 138 = NodeKind.DContFrame
     && toCallKind 130 = CallKind.SimdBarrettButterflyFwd4 && toCallKind 175 = CallKind.ActorSelf
-    && toCallKind 228 = CallKind.IncrementalBind && toDiagKind 202 = DiagKind.ReactorCombineNotAssoc
+    && toCallKind 228 = CallKind.IncrementalBind && toDiagKind 202 = DiagKind.ReactorCombineNotAssoc && toDiagKind 203 = DiagKind.DurationNotPositive
     && toTokenKind 120 = TokenKind.Eof && toNodeKind 149 = NodeKind.None
     && toCallKind 229 = CallKind.User && toDiagKind 203 = DiagKind.Unknown
 

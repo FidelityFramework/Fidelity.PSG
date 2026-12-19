@@ -382,6 +382,7 @@ type DiagKind =
     | PatMultisetViolation = 200
     | PatDuplicateTag = 201
     | ReactorCombineNotAssoc = 202
+    | DurationNotPositive = 203
 
 /// A described write import carries identity only. The selected backend
 /// owns the calling convention and the realization of console operations.
@@ -420,7 +421,7 @@ type ProofOutcome =
     | Refuted = 2
 
 let toDiagKind (raw: int) : DiagKind =
-    if raw >= 0 && raw <= (int DiagKind.ReactorCombineNotAssoc) then enum<DiagKind>(raw)
+    if raw >= 0 && raw <= (int DiagKind.DurationNotPositive) then enum<DiagKind>(raw)
     else DiagKind.Unknown
 
 /// The payload of an ordered wait is a priority. An unresolved wait carries
@@ -1664,7 +1665,8 @@ prove phg_actor_enum_values =
         && (int DiagKind.DContVcState) = 193
         && (int DiagKind.ReplyTokenUnconsumed) = 197
         && (int DiagKind.PatUnboundedStar) = 199
-        && (int DiagKind.ReactorCombineNotAssoc) = 202)
+        && (int DiagKind.ReactorCombineNotAssoc) = 202
+        && (int DiagKind.DurationNotPositive) = 203)
 
 prove phg_rfc0011_enum_values =
     ensure (int NodeKind.DeclDimension = 118
