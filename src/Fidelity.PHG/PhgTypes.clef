@@ -1994,6 +1994,13 @@ let allocationCountOperand (ck: int) : int =
          ck = int CallKind.ArenaAllocInit || ck = int CallKind.ArenaAllocAligned then 1
     else -1
 
+/// @spec-rule: rule.array.operations.supplied@0216, rule.closure.escape-lattice@0217
+let arrayCallbackOperand (ck: int) : int =
+    ensure fun r -> r >= -1 && r <= 1
+    if ck = int CallKind.ArrInit then 1
+    elif ck = int CallKind.ArrMap || ck = int CallKind.ArrFilter || ck = int CallKind.ArrExists then 0
+    else -1
+
 let toCallKind (raw: int) : CallKind =
     if raw >= 0 && raw <= (int CallKind.IncrementalBind) then enum<CallKind>(raw)
     else CallKind.User

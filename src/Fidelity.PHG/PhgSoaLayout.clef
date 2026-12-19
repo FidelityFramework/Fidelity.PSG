@@ -1527,6 +1527,20 @@ let phgScanModuleLiteral (ast: AstSoA) (sym: SymStore) (node: int) : int =
         let body = if decl >= 0 && decl < ast.Kind.Length && ast.Kind.[decl] = NodeKind.DeclFn then ast.F5.[decl] else -1
         if body >= 0 && body < ast.Kind.Length && ast.Kind.[body] = NodeKind.Int then body else -1
 
+/// @spec-rule: rule.application.is-match@0036, rule.saturation.projection@0239
+let phgArrayCallbackTarget (ast: AstSoA) (sym: SymStore) (node: int) : int =
+    ensure fun r -> r = -1 || (0 <= r && r < sym.Core.Fn.Flags.Length)
+    if node < 0 || node >= ast.Kind.Length then -1
+    else
+        let kind = ast.Kind.[node]
+        let fi = ast.F5.[node]
+        let known = kind = NodeKind.Lambda ||
+                    (kind = NodeKind.Var && toVarKind ast.F4.[node].Idx = VarKind.FnRef) ||
+                    (kind = NodeKind.Field && toFieldKind ast.F4.[node].Idx = FieldKind.ModFnRef)
+        if known && fi >= 0 && fi < sym.Core.Fn.Flags.Length && not (hasAnyForeignFnFlag sym.Core.Fn.Flags.[fi]) &&
+           sym.Core.Fn.ParamCnt.[fi] = 1 then fi
+        else -1
+
 /// Structural operands of values and transparent wrappers, in source order.
 /// Consumers check each site's obligations without forcing a runtime demand.
 /// @spec-rule: rule.saturation.dependencies@0239, rule.saturation.projection@0239, rule.read.evaluated-where-made-element@0063
