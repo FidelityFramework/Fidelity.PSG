@@ -236,18 +236,18 @@ let encodeFphgIdx4 (phgHdr: int array) (phgNodes: PhgNodesSoA) (phgEdges: PhgEdg
     off <- off + phg4Align8 (obc * 32)
 
     // 33. Contracts (ctc * 24 bytes: Owner(4), Clause(4), Pred(4), Else(4), KindStatusFlags(4), Aux(4))
-    let ctcSafe = if ctc <= 0 then 0 elif ctc <= phgCts.Owner.Length then ctc else phgCts.Owner.Length
+    let ctcSafe = if ctc <= 0 then 0 elif ctc <= phgCts.Rows.Owner.Length then ctc else phgCts.Rows.Owner.Length
     i <- 0
     while i < ctcSafe do
         invariant (0 <= i && i <= ctcSafe)
         decreases (ctcSafe - i)
         let bo = off + i * 24
-        phg4WriteI32LE dest bo phgCts.Owner.[i].Idx
-        phg4WriteI32LE dest (bo + 4) phgCts.Clause.[i].Idx
-        phg4WriteI32LE dest (bo + 8) phgCts.Pred.[i].Idx
-        phg4WriteI32LE dest (bo + 12) phgCts.Else.[i].Idx
-        phg4WriteI32LE dest (bo + 16) (phgCtPackI32 phgCts.Packed.[i])
-        phg4WriteI32LE dest (bo + 20) phgCts.Aux.[i].Idx
+        phg4WriteI32LE dest bo phgCts.Rows.Owner.[i].Idx
+        phg4WriteI32LE dest (bo + 4) phgCts.Rows.Clause.[i].Idx
+        phg4WriteI32LE dest (bo + 8) phgCts.Rows.Pred.[i].Idx
+        phg4WriteI32LE dest (bo + 12) phgCts.Rows.Else.[i].Idx
+        phg4WriteI32LE dest (bo + 16) (phgCtPackI32 phgCts.Rows.Packed.[i])
+        phg4WriteI32LE dest (bo + 20) phgCts.Rows.Aux.[i].Idx
         i <- i + 1
     off <- off + phg4Align8 (ctc * 24)
 
@@ -320,7 +320,7 @@ let decodeFphgIdx4 (data: int array) (dataLen: int) (expectedFp: int) (phgHdr: i
         let total = phg4ReadI32LE data 52
         let obc = phg4ReadI32LE data 84
         let ctc = phg4ReadI32LE data 88
-        if n < 0 || ec < 0 || sb < 0 || obc < 0 || ctc < 0 || obc > phgObs.Site.Length || ctc > phgCts.Owner.Length then 0
+        if n < 0 || ec < 0 || sb < 0 || obc < 0 || ctc < 0 || obc > phgObs.Site.Length || ctc > phgCts.Rows.Owner.Length then 0
         else
             let wc = (n + 63) / 64
             let mutable off = FPHG4_HEADER_BYTES
@@ -344,6 +344,7 @@ let decodeFphgIdx4 (data: int array) (dataLen: int) (expectedFp: int) (phgHdr: i
             let ctsBytes = phg4Align8 (ctc * 24)
             if off < FPHG4_HEADER_BYTES || off + obsBytes + ctsBytes > total || off + obsBytes + ctsBytes > data.Length then 0
             else
+                phgResetObligationLinks phgObs 0
                 let mutable i = 0
                 while i < obc do
                     invariant (0 <= i && i <= obc)
@@ -355,6 +356,9 @@ let decodeFphgIdx4 (data: int array) (dataLen: int) (expectedFp: int) (phgHdr: i
                     let ks = phg4ReadI32LE data (bo + 24)
                     let aux = phg4ReadI32LE data (bo + 28)
                     phgObs.Site.[i] <- nodeIndex site
+                    phgObs.IndexSign.[i] <- 0
+                    phgObs.IndexUpper.[i] <- -1
+                    phgLinkObligation phgObs i site
                     phgObs.Kind.[i] <- toObligationKind (ks &&& 255)
                     phgObs.Status.[i] <- toObligationStatus ((ks >>> 8) &&& 255)
                     phgObs.Lo.[i] <- lo
@@ -367,12 +371,12 @@ let decodeFphgIdx4 (data: int array) (dataLen: int) (expectedFp: int) (phgHdr: i
                     invariant (0 <= i && i <= ctc)
                     decreases (ctc - i)
                     let bo = off + i * 24
-                    phgCts.Owner.[i] <- nodeIndex (phg4ReadI32LE data bo)
-                    phgCts.Clause.[i] <- nodeIndex (phg4ReadI32LE data (bo + 4))
-                    phgCts.Pred.[i] <- nodeIndex (phg4ReadI32LE data (bo + 8))
-                    phgCts.Else.[i] <- nodeIndex (phg4ReadI32LE data (bo + 12))
-                    phgCts.Packed.[i] <- phgCtUnpackI32 (phg4ReadI32LE data (bo + 16))
-                    phgCts.Aux.[i] <- nodeIndex (phg4ReadI32LE data (bo + 20))
+                    phgCts.Rows.Owner.[i] <- nodeIndex (phg4ReadI32LE data bo)
+                    phgCts.Rows.Clause.[i] <- nodeIndex (phg4ReadI32LE data (bo + 4))
+                    phgCts.Rows.Pred.[i] <- nodeIndex (phg4ReadI32LE data (bo + 8))
+                    phgCts.Rows.Else.[i] <- nodeIndex (phg4ReadI32LE data (bo + 12))
+                    phgCts.Rows.Packed.[i] <- phgCtUnpackI32 (phg4ReadI32LE data (bo + 16))
+                    phgCts.Rows.Aux.[i] <- nodeIndex (phg4ReadI32LE data (bo + 20))
                     i <- i + 1
                 let featureFlags = phg4ReadU16LE data 94
                 phgHdr.[(phgHdrSlot PhgHdrSlot.RevId)] <- revId

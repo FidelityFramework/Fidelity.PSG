@@ -584,6 +584,15 @@ let findRecField (src: int array) (sym: SymStore) (recId: int) (ns: int) (nl: in
         i <- i + 1
     found
 
+/// @spec-rule: rule.saturation.identity@0239, rule.closure.mutable-capture@0217
+let findCapturedLocal (sym: SymStore) (st: int array) (declOff: int) (declLen: int) : int =
+    let loc = sym.Core.Loc
+    let floor = st.[stSlotIdx StateSlot.LocFloor]
+    let mutable i = st.[stSlotIdx StateSlot.LocCnt] - 1
+    while i >= floor && (loc.NameOff.[i] <> declOff || loc.NameLen.[i] <> declLen) do
+        i <- i - 1
+    if i >= floor then i else -1
+
 let findLocal (src: int array) (sym: SymStore) (st: int array) (ns: int) (nl: int) : int =
     let _sLoc = sym.Core.Loc
     let floor = st.[stSlotIdx StateSlot.LocFloor]
@@ -620,10 +629,23 @@ let pushLocalEx (sym: SymStore) (st: int array) (ns: int) (nl: int) (ty: int) (s
 let pushLocal (sym: SymStore) (st: int array) (ns: int) (nl: int) (ty: int) (slotInfo: int) : unit =
     pushLocalEx sym st ns nl ty slotInfo 0 0
 
+/// @spec-rule: rule.scope.innermost@0046, rule.saturation.dependencies@0239
+let bindLocalToken (tok: TokenSoA) (ti: int) (declOff: int) : unit =
+    if ti >= 0 && ti < tok.Binder.Length && declOff >= 0 && declOff <= 2147483647 then
+        tok.Binder.[ti] <- declOff + 1
+
+let pushLocalTokenEx (tok: TokenSoA) (sym: SymStore) (st: int array) (ti: int) (ty: int) (slotInfo: int) (cFlags: int) (cVal: int) : unit =
+    let off = tokStart tok ti
+    bindLocalToken tok ti off
+    pushLocalEx sym st off (tokLen tok ti) ty slotInfo cFlags cVal
+
+let pushLocalToken (tok: TokenSoA) (sym: SymStore) (st: int array) (ti: int) (ty: int) (slotInfo: int) : unit =
+    pushLocalTokenEx tok sym st ti ty slotInfo 0 0
+
 /// Pure initialization constant predicate for module-level 0-param bindings (`spec/program-structure-and-execution.md`).
 /// Returns `true` iff `nid` is guaranteed effect-free, allocation-free, and constant-time so no call-by-need memo cell is needed.
 let rec isTrivialGlobalConst (nid: int) (ast: AstSoA) (depth: int) : bool =
-    if nid < 0 || depth > 16 then false
+    if nid < 0 || nid >= ast.Kind.Length || depth >= ast.Kind.Length then false
     else
         let o = nid
         let k = (int ast.Kind.[o])

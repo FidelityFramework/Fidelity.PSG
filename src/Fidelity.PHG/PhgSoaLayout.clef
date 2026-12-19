@@ -788,18 +788,348 @@ let dirStateCreate () : DirState =
       NoWarnDiagId = Array.zeroCreate DIR_NOWARN_CAP
       NoWarnCnt = Array.zeroCreate 1 }
 
+/// A hash selects a candidate. Equality checks the complete length-delimited
+/// input sequence. A batch identifies rows imported together, never a value.
+/// @spec-rule: rule.saturation.identity@0239, rule.saturation.revision@0239
+type PhgProofInput : struct =
+    { ProofWords: int array
+      Batch: int }
+
+let phgProofInputs (count: int) : PhgProofInput array =
+    Array.create (max 0 count) { ProofWords = Array.zeroCreate 0; Batch = 0 }
+
+let phgInputLength (row: PhgProofInput) : int =
+    ensure fun r -> r >= 0 && r <= row.ProofWords.Length
+    let data = row.ProofWords
+    if data.Length = 0 || data.[0] < 1 || data.[0] > data.Length then 0 else data.[0]
+
+let phgInputWord (rows: PhgProofInput array) (fi: int) (word: int) : unit =
+    if fi >= 0 && fi < rows.Length then
+        let prev = rows.[fi].ProofWords
+        let used = if prev.Length = 0 then 1 else prev.[0]
+        if used >= prev.Length then
+            let next : int array = Array.zeroCreate (max 32 (prev.Length * 2))
+            Array.blit prev 0 next 0 prev.Length
+            rows.[fi] <- { ProofWords = next; Batch = 0 }
+        let data = rows.[fi].ProofWords
+        data.[used] <- word
+        data.[0] <- used + 1
+
+let phgInputBytes (rows: PhgProofInput array) (fi: int) (src: int array) (off: int) (len: int) : unit =
+    if off < 0 || len < 0 || off > src.Length - len then phgInputWord rows fi (-1)
+    else
+        phgInputWord rows fi len
+        let mutable i = 0
+        while i < len do
+            let mutable word = 0
+            let mutable shift = 0
+            while i < len && shift < 64 do
+                word <- word ||| ((src.[off + i] &&& 255) <<< shift)
+                i <- i + 1
+                shift <- shift + 8
+            phgInputWord rows fi word
+
+let phgSameInput (old: PhgProofInput) (current: PhgProofInput) : bool =
+    let count = phgInputLength old
+    let mutable same = count > 1 && count = phgInputLength current
+    let mutable i = 1
+    while same && i < count do
+        same <- old.ProofWords.[i] = current.ProofWords.[i]
+        i <- i + 1
+    same
+
+/// Decode all row boundaries before publishing any imported summary. Each
+/// row starts with its own word count. Zero denotes a non-replayable entry.
+let phgDecodeInputs (src: int array) (first: int) (stop: int) (count: int) (batch: int) : PhgProofInput array =
+    let rows = phgProofInputs count
+    let mutable pos = first
+    let mutable i = 0
+    let mutable valid = first >= 0 && first <= stop && stop <= src.Length
+    while valid && i < rows.Length do
+        if pos < 0 || pos >= stop || pos >= src.Length then valid <- false
+        else
+            let n = src.[pos]
+            if n < 0 || n = 1 || n > stop - pos then valid <- false
+            elif n = 0 then pos <- pos + 1
+            else
+                let data : int array = Array.zeroCreate n
+                Array.blit src pos data 0 n
+                rows.[i] <- { ProofWords = data; Batch = batch }
+                pos <- pos + n
+        i <- i + 1
+    if valid && pos = stop then rows else phgProofInputs 0
+
+/// A compilation owns its journal. Grow by copying only when the current
+/// segment fills. Neither the worklist nor the evidence has an event budget.
+type PhgTraceBlock : struct = { Words: int array }
+type PhgJournal : struct =
+    { State: int array
+      Block: PhgTraceBlock array }
+
+let phgNewJournal () : PhgJournal =
+    { State = Array.zeroCreate 10
+      Block = mutable [ { Words = Array.zeroCreate 80 }; { Words = Array.zeroCreate 96 } ] }
+
+/// Count accepted queue insertions and removals across the revision, including
+/// work which never produces a change. Coalesced insertions count only once.
+/// @spec-rule: rule.saturation.evidence@0239, rule.saturation.closure@0239
+let phgEnqueued (journal: PhgJournal) : unit =
+    journal.State.[4] <- journal.State.[4] + 1
+
+let phgDequeued (journal: PhgJournal) : unit =
+    if journal.State.[6] >= journal.State.[4] then journal.State.[7] <- 1
+    journal.State.[6] <- journal.State.[6] + 1
+
+let phgFrontierClosed (journal: PhgJournal) : bool =
+    journal.State.[7] = 0 && journal.State.[4] = journal.State.[6]
+
+let literal PHG_EVENT_WORDS = 7
+
+type PhgInference =
+    | Reach = 1
+    | WriteEffect = 2
+    | ReturnAccess = 3
+    | ParamWrite = 4
+    | Contract = 5
+    | Bounds = 6
+    | Purity = 7
+    | Extent = 8
+    | BoundsConflict = 9
+    | ExtentDischarge = 10
+    | ExtentUnsettled = 11
+    | MaskDischarge = 12
+    | RangeDischarge = 13
+    | MinimumExtent = 14
+    | FromEndDischarge = 15
+    | Storage = 16
+    | DivisorDischarge = 17
+    | ShiftDischarge = 18
+    | LengthDischarge = 19
+    | ExternalExtent = 20
+    | ArgumentValue = 21
+    | WideCarrier = 22
+    | CallerExtent = 23
+    | CallerIndex = 24
+    | ContractReplay = 25
+    | ContractMerge = 26
+    | Induction = 27
+    | BoundaryGrade = 28
+    | ReturnBranch = 29
+    | CarrierOverflow = 30
+    | Invalidate = 31
+
+// Low bits identify reads. Corresponding high bits identify possible writes.
+// Direct scalar writes additionally have exact binder incidence in WriteSites.
+let literal STORAGE_CELL = 1
+let literal STORAGE_FIELD = 2
+let literal STORAGE_INDEX = 4
+let literal STORAGE_ALL = 7
+let literal STORAGE_WRITE_SHIFT = 3
+
+/// @spec-rule: rule.saturation.evidence@0239
+let phgRecord (journal: PhgJournal) (kind: PhgInference) (site: int) (dependency: int) (input: int) (result: int) : unit =
+    if journal.State.[0] <> 0 then
+        let off = journal.State.[1]
+        let old = journal.Block.[0].Words
+        if off + PHG_EVENT_WORDS > old.Length then
+            let words : int array = Array.zeroCreate (old.Length * 2)
+            Array.blit old 0 words 0 off
+            journal.Block.[0] <- { Words = words }
+        let data = journal.Block.[0].Words
+        data.[off] <- int kind
+        data.[off + 1] <- site
+        data.[off + 2] <- dependency
+        data.[off + 3] <- input
+        data.[off + 4] <- result
+        data.[off + 5] <- journal.State.[4]
+        data.[off + 6] <- journal.State.[6]
+        journal.State.[1] <- off + PHG_EVENT_WORDS
+
+/// Completed source rows are local to the exact adjacency that produced them.
+/// Keys in each sparse row are dense vertex numbers plus one. The hash only
+/// selects a starting slot, equality always compares the complete key.
+/// @spec-rule: rule.saturation.identity@0239, rule.saturation.delta@0239
+type PhgDistanceClosure =
+    { Journal: PhgJournal
+      mutable Rows: PhgTraceBlock array
+      mutable Graph: int
+      mutable Limit: int }
+
+let phgDistances (journal: PhgJournal) : PhgDistanceClosure =
+    { Journal = journal; Rows = Array.zeroCreate 0; Graph = 0; Limit = 0 }
+
+let phgDistanceSlot (row: int array) (v: int) : int =
+    let slots = row.Length / 3
+    if slots <= 0 || v < 0 then -1
+    else
+        let mutable i = v &&& (slots - 1)
+        let mutable left = slots
+        while left > 0 && row.[3*i] <> 0 && row.[3*i] <> v + 1 do
+            i <- (i + 1) &&& (slots - 1)
+            left <- left - 1
+        if left = 0 then -1 else 3*i
+
+let phgDistanceIndex (row: int array) (v: int) : int =
+    let p = phgDistanceSlot row v
+    if p >= 0 && row.[p] = v + 1 then p else -1
+
+let phgResetDistances (closure: PhgDistanceClosure) : unit =
+    closure.Graph <- 0
+
+let phgOpenDistances (closure: PhgDistanceClosure) (vertices: int) (limit: int) : unit =
+    if closure.Graph = 0 || closure.Rows.Length <> vertices || closure.Limit <> limit then
+        let journal = closure.Journal
+        journal.State.[9] <- journal.State.[9] + 1
+        closure.Graph <- journal.State.[9]
+        closure.Limit <- limit
+        closure.Rows <- Array.create (max 0 vertices) { Words = Array.zeroCreate 0 }
+
+let literal PHG_DISTANCE_WORDS = 12
+
+type PhgDistanceStep =
+    | Seed = 1
+    | Take = 2
+    | Improve = 3
+    | Closed = 4
+    | Reuse = 5
+    | Partial = 6
+
+/// A relaxation records the resolved endpoints, edge tag and weight as well
+/// as the new path value. A dequeue records even a transfer with no outputs.
+/// @spec-rule: rule.saturation.evidence@0239
+let phgDistanceEvent (closure: PhgDistanceClosure) (action: PhgDistanceStep) (source: int) (via: int) (vertex: int) (weight: int) (tag: int) (distance: int) (strict: int) : unit =
+    let journal = closure.Journal
+    if journal.State.[0] <> 0 then
+        let off = journal.State.[8]
+        let old = journal.Block.[1].Words
+        if off + PHG_DISTANCE_WORDS > old.Length then
+            let grown : int array = Array.zeroCreate (old.Length * 2)
+            Array.blit old 0 grown 0 off
+            journal.Block.[1] <- { Words = grown }
+        let data = journal.Block.[1].Words
+        data.[off] <- int action
+        data.[off + 1] <- closure.Graph
+        data.[off + 2] <- source
+        data.[off + 3] <- via
+        data.[off + 4] <- vertex
+        data.[off + 5] <- weight
+        data.[off + 6] <- tag
+        data.[off + 7] <- distance
+        data.[off + 8] <- strict
+        data.[off + 9] <- journal.State.[4]
+        data.[off + 10] <- journal.State.[6]
+        data.[off + 11] <- journal.State.[1] / PHG_EVENT_WORDS
+        journal.State.[8] <- off + PHG_DISTANCE_WORDS
+
+/// Erased calls and active patterns need the same resolved effect closure
+/// as the kernel. Preserve the use site while resolution is in progress.
+/// @spec-rule: rule.saturation.dependencies@0239, rule.contract.pure@0031
+type PhgPurityUse =
+    | ContractCall = 1
+    | ActivePattern = 2
+    | ValueKey = 3
+
+type PhgPurityRequests : struct =
+    { Count: int array
+      Block: PhgTraceBlock array }
+
+let phgRequestPurity (requests: PhgPurityRequests) (kind: PhgPurityUse) (fi: int) (site: int) (detail: int) : unit =
+    let pos = requests.Count.[0]
+    let old = requests.Block.[0].Words
+    if pos + 4 > old.Length then
+        let grown : int array = Array.zeroCreate (old.Length * 2)
+        Array.blit old 0 grown 0 pos
+        requests.Block.[0] <- { Words = grown }
+    let words = requests.Block.[0].Words
+    words.[pos] <- int kind
+    words.[pos + 1] <- fi
+    words.[pos + 2] <- site
+    words.[pos + 3] <- detail
+    requests.Count.[0] <- pos + 4
+
+/// Write incidence is keyed by PHG node (the syntax slot plus one), including
+/// each formal of a specialized signature. Zero denotes no participant.
+/// @spec-rule: rule.saturation.dependencies@0239, rule.access-kind.narrowing-only@0145
+type PhgParamEffects =
+    { mutable Invalid: bool
+      mutable Written: int array
+      mutable Head: int array
+      mutable Source: int array
+      mutable Edges: PhgTraceBlock
+      mutable Used: int }
+
+let phgParamEffectsCreate () : PhgParamEffects =
+    { Invalid = false; Written = Array.zeroCreate 0; Head = Array.zeroCreate 0; Source = Array.zeroCreate 0
+      Edges = { Words = Array.zeroCreate 80 }; Used = 0 }
+
+/// The PHG owns one effect summary per resolved callable. Field sets grow
+/// independently and use canonical ordering for schedule-independent replay.
+/// @spec-rule: rule.saturation.authority@0239, rule.saturation.unbounded@0239, rule.saturation.closure@0239
+type PhgFunctionEffects =
+    { Bits: int array
+      Count: int array
+      Fields: PhgTraceBlock array }
+
+let phgFunctionEffects (n: int) : PhgFunctionEffects =
+    let size = max 0 n
+    { Bits = Array.zeroCreate size; Count = Array.zeroCreate size
+      Fields = Array.create size { Words = Array.zeroCreate 0 } }
+
+let phgAddWrittenField (effects: PhgFunctionEffects) (fi: int) (key: int) : bool =
+    let flags = effects.Bits.[fi]
+    if (flags &&& 4) <> 0 then false
+    elif key = 0 then
+        effects.Bits.[fi] <- flags ||| 4
+        true
+    else
+        let count = effects.Count.[fi]
+        let prev = effects.Fields.[fi].Words
+        let mutable pos = 0
+        while pos < count && prev.[pos] < key do
+            pos <- pos + 1
+        if pos < count && prev.[pos] = key then false
+        else
+            if count >= prev.Length then
+                let next : int array = Array.zeroCreate (max 4 (prev.Length * 2))
+                Array.blit prev 0 next 0 prev.Length
+                effects.Fields.[fi] <- { Words = next }
+            let fields = effects.Fields.[fi].Words
+            let mutable i = count
+            while i > pos do
+                fields.[i] <- fields.[i - 1]
+                i <- i - 1
+            fields.[pos] <- key
+            effects.Count.[fi] <- count + 1
+            effects.Bits.[fi] <- flags ||| 2
+            true
+
+type PhgEffectProjection =
+    { mutable Current: PhgParamEffects
+      mutable Summary: PhgFunctionEffects
+      mutable GlobalRoots: int array
+      mutable GlobalCount: int
+      mutable Closed: bool }
+
 type SymStore : struct =
     { Raw: int array
       Core: SymCoreSoA
       Ext: SymExtSoA
       Cs: SymCsSoA
       Zi: ZiBitsetSoA
+      Journal: PhgJournal
+      Writes: PhgEffectProjection
+      PurityRequests: PhgPurityRequests
+      InvariantReach: int array
       Dir: DirState }
 
 let symStoreCreate (cap: int) : SymStore =
     let n = if cap >= SYM_CAP then cap else SYM_CAP
     let raw : int array = Array.zeroCreate n
     { Raw = raw
+      Journal = phgNewJournal ()
+      Writes = { Current = phgParamEffectsCreate (); Summary = phgFunctionEffects 0; GlobalRoots = Array.zeroCreate 0; GlobalCount = -1; Closed = false }
+      PurityRequests = { Count = Array.zeroCreate 1; Block = Array.create 1 { Words = Array.zeroCreate 64 } }
+      InvariantReach = Array.zeroCreate ((int TypeRangeMax.FnPtrMax) + 1)
       Core =
         { Const = symConstSoaOfSym raw; Fn = symFnSoaOfSym raw; Loc = symLocSoaOfSym raw; Str = symStrSoaOfSym raw
           Rec = symRecSoaOfSym raw; RecFld = symRecFldSoaOfSym raw; Du = symDuSoaOfSym raw; DuCase = symDuCaseSoaOfSym raw
@@ -816,6 +1146,65 @@ let symStoreCreate (cap: int) : SymStore =
       Zi = ziBitsetSoaOfSym raw
       Dir = dirStateCreate () }
 
+/// Revision-local structural values. Slots contain row + 1, so the empty
+/// slot is distinct from every value. A hash only selects the first probe.
+/// @spec-rule: rule.saturation.identity@0239, rule.saturation.unbounded@0239
+type PhgValueTable : struct =
+    { Rows: int array
+      Slots: int array
+      Used: int }
+
+let phgValueSlot (rows: int array) (slots: int array) (op: int) (ty: int) (a: int) (b: int) : int =
+    let mask = slots.Length - 1
+    let hash = (((op * 16777619 + ty) * 16777619 + a) * 16777619) ^^^ b
+    let mutable pos = (hash ^^^ (hash >>> 31)) &&& mask
+    let mutable doneProbe = false
+    while not doneProbe && pos >= 0 && pos < slots.Length do
+        let row = (slots.[pos] - 1) * 4
+        if row < 0 then doneProbe <- true
+        elif row + 3 < rows.Length && rows.[row] = op && rows.[row + 1] = ty && rows.[row + 2] = a && rows.[row + 3] = b then doneProbe <- true
+        else pos <- (pos + 1) &&& mask
+    pos
+
+let phgInternValue (state: PhgValueTable array) (op: int) (ty: int) (a: int) (b: int) : int =
+    let used = state.[0].Used
+    let old = state.[0].Rows
+    if used >= old.Length / 4 then
+        let rows : int array = Array.zeroCreate (old.Length * 2)
+        let slots : int array = Array.zeroCreate old.Length
+        Array.blit old 0 rows 0 old.Length
+        let mutable off = 0
+        while off >= 0 && off + 3 < old.Length do
+            let k = phgValueSlot rows slots old.[off] old.[off + 1] old.[off + 2] old.[off + 3]
+            if k >= 0 && k < slots.Length then slots.[k] <- off / 4 + 1
+            off <- off + 4
+        state.[0] <- { Rows = rows; Slots = slots; Used = used }
+    let slots = state.[0].Slots
+    let rows = state.[0].Rows
+    let slot = phgValueSlot rows slots op ty a b
+    if slot < 0 || slot >= slots.Length then 0
+    else
+        let code = slots.[slot]
+        // Keep structural keys apart from positive local binders and from
+        // the high-bit Skolem range at the bottom of the signed domain.
+        let baseKey = 0 - (1 <<< 62)
+        if code > 0 then baseKey + code
+        else
+            let offset = used * 4
+            if offset < 0 || offset + 3 >= rows.Length then 0
+            else
+                rows.[offset] <- op
+                rows.[offset + 1] <- ty
+                rows.[offset + 2] <- a
+                rows.[offset + 3] <- b
+                state.[0] <- { Rows = rows; Slots = slots; Used = used + 1 }
+                slots.[slot] <- used + 1
+                baseKey + used + 1
+
+/// PHG incidence index on the typed expression columns. Sites and declaration
+/// heads are zero-based dense expression indices. -1 denotes no link.
+/// @spec-rule: rule.saturation.dependencies@0239
+
 type AstSoA : struct(alignment = CacheLine) =
     { Kind: View<NodeKind>
       F1: View<NodeIndex>
@@ -824,12 +1213,42 @@ type AstSoA : struct(alignment = CacheLine) =
       F4: View<NodeIndex>
       F5: View<int>
       Ty: View<NodeIndex>
-      Aux: View<int> }
-    invariant (F1.Length = Kind.Length && F2.Length = Kind.Length && F3.Length = Kind.Length && F4.Length = Kind.Length && F5.Length = Kind.Length && Ty.Length = Kind.Length && Aux.Length = Kind.Length)
+      Aux: View<int>
+      Owner: View<int>
+      Target: View<int>
+      FirstUse: View<int>
+      NextUse: View<int>
+      FirstCaller: View<int>
+      NextCaller: View<int>
+      Erased: View<bool>
+      Escapes: View<bool>
+      Pure: View<bool>
+      // A negative count marks a function with an open set of callers.
+      DirectCalls: View<int>
+      Extent: View<int>
+      // Immediate lexical control predecessor, negative for absent or shared paths.
+      Control: View<int>
+      FirstWrite: View<int>
+      NextWrite: View<int>
+      // Each lexical subtree owns a slice of the shared scalar write index.
+      LoopOwner: View<int>
+      WriteStart: View<int>
+      WriteSites: View<int>
+      WriteCount: View<int>
+      GuardTerms: View<int>
+      // Slot zero heads the list of runtime arithmetic sites. Links are one-based.
+      Arithmetic: View<int>
+      BlockBindings: View<int>
+      StorageEffects: View<int>
+      ValueArgs: View<int>
+      Values: PhgValueTable array
+      BoundsConflict: View<bool>
+      Definition: View<NodeIndex> }
+    invariant (F1.Length = Kind.Length && F2.Length = Kind.Length && F3.Length = Kind.Length && F4.Length = Kind.Length && F5.Length = Kind.Length && Ty.Length = Kind.Length && Aux.Length = Kind.Length && Owner.Length = Kind.Length && Target.Length = Kind.Length && FirstUse.Length = Kind.Length && NextUse.Length = Kind.Length && FirstCaller.Length = Kind.Length && NextCaller.Length = Kind.Length && Erased.Length = Kind.Length && Escapes.Length = Kind.Length && Pure.Length = Kind.Length && DirectCalls.Length = Kind.Length && Definition.Length = Kind.Length && Extent.Length = Kind.Length && BoundsConflict.Length = Kind.Length && Control.Length = Kind.Length && FirstWrite.Length = Kind.Length && NextWrite.Length = Kind.Length && LoopOwner.Length = Kind.Length && WriteStart.Length = Kind.Length && WriteSites.Length = Kind.Length && WriteCount.Length = Kind.Length && GuardTerms.Length = Kind.Length && Arithmetic.Length = Kind.Length + 1 && BlockBindings.Length = Kind.Length && StorageEffects.Length = Kind.Length && ValueArgs.Length = Kind.Length)
 
 let astSoaCreate (cap: int) : AstSoA =
     let n = if cap > 0 then cap else 1
-    let a = Arena.create ((n + 8) * 5 + 32)
+    let a = Arena.create ((n + 8) * 33 + 32)
     let c0 : View<NodeKind> = Arena.alloc a n
     let c1 : View<NodeIndex> = Arena.alloc a n
     let c2 : View<NodeIndex> = Arena.alloc a n
@@ -838,7 +1257,219 @@ let astSoaCreate (cap: int) : AstSoA =
     let c5 : View<int> = Arena.alloc a n
     let c6 : View<NodeIndex> = Arena.alloc a n
     let c7 : View<int> = Arena.alloc a n
-    { Kind = c0; F1 = c1; F2 = c2; F3 = c3; F4 = c4; F5 = c5; Ty = c6; Aux = c7 }
+    { Kind = c0; F1 = c1; F2 = c2; F3 = c3; F4 = c4; F5 = c5; Ty = c6; Aux = c7
+      Owner = Arena.alloc a n; Target = Arena.alloc a n
+      FirstUse = Arena.alloc a n; NextUse = Arena.alloc a n
+      Values = Array.create 1 { Rows = Array.zeroCreate 64; Slots = Array.zeroCreate 32; Used = 0 }
+      FirstCaller = Arena.alloc a n; NextCaller = Arena.alloc a n
+      Pure = Arena.alloc a n
+      DirectCalls = Arena.alloc a n
+      Control = Arena.alloc a n; FirstWrite = Arena.alloc a n; NextWrite = Arena.alloc a n; BoundsConflict = Arena.alloc a n
+      LoopOwner = Arena.alloc a n; WriteStart = Arena.alloc a n; WriteSites = Arena.alloc a n
+      Arithmetic = Arena.alloc a (n + 1)
+      WriteCount = Arena.alloc a n; GuardTerms = Arena.alloc a n; BlockBindings = Arena.alloc a n; StorageEffects = Arena.alloc a n; ValueArgs = Arena.alloc a n
+      Erased = Arena.alloc a n; Escapes = Arena.alloc a n; Definition = Arena.alloc a n; Extent = Arena.alloc a n }
+
+let phgValueArgs (ast: AstSoA) (call: int) : int =
+    if ast.ValueArgs.[call] > 0 then ast.ValueArgs.[call] - 1 else ast.F2.[call].Idx
+
+/// Structural operands of values and transparent wrappers, in source order.
+/// Consumers check each site's obligations without forcing a runtime demand.
+/// @spec-rule: rule.saturation.dependencies@0239, rule.saturation.projection@0239, rule.read.evaluated-where-made-element@0063
+let phgValueOperandCount (ast: AstSoA) (node: int) : int =
+    match toNodeKind (int ast.Kind.[node]) with
+    | NodeKind.Tuple | NodeKind.ArrLit -> ast.F2.[node].Idx
+    | NodeKind.Record -> ast.F3.[node].Idx + (if ast.F1.[node].Idx >= 0 then 1 else 0)
+    | NodeKind.Unary | NodeKind.TyAnnot | NodeKind.ArrLength | NodeKind.EnumCast | NodeKind.CeYield -> 1
+    | _ -> 0
+
+let phgValueOperand (ast: AstSoA) (ex: int array) (node: int) (slot: int) : int =
+    match toNodeKind (int ast.Kind.[node]) with
+    | NodeKind.Tuple | NodeKind.ArrLit -> ex.[ast.F1.[node].Idx + slot]
+    | NodeKind.Record ->
+        let baseN = ast.F1.[node].Idx
+        let field = if baseN >= 0 then slot - 1 else slot
+        if field < 0 then baseN else ex.[ast.F2.[node].Idx + field * 2 + 1]
+    | NodeKind.Unary -> ast.F2.[node].Idx
+    | NodeKind.EnumCast -> ast.F3.[node].Idx
+    | NodeKind.TyAnnot | NodeKind.ArrLength | NodeKind.CeYield -> ast.F1.[node].Idx
+    | _ -> -1
+
+
+/// A dense incidence index for a snapshot of equality or arithmetic relations.
+/// The first interned keys retain their ordinals, so projection onto a
+/// connected component preserves the caller's operand indices.
+/// @spec-rule: rule.saturation.dependencies@0239, rule.saturation.delta@0239
+type PhgComponents =
+    { Keys: int array
+      Parent: int array
+      Rank: int array
+      First: int array
+      Next: int array
+      mutable Count: int }
+
+let phgComponents (capacity: int) : PhgComponents =
+    let size = max 1 capacity
+    { Keys = Array.zeroCreate size; Parent = Array.zeroCreate size; Rank = Array.zeroCreate size
+      First = Array.create size (-1); Next = Array.zeroCreate size; Count = 0 }
+
+let phgComponentKey (graph: PhgComponents) (key: int) : int =
+    if key = 0 || graph.First.Length <= 0 then -1
+    else
+        let slot = (key &&& 9223372036854775807) % graph.First.Length
+        let mutable at = graph.First.[slot]
+        while at >= 0 && graph.Keys.[at] <> key do
+            at <- graph.Next.[at]
+        if at >= 0 then at
+        else
+            let i = graph.Count
+            graph.Count <- i + 1
+            graph.Keys.[i] <- key
+            graph.Parent.[i] <- i
+            graph.Next.[i] <- graph.First.[slot]
+            graph.First.[slot] <- i
+            i
+
+let phgComponentRoot (graph: PhgComponents) (i: int) : int =
+    let mutable r = i
+    while r >= 0 && graph.Parent.[r] <> r do
+        let parent = graph.Parent.[r]
+        graph.Parent.[r] <- graph.Parent.[parent]
+        r <- graph.Parent.[r]
+    r
+
+let phgConnect (graph: PhgComponents) (left: int) (right: int) : unit =
+    let a = phgComponentRoot graph left
+    let b = phgComponentRoot graph right
+    if a >= 0 && b >= 0 && a <> b then
+        if graph.Rank.[a] < graph.Rank.[b] then graph.Parent.[a] <- b
+        else
+            graph.Parent.[b] <- a
+            if graph.Rank.[a] = graph.Rank.[b] then graph.Rank.[a] <- graph.Rank.[a] + 1
+
+/// Once-only reachability within a PHG dependency slice. A back edge
+/// contributes no new work. Every discovered node is still checked locally.
+/// @spec-rule: rule.saturation.delta@0239, rule.saturation.closure@0239
+type PhgVisit : struct =
+    { Seen: int array
+      Tail: int array
+      Block: PhgTraceBlock array
+      Size: int }
+
+let phgVisitCreate (size: int) : PhgVisit =
+    let words = if size <= 0 then 0 else 1 + (size - 1) / 64
+    { Seen = Array.zeroCreate (max 0 words)
+      Tail = Array.zeroCreate 1
+      Block = Array.create 1 { Words = Array.zeroCreate 32 }
+      Size = size }
+
+let phgVisitAdd (work: PhgVisit) (site: int) : unit =
+    if site >= 0 && site < work.Size then
+        let word = site >>> 6
+        let mask = 1 <<< (site &&& 63)
+        if (work.Seen.[word] &&& mask) = 0 then
+            work.Seen.[word] <- work.Seen.[word] ||| mask
+            let tail = work.Tail.[0]
+            let old = work.Block.[0].Words
+            if tail = old.Length then
+                let grown : int array = Array.zeroCreate (old.Length * 2)
+                Array.blit old 0 grown 0 tail
+                work.Block.[0] <- { Words = grown }
+            work.Block.[0].Words.[tail] <- site
+            work.Tail.[0] <- tail + 1
+
+/// Coalescing worklist over PHG function dependencies. Dequeue before transfer
+/// so that a strict change on a recursive edge can schedule its own caller.
+/// @spec-rule: rule.saturation.delta@0239, rule.saturation.closure@0239
+type PhgFrontier : struct =
+    { Journal: PhgJournal
+      Pending: int array
+      Queued: int array
+      Cause: int array
+      Count: int array
+      First: int }
+
+let phgSchedule (work: PhgFrontier) (fi: int) : unit =
+    if fi >= work.First && fi < work.Queued.Length && work.Queued.[fi] = 0 then
+        work.Queued.[fi] <- 1
+        work.Pending.[work.Count.[0]] <- fi
+        work.Count.[0] <- work.Count.[0] + 1
+        phgEnqueued work.Journal
+
+let phgEmptyFrontier (journal: PhgJournal) (first: int) (count: int) : PhgFrontier =
+    let capacity = max 0 count
+    let work : PhgFrontier =
+        { Pending = Array.zeroCreate capacity; Queued = Array.zeroCreate capacity; Cause = Array.zeroCreate capacity
+          Count = Array.zeroCreate 1; First = first; Journal = journal }
+    work
+
+let phgSeed (journal: PhgJournal) (first: int) (count: int) : PhgFrontier =
+    let work = phgEmptyFrontier journal first count
+    let mutable fi = count - 1
+    while fi >= first do
+        work.Cause.[fi] <- -1
+        phgSchedule work fi
+        fi <- fi - 1
+    work
+
+let phgTake (work: PhgFrontier) : int =
+    let top = work.Count.[0] - 1
+    let fi = work.Pending.[top]
+    work.Count.[0] <- top
+    work.Queued.[fi] <- 0
+    phgDequeued work.Journal
+    fi
+
+let phgScheduleCallers (work: PhgFrontier) (ast: AstSoA) (dn: int) : unit =
+    if dn >= 0 && dn < ast.Kind.Length then
+        let mutable site = ast.FirstCaller.[dn]
+        while site >= 0 do
+            let owner = ast.Owner.[site]
+            if owner >= work.First && owner < work.Queued.Length then
+                work.Cause.[owner] <- site
+                phgSchedule work owner
+            site <- ast.NextCaller.[site]
+
+/// Invalidate through the same resolved use lists used to propagate effects.
+/// A batch boundary means the caller and target did not arrive with a common
+/// dependency history. A removed or redirected edge changes its owner's input.
+/// @spec-rule: rule.saturation.dependencies@0239, rule.saturation.revision@0239, rule.saturation.delta@0239
+let phgInvalidateProofs (ast: AstSoA) (decls: View<int>) (dirty: int array) (batches: int array) (journal: PhgJournal) : unit =
+    let count = dirty.Length
+    let work = phgEmptyFrontier journal 0 count
+    let mutable i = 0
+    while i < count && i < decls.Length && i < batches.Length do
+        if dirty.[i] <> 0 then
+            work.Cause.[i] <- -1
+            phgSchedule work i
+        let dn = decls.[i]
+        if dirty.[i] = 0 && dn >= 0 && dn < ast.Kind.Length then
+            let mutable useN = ast.FirstCaller.[dn]
+            while useN >= 0 && useN < ast.Kind.Length do
+                let parent = ast.Owner.[useN]
+                if parent >= 0 && parent < count && parent < batches.Length &&
+                   batches.[i] <> batches.[parent] && dirty.[parent] = 0 then
+                    dirty.[parent] <- 1
+                    work.Cause.[parent] <- -1
+                    phgSchedule work parent
+                useN <- ast.NextCaller.[useN]
+        i <- i + 1
+    while work.Count.[0] > 0 do
+        let changed = phgTake work
+        if changed >= 0 && changed < count && changed < decls.Length then
+            let cause = work.Cause.[changed]
+            let source = if cause >= 0 && cause < ast.Kind.Length then ast.Target.[cause] else -1
+            phgRecord journal PhgInference.Invalidate changed cause source 1
+            let dn = decls.[changed]
+            if dn >= 0 && dn < ast.Kind.Length then
+                let mutable site = ast.FirstCaller.[dn]
+                while site >= 0 && site < ast.Kind.Length do
+                    let owner = ast.Owner.[site]
+                    if owner >= 0 && owner < count && dirty.[owner] = 0 then
+                        dirty.[owner] <- 1
+                        work.Cause.[owner] <- site
+                        phgSchedule work owner
+                    site <- ast.NextCaller.[site]
 
 let astSetSlot (ast: AstSoA) (nid: int) (slot: int) (v: int) : unit =
     if nid >= 0 && nid < ast.Kind.Length then
@@ -877,21 +1508,43 @@ let segSpanSoaCreate (cap: int) : SegSpanSoA =
     let c1 : View<SourceOffset> = Arena.alloc a n
     { Start = c0; Len = c1 }
 
+/// Binder is the resolved declaration offset plus one within the source bundle.
+/// Zero denotes a token without a local binding. Reset on lexing a new revision.
+/// @spec-rule: rule.saturation.identity@0239, rule.scope.fixed-where-written@0046
 type TokenSoA : struct(alignment = CacheLine) =
     { Kind: View<TokenKind>
       Start: View<SourceOffset>
       Len: View<SourceOffset>
-      Meta: View<TokMetaPacked> }
+      Meta: View<TokMetaPacked>
+      Binder: View<int>
+      Shadowed: View<int> }
+    invariant (Shadowed.Length = Kind.Length && View.disjoint Shadowed Binder && View.disjoint Shadowed Kind && View.disjoint Shadowed Start && View.disjoint Shadowed Len && View.disjoint Shadowed Meta)
+    invariant (Binder.Length = Kind.Length && View.disjoint Binder Kind && View.disjoint Binder Start && View.disjoint Binder Len && View.disjoint Binder Meta)
     invariant (Start.Length = Kind.Length && Len.Length = Kind.Length && Meta.Length = Kind.Length && View.disjoint Kind Start && View.disjoint Kind Len && View.disjoint Kind Meta && View.disjoint Start Len && View.disjoint Start Meta && View.disjoint Len Meta)
 
 let tokenSoaCreate (cap: int) : TokenSoA =
     let n = if cap > 0 then cap else 1
-    let a = Arena.create ((n + 8) * 2 + 32)
+    let a = Arena.create ((n + 8) * 6 + 32)
     let c0 : View<TokenKind> = Arena.alloc a n
     let c1 : View<SourceOffset> = Arena.alloc a n
     let c2 : View<SourceOffset> = Arena.alloc a n
     let c3 : View<TokMetaPacked> = Arena.alloc a n
-    { Kind = c0; Start = c1; Len = c2; Meta = c3 }
+    let binder : View<int> = Arena.alloc a n
+    let shadowed : View<int> = Arena.alloc a n
+    { Kind = c0; Start = c1; Len = c2; Meta = c3; Binder = binder; Shadowed = shadowed }
+
+/// Destructuring defines several values at the same declaration.
+/// Use the resolved binder to distinguish the individual projections.
+/// @spec-rule: rule.saturation.identity@0239
+let phgSameBinding (ast: AstSoA) (tok: TokenSoA) (a: int) (b: int) : bool =
+    let d = ast.Definition.[a].Idx - 1
+    if d < 0 || d >= ast.Kind.Length || ast.Definition.[b].Idx <> d + 1 then false
+    elif ast.Kind.[d] <> NodeKind.LetTup then true
+    else
+        let x = ast.F1.[a].Idx
+        let y = ast.F1.[b].Idx
+        x >= 0 && y >= 0 && x < tok.Binder.Length && y < tok.Binder.Length &&
+        tok.Binder.[x] > 0 && tok.Binder.[x] = tok.Binder.[y]
 
 let tokKind (tok: TokenSoA) (ti: int) : int = if ti >= 0 && ti < tok.Kind.Length then int tok.Kind.[ti] else 0
 let tokStart (tok: TokenSoA) (ti: int) : int = if ti >= 0 && ti < tok.Start.Length then tok.Start.[ti].Pos else 0
@@ -940,9 +1593,75 @@ type PhgNodesAnaSoA : struct(alignment = CacheLine) = {
     View.disjoint RMin RMax && View.disjoint RMin FreshHeap && View.disjoint RMax FreshHeap
 )
 
+let phgFormal (sym: SymStore) (ex: int array) (fi: int) (arg: int) : int =
+    let fns = sym.Core.Fn
+    if fi < 0 || fi >= fns.ParamCnt.Length || arg < 0 || arg >= fns.ParamCnt.[fi] then 0
+    else ex.[fns.ParamStart.[fi] + arg] + 1
+
+let phgParamWritten (effects: PhgParamEffects) (sym: SymStore) (ex: int array) (fi: int) (arg: int) : bool =
+    let slot = phgFormal sym ex fi arg
+    slot > 0 && slot < effects.Written.Length && effects.Written.[slot] <> 0
+
+/// Record both directions of a write dependency. Each edge preserves the
+/// actual call site so that forwarding through two calls remains distinct.
+/// @spec-rule: rule.saturation.dependencies@0239, rule.saturation.unbounded@0239
+let phgForwardWrite (effects: PhgParamEffects) (source: int) (dest: int) (site: int) : unit =
+    if source > 0 && dest > 0 then
+        let i = effects.Used
+        let old = effects.Edges.Words
+        if i + 5 > old.Length then
+            let grown : int array = Array.zeroCreate (old.Length * 2)
+            Array.blit old 0 grown 0 i
+            effects.Edges <- { Words = grown }
+        let edges = effects.Edges.Words
+        if i >= 0 && i + 4 >= 0 && i + 4 < edges.Length && source < effects.Head.Length && dest < effects.Source.Length then
+            edges.[i] <- source
+            edges.[i + 1] <- dest
+            edges.[i + 2] <- site
+            edges.[i + 3] <- effects.Head.[source]
+            edges.[i + 4] <- effects.Source.[dest]
+            effects.Head.[source] <- i
+            effects.Source.[dest] <- i
+            effects.Used <- i + 5
+        else effects.Invalid <- true
+
+let phgMarkWrite (effects: PhgParamEffects) (work: PhgFrontier) (slot: int) (site: int) (source: int) : unit =
+    if slot >= effects.Written.Length then work.Journal.State.[7] <- 1
+    elif slot > 0 && effects.Written.[slot] = 0 then
+        effects.Written.[slot] <- 1
+        phgSchedule work slot
+        phgRecord work.Journal PhgInference.ParamWrite slot site source 1
+
+/// The least closed set of writes is reachability from actual mutations.
+/// No cycle can add a write without a seed. Each changed slot fires once.
+/// @spec-rule: rule.saturation.delta@0239, rule.saturation.closure@0239
+let phgCloseWrites (effects: PhgParamEffects) (work: PhgFrontier) : unit =
+    if effects.Invalid then work.Journal.State.[7] <- 1
+    let edges = effects.Edges.Words
+    while work.Count.[0] > 0 do
+        let slot = phgTake work
+        if slot > 0 && slot < effects.Head.Length then
+            let mutable i = effects.Head.[slot]
+            while i >= 0 do
+                if i < effects.Used && i + 3 < edges.Length && i + 3 >= 0 && edges.[i] = slot then
+                    phgMarkWrite effects work edges.[i + 1] edges.[i + 2] slot
+                    let next = edges.[i + 3]
+                    if next < i then i <- next
+                    else
+                        work.Journal.State.[7] <- 1
+                        i <- -1
+                else
+                    work.Journal.State.[7] <- 1
+                    i <- -1
+        else work.Journal.State.[7] <- 1
+
+type PhgBoundaryGrades = { mutable Foreign: bool array }
+
 type PhgNodesSoA : struct = {
     Core : PhgNodesCoreSoA
     Ana  : PhgNodesAnaSoA
+    BoundaryGrades: PhgBoundaryGrades
+    ParamWrites: PhgParamEffects
 }
 
 require let phgNodeSlotValid (ns: PhgNodesSoA) (nid: int) : bool =
@@ -968,6 +1687,8 @@ let phgNodesSoaCreate (cap: int) : PhgNodesSoA =
     {
         Core = { Kind = c0; Parent = c1; Scope = c2; RefTgt = c3; Type = c4; Selw = c5 }
         Ana  = { Esc = a0; Plc = a1; Reach = a2; RValid = a3; RMin = a4; RMax = a5; FreshHeap = a6 }
+        BoundaryGrades = { Foreign = Array.zeroCreate 0 }
+        ParamWrites = phgParamEffectsCreate ()
     }
 
 /// RFC 0007 Dogfooding (T05): Tier-2 Inferred `StructOfArrays` (`DisjointColumns`, `CacheLine`-aligned) for PHG hyperedges.
@@ -1003,9 +1724,30 @@ type PhgObsSoA : struct(alignment = CacheLine) = {
     Lo     : View<int>
     Hi     : View<int>
     Aux    : View<NodeIndex>
+    // Derived incidence is local to the revision and is rebuilt on decode.
+    // Zero denotes no link. The extra head cell records a failed insertion.
+    Head   : View<NodeIndex>
+    Prev   : View<NodeIndex>
+    // Join the lower-bound evidence from each checked path by bitwise union.
+    // Bit 0 means nonnegative, bit 1 means the sign was not established.
+    IndexSign : View<int>
+    // Inclusive upper bound across all checked paths, -1 if unavailable.
+    IndexUpper : View<int>
 } invariant (
     Kind.Length = Site.Length && Status.Length = Site.Length && Lo.Length = Site.Length &&
     Hi.Length = Site.Length && Aux.Length = Site.Length &&
+    Head.Length = Site.Length + 1 && Prev.Length = Site.Length &&
+    IndexUpper.Length = Site.Length && View.disjoint IndexUpper IndexSign &&
+    View.disjoint IndexUpper Head && View.disjoint IndexUpper Prev &&
+    View.disjoint IndexUpper Site && View.disjoint IndexUpper Kind && View.disjoint IndexUpper Status &&
+    View.disjoint IndexUpper Lo && View.disjoint IndexUpper Hi && View.disjoint IndexUpper Aux &&
+    IndexSign.Length = Site.Length && View.disjoint IndexSign Head && View.disjoint IndexSign Prev &&
+    View.disjoint IndexSign Site && View.disjoint IndexSign Kind && View.disjoint IndexSign Status &&
+    View.disjoint IndexSign Lo && View.disjoint IndexSign Hi && View.disjoint IndexSign Aux &&
+    View.disjoint Head Prev && View.disjoint Head Site && View.disjoint Head Kind &&
+    View.disjoint Head Status && View.disjoint Head Lo && View.disjoint Head Hi && View.disjoint Head Aux &&
+    View.disjoint Prev Site && View.disjoint Prev Kind && View.disjoint Prev Status &&
+    View.disjoint Prev Lo && View.disjoint Prev Hi && View.disjoint Prev Aux &&
     View.disjoint Site Kind && View.disjoint Site Status && View.disjoint Site Lo &&
     View.disjoint Site Hi && View.disjoint Site Aux &&
     View.disjoint Kind Status && View.disjoint Kind Lo && View.disjoint Kind Hi && View.disjoint Kind Aux &&
@@ -1018,18 +1760,20 @@ require let phgObsSlotValid (o: PhgObsSoA) (idx: int) : bool =
 
 let phgObsSoaCreate (cap: int) : PhgObsSoA =
     let n = if cap > 0 then cap else 1
-    let ar = Arena.create ((n + 8) * 4 + 32)
+    let ar = Arena.create ((n + 8) * 10 + 32)
     let c0 : View<NodeIndex> = Arena.alloc ar n
     let c1 : View<ObligationKind> = Arena.alloc ar n
     let c2 : View<ObligationStatus> = Arena.alloc ar n
     let c3 : View<int> = Arena.alloc ar n
     let c4 : View<int> = Arena.alloc ar n
     let c5 : View<NodeIndex> = Arena.alloc ar n
-    { Site = c0; Kind = c1; Status = c2; Lo = c3; Hi = c4; Aux = c5 }
+    let heads : View<NodeIndex> = Arena.alloc ar (n + 1)
+    let prev : View<NodeIndex> = Arena.alloc ar n
+    { Site = c0; Kind = c1; Status = c2; Lo = c3; Hi = c4; Aux = c5; Head = heads; Prev = prev; IndexSign = Arena.alloc ar n; IndexUpper = Arena.alloc ar n }
 
 /// RFC 0007 Dogfooding (T04): Tier-2 Inferred `StructOfArrays` (`DisjointColumns`, `CacheLine`-aligned) for PHG contracts.
 /// @spec-rule: rule.contracts.erased-clauses-proof-only@0038
-type PhgCtsSoA : struct(alignment = CacheLine) = {
+type PhgContractColumns : struct(alignment = CacheLine) = {
     Owner  : View<NodeIndex>
     Clause : View<NodeIndex>
     Pred   : View<NodeIndex>
@@ -1046,10 +1790,10 @@ type PhgCtsSoA : struct(alignment = CacheLine) = {
     View.disjoint Else Packed && View.disjoint Else Aux && View.disjoint Packed Aux
 )
 
-require let phgCtsSlotValid (c: PhgCtsSoA) (idx: int) : bool =
+require let phgCtsSlotValid (c: PhgContractColumns) (idx: int) : bool =
     0 <= idx && idx < c.Owner.Length
 
-let phgCtsSoaCreate (cap: int) : PhgCtsSoA =
+let phgContractColumns (cap: int) : PhgContractColumns =
     let n = if cap > 0 then cap else 1
     let ar = Arena.create ((n + 8) * 3 + 32)
     let c0 : View<NodeIndex> = Arena.alloc ar n
@@ -1059,6 +1803,40 @@ let phgCtsSoaCreate (cap: int) : PhgCtsSoA =
     let c4 : View<PhgCtPacked> = Arena.alloc ar n
     let c5 : View<NodeIndex> = Arena.alloc ar n
     { Owner = c0; Clause = c1; Pred = c2; Else = c3; Packed = c4; Aux = c5 }
+
+/// The builder owns one replaceable set of columns until commitment. Stable
+/// dense row numbers survive reallocations, including saved induction sites.
+/// @spec-rule: rule.saturation.unbounded@0239, rule.saturation.revision@0239
+type PhgCtsSoA =
+    { mutable Rows: PhgContractColumns
+      Journal: PhgJournal }
+
+let phgCtsWithJournal (cap: int) (journal: PhgJournal) : PhgCtsSoA =
+    { Rows = phgContractColumns cap; Journal = journal }
+
+let phgCtsSoaCreate (cap: int) : PhgCtsSoA =
+    phgCtsWithJournal cap (phgNewJournal ())
+
+/// Each call can instantiate every precondition, and a postcondition may
+/// produce a row per return path. Syntax size is only an initial estimate.
+/// @spec-rule: rule.saturation.unbounded@0239, rule.require.obligation@0038
+let phgReserveContract (store: PhgCtsSoA) (idx: int) : unit =
+    let old = store.Rows
+    let count = old.Owner.Length
+    if idx >= count then
+        let next = phgContractColumns (if idx < count * 2 then count * 2 else idx + 1)
+        let mutable i = 0
+        while i < count do
+            invariant (0 <= i && i <= count)
+            decreases (count - i)
+            next.Owner.[i] <- old.Owner.[i]
+            next.Clause.[i] <- old.Clause.[i]
+            next.Pred.[i] <- old.Pred.[i]
+            next.Else.[i] <- old.Else.[i]
+            next.Packed.[i] <- old.Packed.[i]
+            next.Aux.[i] <- old.Aux.[i]
+            i <- i + 1
+        store.Rows <- next
 
 /// RFC 0007 Dogfooding (T02): Tier-2 Inferred `StructOfArrays` (`DisjointColumns`, `CacheLine`-aligned) for the closed-set universe table.
 type PhgCsUnivSoA : struct(alignment = CacheLine) = {

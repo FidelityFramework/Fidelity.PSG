@@ -569,6 +569,8 @@ type LocKind =
     | UnannotatedParam = 6
     | LocalErased = 7
     | PolyPhantomLet = 8
+    | FnAlias = 9
+    | ClosureValue = 10
 
 type LocSlotBit =
     | ProveLet = 536870912
@@ -1023,7 +1025,7 @@ let toLastDiagKind (raw: int) : LastDiagKind =
     else LastDiagKind.None
 
 let toLocKind (raw: int) : LocKind =
-    if raw >= 0 && raw <= 8 then enum<LocKind>(raw)
+    if raw >= 0 && raw <= 10 then enum<LocKind>(raw)
     else LocKind.Normal
 
 let toDocItemKind (raw: int) : DocItemKind =
@@ -2281,6 +2283,7 @@ type PhgHdrSlot =
     | SatCnt = 28
     | SatMask = 29
     | HasClosedSets = 30
+    | HeapSite = 31
 
 let phgHdrSlot (s: PhgHdrSlot) : int =
     require (int s >= 0 && int s < 32)
@@ -2301,7 +2304,7 @@ type SatMaskBit =
     | QfBudget = 512
 
 prove phg_hdr_dispatch_slots_in_bounds =
-    ensure (int PhgHdrSlot.HasContracts < int PhgHdrSlot.DpBitmask && int PhgHdrSlot.DpLoopScalar < int PhgHdrSlot.EnumCnt && int PhgHdrSlot.StackDuCnt < int PhgHdrSlot.SatCnt && int PhgHdrSlot.SatCnt < int PhgHdrSlot.SatMask && int PhgHdrSlot.SatMask < int PhgHdrSlot.HasClosedSets && int PhgHdrSlot.HasClosedSets < 32)
+    ensure (int PhgHdrSlot.HasContracts < int PhgHdrSlot.DpBitmask && int PhgHdrSlot.DpLoopScalar < int PhgHdrSlot.EnumCnt && int PhgHdrSlot.StackDuCnt < int PhgHdrSlot.SatCnt && int PhgHdrSlot.SatCnt < int PhgHdrSlot.SatMask && int PhgHdrSlot.SatMask < int PhgHdrSlot.HasClosedSets && int PhgHdrSlot.HasClosedSets < int PhgHdrSlot.HeapSite && int PhgHdrSlot.HeapSite < 32)
 
 prove phg_sat_mask_bits_disjoint =
     ensure (int SatMaskBit.FEnv = 1 && int SatMaskBit.Rel = 2 && int SatMaskBit.Lin = 4 && int SatMaskBit.Qf = 8 && int SatMaskBit.Neq = 16 && int SatMaskBit.Eg = 32 && int SatMaskBit.Pool = 64 && int SatMaskBit.Thm = 128 && int SatMaskBit.Aux = 256 && int SatMaskBit.QfBudget = 512 &&
@@ -2442,6 +2445,13 @@ let toObligationKind (raw: int) : ObligationKind =
 
 let toObligationStatus (raw: int) : ObligationStatus =
     if raw >= 0 && raw <= 3 then enum<ObligationStatus>(raw) else ObligationStatus.Pending
+
+// ProofUnsettled auxiliary values outside the range of ContractKind.
+let literal PROOF_INDEX_UNSETTLED = 13
+let literal PROOF_CAPACITY_UNSETTLED = 14
+let literal PROOF_DIVISOR_UNSETTLED = 15
+let literal PROOF_SHIFT_UNSETTLED = 16
+let literal PROOF_LENGTH_UNSETTLED = 17
 
 let toContractKind (raw: int) : ContractKind =
     if raw >= 0 && raw <= 12 then enum<ContractKind>(raw) else ContractKind.Prove

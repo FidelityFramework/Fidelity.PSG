@@ -17,11 +17,57 @@ let phgAddEdge (phgHdr: int array) (phgEdges: PhgEdgesSoA) (cro: int) (target: i
         idx
     else -1
 
+/// Buckets select candidates only. Consumers must compare both the site and
+/// obligation kind. An append never invalidates earlier obligation handles.
+/// @spec-rule: rule.saturation.dependencies@0239, rule.saturation.identity@0239
+let phgFirstObligation (obs: PhgObsSoA) (site: int) : int =
+    let n = obs.Site.Length
+    if site < 0 || n = 0 then -1 else obs.Head.[site % n].Idx - 1
+
+let phgLinkObligation (obs: PhgObsSoA) (idx: int) (site: int) : unit =
+    let n = obs.Site.Length
+    if site >= 0 && idx >= 0 && idx < n then
+        let bucket = site % n
+        obs.Prev.[idx] <- obs.Head.[bucket]
+        obs.Head.[bucket] <- nodeIndex (idx + 1)
+
+/// Join observations at a single obligation, including replayed and sharded
+/// evidence. The empty set has sign zero. A missing bound on any feasible
+/// path is absorbing, otherwise take the largest inclusive upper bound.
+/// @spec-rule: rule.saturation.closure@0239, rule.saturation.revision@0239
+let phgJoinIndexRange (obs: PhgObsSoA) (idx: int) (sign: int) (upper: int) : unit =
+    if idx >= 0 && idx < obs.Site.Length && sign <> 0 then
+        let seen = obs.IndexSign.[idx]
+        let prev = obs.IndexUpper.[idx]
+        let hi = if sign = 1 && upper >= 0 then upper else -1
+        obs.IndexUpper.[idx] <-
+            if seen = 0 then hi
+            elif prev < 0 || hi < 0 then -1
+            elif prev < hi then hi else prev
+        obs.IndexSign.[idx] <- seen ||| sign
+
+/// A retained prefix can outlive all the appends in the previous revision.
+/// @spec-rule: rule.saturation.revision@0239
+let phgResetObligationLinks (obs: PhgObsSoA) (retained: int) : unit =
+    let mutable i = 0
+    while i < obs.Head.Length do
+        obs.Head.[i] <- nodeIndex 0
+        i <- i + 1
+    i <- 0
+    while i < retained && i < obs.Site.Length do
+        phgLinkObligation obs i obs.Site.[i].Idx
+        obs.IndexSign.[i] <- 0
+        obs.IndexUpper.[i] <- -1
+        i <- i + 1
+
 /// @spec-rule: rule.standing.exactly-one@0009
 let phgAddObligation (phgHdr: int array) (phgObs: PhgObsSoA) (siteNodeId: int) (kind: int) (status: int) (lo: int) (hi: int) (auxBits: int) : int =
     let idx = phgHdr.[(phgHdrSlot PhgHdrSlot.ObCnt)]
     check (phgObsSlotValid phgObs idx) then
         phgObs.Site.[idx] <- nodeIndex siteNodeId
+        phgObs.IndexSign.[idx] <- 0
+        phgObs.IndexUpper.[idx] <- -1
+        phgLinkObligation phgObs idx siteNodeId
         phgObs.Kind.[idx] <- toObligationKind kind
         phgObs.Status.[idx] <- toObligationStatus status
         phgObs.Lo.[idx] <- lo
@@ -29,7 +75,9 @@ let phgAddObligation (phgHdr: int array) (phgObs: PhgObsSoA) (siteNodeId: int) (
         phgObs.Aux.[idx] <- nodeIndex auxBits
         phgHdr.[(phgHdrSlot PhgHdrSlot.ObCnt)] <- idx + 1
         idx
-    else -1
+    else
+        phgObs.Head.[phgObs.Site.Length] <- nodeIndex 1
+        -1
 
 let phgSetObligationStatus (phgHdr: int array) (phgObs: PhgObsSoA) (idx: int) (newStatus: int) : unit =
     if idx >= 0 && idx < phgHdr.[(phgHdrSlot PhgHdrSlot.ObCnt)] && idx < phgObs.Status.Length then
@@ -59,23 +107,36 @@ let phgRecountObligations (phgHdr: int array) (phgObs: PhgObsSoA) : unit =
     phgHdr.[(phgHdrSlot PhgHdrSlot.ObViolated)] <- s3
 
 /// @spec-rule: rule.contracts.erased-clauses-proof-only@0038
-let phgAddContract (phgHdr: int array) (phgCts: PhgCtsSoA) (ownerId: int) (clauseId: int) (predId: int) (elseId: int) (clauseKind: int) (discharge: int) (flags: int) (auxId: int) : int =
+let phgPublishContract (origin: PhgInference) (phgHdr: int array) (phgCts: PhgCtsSoA) (ownerId: int) (clauseId: int) (predId: int) (elseId: int) (clauseKind: int) (discharge: int) (flags: int) (auxId: int) : int =
     let idx = phgHdr.[(phgHdrSlot PhgHdrSlot.CtCnt)]
-    check (phgCtsSlotValid phgCts idx) then
-        phgCts.Owner.[idx] <- nodeIndex ownerId
-        phgCts.Clause.[idx] <- nodeIndex clauseId
-        phgCts.Pred.[idx] <- nodeIndex predId
-        phgCts.Else.[idx] <- nodeIndex elseId
-        phgCts.Packed.[idx] <- phgCtPacked clauseKind discharge flags
-        phgCts.Aux.[idx] <- nodeIndex auxId
+    phgReserveContract phgCts idx
+    let rows = phgCts.Rows
+    check (phgCtsSlotValid rows idx) then
+        rows.Owner.[idx] <- nodeIndex ownerId
+        rows.Clause.[idx] <- nodeIndex clauseId
+        rows.Pred.[idx] <- nodeIndex predId
+        rows.Else.[idx] <- nodeIndex elseId
+        rows.Packed.[idx] <- phgCtPacked clauseKind discharge flags
+        rows.Aux.[idx] <- nodeIndex auxId
         phgHdr.[(phgHdrSlot PhgHdrSlot.CtCnt)] <- idx + 1
+        if phgCts.Journal.State.[0] <> 0 then
+            let hasPath = clauseKind = int ContractKind.Ensure || clauseKind = int ContractKind.Prove
+            let path = if hasPath && auxId > 0 then auxId else 0
+            let context = (path <<< 32) ||| (ownerId &&& 0xFFFFFFFF)
+            phgRecord phgCts.Journal origin clauseId predId context discharge
         idx
-    else -1
+    else
+        phgCts.Journal.State.[5] <- 1
+        -1
 
-let phgContractOwner (phgCts: PhgCtsSoA) (idx: int) : int = phgCts.Owner.[idx].Idx
-let phgContractSite (phgCts: PhgCtsSoA) (idx: int) : int = phgCts.Clause.[idx].Idx
-let phgContractKind (phgCts: PhgCtsSoA) (idx: int) : int = phgCts.Packed.[idx].Kind
-let phgContractDischarge (phgCts: PhgCtsSoA) (idx: int) : int = phgCts.Packed.[idx].Discharge
+/// @spec-rule: rule.saturation.projection@0239, rule.saturation.evidence@0239
+let phgAddContract (phgHdr: int array) (phgCts: PhgCtsSoA) (ownerId: int) (clauseId: int) (predId: int) (elseId: int) (clauseKind: int) (discharge: int) (flags: int) (auxId: int) : int =
+    phgPublishContract PhgInference.Contract phgHdr phgCts ownerId clauseId predId elseId clauseKind discharge flags auxId
+
+let phgContractOwner (phgCts: PhgCtsSoA) (idx: int) : int = phgCts.Rows.Owner.[idx].Idx
+let phgContractSite (phgCts: PhgCtsSoA) (idx: int) : int = phgCts.Rows.Clause.[idx].Idx
+let phgContractKind (phgCts: PhgCtsSoA) (idx: int) : int = phgCts.Rows.Packed.[idx].Kind
+let phgContractDischarge (phgCts: PhgCtsSoA) (idx: int) : int = phgCts.Rows.Packed.[idx].Discharge
 
 // =========================================================================
 // Vectorized PhgBitset & PhgSimdScan Primitives (64-bit word-packed, 4-wide SIMD)
