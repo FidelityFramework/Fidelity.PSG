@@ -420,8 +420,27 @@ type ProofOutcome =
     | Refuted = 2
 
 let toDiagKind (raw: int) : DiagKind =
-    if raw >= 0 && raw <= 202 then enum<DiagKind>(raw)
+    if raw >= 0 && raw <= (int DiagKind.ReactorCombineNotAssoc) then enum<DiagKind>(raw)
     else DiagKind.Unknown
+
+/// The payload of an ordered wait is a priority. An unresolved wait carries
+/// a reason instead. An unknown classification cannot certify acyclicity.
+/// @spec-rule: rule.rpc.deadlock-refused@0173, rule.rpc.unresolved-supervised@0173
+type RpcWaitClass =
+    | AcyclicStatic = 0
+    | OrderedCyclic = 1
+    | Unresolved = 2
+
+type RpcWaitReason =
+    | DynamicHandle = 0
+    | UnprovedWaitOrder = 1
+    | RequestedSupervision = 2
+
+let toRpcWaitClass (raw: int) : RpcWaitClass =
+    ensure fun r -> (int r) >= 0 && (int r) <= (int RpcWaitClass.Unresolved)
+    if raw = (int RpcWaitClass.AcyclicStatic) then RpcWaitClass.AcyclicStatic
+    elif raw = (int RpcWaitClass.OrderedCyclic) then RpcWaitClass.OrderedCyclic
+    else RpcWaitClass.Unresolved
 
 // Pure-NTU unboxed closed-set, CE specificity, parser, signature, and generic-type enums
 // (zero heap allocation, exact carrier bounds; int conversion confined to SoA array load/store boundaries)
@@ -1282,6 +1301,7 @@ prove fn_flag_bits_disjoint =
     )
 
 // Token / operator tags
+/// @spec-rule: rule.rpc.operations-supplied@0228
 type TokenKind =
     | Eof = 0
     | Ident = 1
@@ -1396,9 +1416,11 @@ type TokenKind =
     | CustomOp = 116
     | WhileBang = 117
     | Lazy = 118
+    | TellOp = 119
 
 let toTokenKind (raw: int) : TokenKind =
-    if raw >= 0 && raw <= 118 then enum<TokenKind>(raw)
+    ensure fun r -> (int r) >= 0 && (int r) <= (int TokenKind.TellOp)
+    if raw >= 0 && raw <= (int TokenKind.TellOp) then enum<TokenKind>(raw)
     else TokenKind.Eof
 
 // Type tags (pure NTU)
@@ -1589,6 +1611,17 @@ type NodeKind =
     | CeWhileBang = 135
     | SeqExpr = 136
     | SeqRange = 137
+    | DContFrame = 138
+    | DContCut = 139
+    | RpcCall = 140
+    | FuelCheck = 141
+    | ActorDef = 142
+    | ReplyToken = 143
+    | PlatformAsyncEdge = 144
+    | ReactorGraph = 145
+    | ReactorPort = 146
+    | PatProtocol = 147
+    | TimerEdge = 148
     | SigElem = 40
     | TyNamed = 41
     | TyArr = 42
@@ -1607,8 +1640,31 @@ type NodeKind =
     | PatQual = 58
 
 let toNodeKind (raw: int) : NodeKind =
-    if raw >= 1 && raw <= 137 then enum<NodeKind>(raw)
+    if raw >= 1 && raw <= (int NodeKind.TimerEdge) then enum<NodeKind>(raw)
     else NodeKind.None
+
+prove phg_actor_enum_values =
+    ensure ((int TokenKind.TellOp) > (int TokenKind.Lazy)
+        && (int NodeKind.DContFrame) > (int NodeKind.SeqRange)
+        && (int NodeKind.DContFrame) = 138
+        && (int NodeKind.DContCut) = 139
+        && (int NodeKind.RpcCall) = 140
+        && (int NodeKind.FuelCheck) = 141
+        && (int NodeKind.ActorDef) = 142
+        && (int NodeKind.ReplyToken) = 143
+        && (int NodeKind.PlatformAsyncEdge) = 144
+        && (int NodeKind.ReactorGraph) = 145
+        && (int NodeKind.ReactorPort) = 146
+        && (int NodeKind.PatProtocol) = 147
+        && (int NodeKind.TimerEdge) = 148
+        && (int NodeKind.TimerEdge) < 256
+        && (int DiagKind.RpcDeadlockCycle) = 184
+        && (int DiagKind.RpcUnresolvedWait) = 185
+        && (int DiagKind.ProsperoGenWrapUnbounded) = 187
+        && (int DiagKind.DContVcState) = 193
+        && (int DiagKind.ReplyTokenUnconsumed) = 197
+        && (int DiagKind.PatUnboundedStar) = 199
+        && (int DiagKind.ReactorCombineNotAssoc) = 202)
 
 prove phg_rfc0011_enum_values =
     ensure (int NodeKind.DeclDimension = 118
@@ -1667,6 +1723,7 @@ prove phg_rfc0006_phase2_node_kinds =
 
 // Call target kinds (stored in node.[n*8 + 4] for NK_CALL)
 /// @spec-rule: rule.atomic.supplied@0177, rule.arena.supplied@0167, rule.view.operations.supplied@0216, rule.view.disjoint.supplied@0154, rule.array.operations.supplied@0216, rule.list.operations.supplied@0208
+/// @spec-rule: rule.rpc.operations-supplied@0228, rule.dcont.supplied@0228, rule.actor.dynamic-spawn@0229, rule.incremental.prelude-supplied@0230
 type CallKind =
     | User = 0
     | CastInt = 1
@@ -1836,6 +1893,62 @@ type CallKind =
     | Dot = 172
     | RefNew = 173
     | Compare = 174
+    // Actor, continuation, supervision, protocol and reactor intrinsics.
+    | ActorSelf = 175
+    | ActorTell = 176
+    | ActorSendWithToken = 177
+    | ActorPostAndReply = 178
+    | ActorPostAndReplyWithPriority = 179
+    | ActorPostAndReplySupervised = 180
+    | ActorTryPostAndReplyOwned = 181
+    | ActorTurnStrictFuel = 182
+    | ActorSpawn = 183
+    | ActorArmTimer = 184
+    | ReplyTokenReply = 185
+    | DContFrame = 186
+    | DContSuspend = 187
+    | DContResume = 188
+    | DContCloneFrame = 189
+    | DContRegisterAbortDrop = 190
+    | DContCheckStateRange = 191
+    | ProsperoResetFrame = 192
+    | ProsperoCheckGenWrap = 193
+    | ProsperoTransferForeignHandle = 194
+    | ProsperoRetireToken = 195
+    | ProsperoDispatchControlViaMailbox = 196
+    | PlatformAsyncSubmit = 197
+    | PlatformAsyncCancel = 198
+    | PlatformAsyncOnComplete = 199
+    | PatProtocol = 200
+    | PatStep = 201
+    | PatSelectiveReceive = 202
+    | ReactorLevelize = 203
+    | ReactorPortFanOut = 204
+    | ReactorCombine = 205
+    | ReactorTieBreak = 206
+    | IncrementalWithCutoff = 207
+    // Flat-frame continuations, live actors and incremental operations.
+    | DContCreate = 208
+    | DContYieldCut = 209
+    | DContStep = 210
+    | DContClone = 211
+    | DContAbort = 212
+    | ActorRunSystem = 213
+    | ProsperoCurrentToken = 214
+    | ProsperoSuperviseFault = 215
+    | IncrementalVar = 216
+    | IncrementalSet = 217
+    | IncrementalMap1 = 218
+    | IncrementalMap2 = 219
+    | IncrementalStabilize = 220
+    | IncrementalRead = 221
+    | ActorReceive = 222
+    | ActorSpawnState = 223
+    | ActorPostAndReplyContract = 224
+    | IncrementalObserve = 225
+    | IncrementalUnobserve = 226
+    | IncrementalReturnVal = 227
+    | IncrementalBind = 228
 
 /// @spec-rule: rule.atomic.portable-ordering@0177, rule.atomic.supplied@0177
 type AtomicOrder =
@@ -1846,7 +1959,7 @@ type AtomicOrder =
     | SeqCst = 4
 
 let toCallKind (raw: int) : CallKind =
-    if raw >= 0 && raw <= 174 then enum<CallKind>(raw)
+    if raw >= 0 && raw <= (int CallKind.IncrementalBind) then enum<CallKind>(raw)
     else CallKind.User
 // RFC 0005/0007 View, Owned Array Slice, Built-in List & Arena call kinds (disjoint 101..121)
 
@@ -1890,6 +2003,34 @@ prove ck_simd_promise_disjoint =
         && (int CallKind.SimdBarrettMac4) = 133
         && (int CallKind.SimdBarrettMulVec4) = 134
         && (int CallKind.SimdBarrettButterflyFwd4) > (int CallKind.FnPtrOfFunction)
+        && (int CallKind.AtomicLoad) > (int CallKind.Id)
+        && (int CallKind.ActorSelf) > (int CallKind.Compare)
+        && (int CallKind.ActorSelf) = 175
+        && (int CallKind.ActorSpawn) = 183
+        && (int CallKind.PatProtocol) = 200
+        && (int CallKind.IncrementalWithCutoff) = 207
+        && (int CallKind.DContCreate) = 208
+        && (int CallKind.DContYieldCut) = 209
+        && (int CallKind.DContStep) = 210
+        && (int CallKind.DContClone) = 211
+        && (int CallKind.DContAbort) = 212
+        && (int CallKind.ActorRunSystem) = 213
+        && (int CallKind.ProsperoCurrentToken) = 214
+        && (int CallKind.ProsperoSuperviseFault) = 215
+        && (int CallKind.IncrementalVar) = 216
+        && (int CallKind.IncrementalSet) = 217
+        && (int CallKind.IncrementalMap1) = 218
+        && (int CallKind.IncrementalMap2) = 219
+        && (int CallKind.IncrementalStabilize) = 220
+        && (int CallKind.IncrementalRead) = 221
+        && (int CallKind.ActorReceive) = 222
+        && (int CallKind.ActorSpawnState) = 223
+        && (int CallKind.ActorPostAndReplyContract) = 224
+        && (int CallKind.IncrementalObserve) = 225
+        && (int CallKind.IncrementalUnobserve) = 226
+        && (int CallKind.IncrementalReturnVal) = 227
+        && (int CallKind.IncrementalBind) = 228
+        && (int CallKind.IncrementalBind) < 256
     )
 
 let isFloatTy (t: int) : bool =

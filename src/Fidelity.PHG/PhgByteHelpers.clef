@@ -35,6 +35,11 @@ let tokEqLit (src: int array) (tok: TokenSoA) (ti: int) (lit: string) : bool =
     let l = tok.Len.[ti].Pos
     bytesEqLit src s l lit
 
+/// True iff token `ti` is the infix send operator `<!`.
+let tokIsTellOp (tok: TokenSoA) (ti: int) : bool =
+    ensure fun r -> (ti >= 0 && ti < tok.Kind.Length) || r = false
+    if ti < 0 || ti >= tok.Kind.Length then false else tok.Kind.[ti] = TokenKind.TellOp
+
 let pushStk (stk: int array) (st: int array) (v: int) : unit =
     let top = st.[stSlotIdx StateSlot.StkTop]
     stk.[top] <- v

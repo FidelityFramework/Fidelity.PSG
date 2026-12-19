@@ -1,4 +1,4 @@
-From RelationalParsing Require Import ClefArenaPlan.
+From ClefSpec.Arena Require Import ClefArenaPlan.
 From Stdlib Require Import List Arith Bool ZArith Lia.
 Import ListNotations ClefArenaPlan.
 

@@ -941,6 +941,100 @@ let phgThmInsert (phgHdr: int array) (soa: PhgTheoremSoA) (thmId: int) (premiseF
             if isNew then phgHdr.[(phgHdrSlot PhgHdrSlot.ThmCnt)] <- phgHdr.[(phgHdrSlot PhgHdrSlot.ThmCnt)] + 1
         else ()
 
+/// Preserve the pristine behavior before lowering splits it at an RPC cut.
+/// @spec-rule: rule.saturation.unbounded@0239
+let liveBodyAdd (sym: SymStore) (nameTok: int) (declNode: int) (pristine: int) : int =
+    ensure fun r -> r >= -1
+    let slot = symSlot SymRegion.LiveBodyCnt
+    let n = sym.Raw.[slot]
+    let old = sym.Actors.Bodies
+    if n = old.NameTok.Length && n > 0 && n <= 9223372036854775807 / (2 * 3 * 8) then
+        let capacity = 2 * n
+        let words = 3 * capacity
+        if words > 0 then
+            let data : int array = Array.zeroCreate words
+            if capacity > 0 && 3 * capacity <= data.Length then
+                let next = symLiveBodies data 0 capacity
+                for i = 0 to n - 1 do
+                    next.NameTok.[i] <- old.NameTok.[i]
+                    next.DeclNode.[i] <- old.DeclNode.[i]
+                    next.Pristine.[i] <- old.Pristine.[i]
+                sym.Actors.Bodies <- next
+    let rows = sym.Actors.Bodies
+    if n < 0 || n >= rows.NameTok.Length then -1
+    else
+        rows.NameTok.[n] <- nameTok
+        rows.DeclNode.[n] <- declNode
+        rows.Pristine.[n] <- pristine
+        sym.Raw.[slot] <- n + 1
+        n
+
+/// Reset the logical extent. Readers cannot observe old rows after a reset.
+let rpcWaitReset (sym: SymStore) : unit =
+    prove (0 <= symSlot SymRegion.RpcWaitCnt && symSlot SymRegion.RpcWaitCnt < SYM_CAP)
+    sym.Raw.[symSlot SymRegion.RpcWaitCnt] <- 0
+
+let rpcWaitTotal (sym: SymStore) : int =
+    ensure fun r -> r >= 0
+    let n = sym.Raw.[symSlot SymRegion.RpcWaitCnt]
+    if n > 0 then n else 0
+
+let rpcWaitCnt (sym: SymStore) : int =
+    ensure fun r -> 0 <= r && r <= sym.Actors.Waits.CallNode.Length
+    let n = rpcWaitTotal sym
+    if n <= sym.Actors.Waits.CallNode.Length then n else 0
+
+/// Grow before publishing a row. Never drop a wait or its source anchor
+/// when the program exceeds the initial symbol-store reservation.
+/// @spec-rule: rule.saturation.unbounded@0239, rule.rpc.unresolved-supervised@0173
+let rpcWaitAdd (sym: SymStore) (callNode: int) (cls: RpcWaitClass) (payload: int) (anchorTok: int) : int =
+    ensure fun r -> r >= -1
+    let slot = symSlot SymRegion.RpcWaitCnt
+    let n = sym.Raw.[slot]
+    let old = sym.Actors.Waits
+    if n = old.CallNode.Length && n > 0 && n <= 9223372036854775807 / (2 * 4 * 8) then
+        let capacity = 2 * n
+        let words = 4 * capacity
+        if words > 0 then
+            let data : int array = Array.zeroCreate words
+            if capacity > 0 && 4 * capacity <= data.Length then
+                let next = symRpcWaits data 0 capacity
+                for i = 0 to n - 1 do
+                    next.CallNode.[i] <- old.CallNode.[i]
+                    next.Class.[i] <- old.Class.[i]
+                    next.Payload.[i] <- old.Payload.[i]
+                    next.Anchor.[i] <- old.Anchor.[i]
+                sym.Actors.Waits <- next
+    let rows = sym.Actors.Waits
+    if n < 0 || n >= rows.CallNode.Length then -1
+    else
+        rows.CallNode.[n] <- callNode
+        rows.Class.[n] <- int cls
+        rows.Payload.[n] <- payload
+        rows.Anchor.[n] <- anchorTok
+        sym.Raw.[slot] <- n + 1
+        n
+
+let rpcWaitClassAt (sym: SymStore) (row: int) : RpcWaitClass =
+    if row < 0 || row >= rpcWaitCnt sym then RpcWaitClass.Unresolved
+    else toRpcWaitClass sym.Actors.Waits.Class.[row]
+
+/// Never interpret a priority as a supervision request after a bad class tag.
+let rpcWaitPayloadAt (sym: SymStore) (row: int) : int =
+    if row < 0 || row >= rpcWaitCnt sym then int RpcWaitReason.UnprovedWaitOrder
+    else
+        let cls = sym.Actors.Waits.Class.[row]
+        if cls <> int (toRpcWaitClass cls) then int RpcWaitReason.UnprovedWaitOrder
+        else sym.Actors.Waits.Payload.[row]
+
+let rpcWaitAnchorAt (sym: SymStore) (row: int) : int =
+    if row < 0 || row >= rpcWaitCnt sym then -1 else sym.Actors.Waits.Anchor.[row]
+
+let rpcWaitDemote (sym: SymStore) (row: int) (reason: RpcWaitReason) : unit =
+    if row >= 0 && row < rpcWaitCnt sym then
+        sym.Actors.Waits.Class.[row] <- int RpcWaitClass.Unresolved
+        sym.Actors.Waits.Payload.[row] <- int reason
+
 /// Stamp a T4 lowering-preservation flag (`PHG_T4_NO_FASTMATH` or `PHG_T4_BRANCHLESS`) onto the settled PHG header.
 /// @spec-rule: rule.exact-accumulation.no-unproved-reassociation@0226, rule.arithmetic.not-fused@0108
 let phgSetT4Flag (phgHdr: int array) (flag: int) : unit =

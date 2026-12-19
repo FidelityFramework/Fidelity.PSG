@@ -1110,8 +1110,47 @@ type PhgEffectProjection =
       mutable GlobalCount: int
       mutable Closed: bool }
 
+/// @spec-rule: rule.struct-of-arrays.columnar-record@0154, rule.view.disjoint.supplied@0154
+type SymLiveBodies : struct(alignment = CacheLine) =
+    { NameTok: View<int>
+      DeclNode: View<int>
+      Pristine: View<int> }
+    invariant (DeclNode.Length = NameTok.Length && Pristine.Length = NameTok.Length
+        && View.disjoint NameTok DeclNode && View.disjoint NameTok Pristine && View.disjoint DeclNode Pristine)
+
+type SymRpcWaits : struct(alignment = CacheLine) =
+    { CallNode: View<int>
+      Class: View<int>
+      Payload: View<int>
+      Anchor: View<int> }
+    invariant (Class.Length = CallNode.Length && Payload.Length = CallNode.Length && Anchor.Length = CallNode.Length
+        && View.disjoint CallNode Class && View.disjoint CallNode Payload && View.disjoint CallNode Anchor
+        && View.disjoint Class Payload && View.disjoint Class Anchor && View.disjoint Payload Anchor)
+
+/// Only the builder replaces these columns. The dense row identities survive growth.
+/// @spec-rule: rule.saturation.unbounded@0239, rule.saturation.revision@0239
+type SymActorStore =
+    { mutable Bodies: SymLiveBodies
+      mutable Waits: SymRpcWaits }
+
+let symLiveBodies (data: int array) (b: int) (n: int) : SymLiveBodies =
+    require (b >= 0 && n > 0 && b + 3 * n <= data.Length)
+    ensure fun r -> r.NameTok.Length = n
+    { NameTok = View.slice b (b + n - 1) data
+      DeclNode = View.slice (b + n) (b + 2 * n - 1) data
+      Pristine = View.slice (b + 2 * n) (b + 3 * n - 1) data }
+
+let symRpcWaits (data: int array) (b: int) (n: int) : SymRpcWaits =
+    require (b >= 0 && n > 0 && b + 4 * n <= data.Length)
+    ensure fun r -> r.CallNode.Length = n
+    { CallNode = View.slice b (b + n - 1) data
+      Class = View.slice (b + n) (b + 2 * n - 1) data
+      Payload = View.slice (b + 2 * n) (b + 3 * n - 1) data
+      Anchor = View.slice (b + 3 * n) (b + 4 * n - 1) data }
+
 type SymStore : struct =
     { Raw: int array
+      Actors: SymActorStore
       Core: SymCoreSoA
       Ext: SymExtSoA
       Cs: SymCsSoA
@@ -1126,6 +1165,8 @@ let symStoreCreate (cap: int) : SymStore =
     let n = if cap >= SYM_CAP then cap else SYM_CAP
     let raw : int array = Array.zeroCreate n
     { Raw = raw
+      Actors = { Bodies = symLiveBodies raw (symSlot SymRegion.LiveBodyBase) SYM_LIVE_CAP
+                 Waits = symRpcWaits raw (symSlot SymRegion.RpcWaitBase) SYM_RPC_WAIT_CAP }
       Journal = phgNewJournal ()
       Writes = { Current = phgParamEffectsCreate (); Summary = phgFunctionEffects 0; GlobalRoots = Array.zeroCreate 0; GlobalCount = -1; Closed = false }
       PurityRequests = { Count = Array.zeroCreate 1; Block = Array.create 1 { Words = Array.zeroCreate 64 } }

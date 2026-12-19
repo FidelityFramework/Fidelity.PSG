@@ -1,5 +1,9 @@
 module Fidelity.PHG.Tests
 open Fidelity.PHG.PhgTypes
+open Fidelity.PHG.PhgCompilerSlots
+open Fidelity.PHG.PhgSoaLayout
+open Fidelity.PHG.PhgByteHelpers
+open Fidelity.PHG.PhgPhysicalStores
 open Fidelity.PHG.PhgScopeDelta
 open Fidelity.Data.Json
 
@@ -47,11 +51,66 @@ let writeEndpoints () : bool =
     && rejectsBytes mutable [ 1; 1; 0; 0; 0; 57 ] badName && rejectsBytes mutable [ 1; 1; 0; 0; 0; 321 ] badBytes
     && rejectsBytes mutable [ 0; 255; 255; 255; 255; 255; 255; 255; 255 ] badNumber
 
+/// @spec-test: rule.rpc.operations-supplied@0228, rule.dcont.supplied@0228, rule.incremental.prelude-supplied@0230
+let actorTags () : bool =
+    let tok = tokenSoaCreate 2
+    tok.Kind.[0] <- toTokenKind 104
+    tok.Kind.[1] <- toTokenKind 119
+    let mutable valid = true
+    for i = 138 to 148 do
+        if int (toNodeKind i) <> i then valid <- false
+    for i = 175 to 228 do
+        if int (toCallKind i) <> i then valid <- false
+    valid && tok.Kind.[0] = TokenKind.Pow && tokIsTellOp tok 1
+    && not (tokIsTellOp tok 0) && not (tokIsTellOp tok (-1)) && not (tokIsTellOp tok 2)
+    && toNodeKind 125 = NodeKind.PatRec && toNodeKind 138 = NodeKind.DContFrame
+    && toCallKind 130 = CallKind.SimdBarrettButterflyFwd4 && toCallKind 175 = CallKind.ActorSelf
+    && toCallKind 228 = CallKind.IncrementalBind && toDiagKind 202 = DiagKind.ReactorCombineNotAssoc
+    && toTokenKind 120 = TokenKind.Eof && toNodeKind 149 = NodeKind.None
+    && toCallKind 229 = CallKind.User && toDiagKind 203 = DiagKind.Unknown
+
+/// @spec-test: rule.saturation.unbounded@0239, rule.rpc.unresolved-supervised@0173
+let actorTables () : bool =
+    let sym = symStoreCreate 0
+    let lastPattern = symSlot SymRegion.ActivePatBase + 256 * 8 - 1
+    sym.Raw.[lastPattern] <- 737
+    sym.Raw.[symSlot SymRegion.LiveFlag] <- 2
+    let mutable valid = true
+    for i = 0 to SYM_LIVE_CAP do
+        if liveBodyAdd sym i (i + 1) (i + 2) <> i then valid <- false
+    for i = 0 to SYM_RPC_WAIT_CAP * 2 do
+        if rpcWaitAdd sym i RpcWaitClass.OrderedCyclic (i + 2) (i + 3) <> i then valid <- false
+    for i = 0 to SYM_LIVE_CAP do
+        let bodies = sym.Actors.Bodies
+        if bodies.NameTok.[i] <> i || bodies.DeclNode.[i] <> i + 1 || bodies.Pristine.[i] <> i + 2 then valid <- false
+    for i = 0 to SYM_RPC_WAIT_CAP * 2 do
+        if sym.Actors.Waits.CallNode.[i] <> i || rpcWaitClassAt sym i <> RpcWaitClass.OrderedCyclic
+           || rpcWaitPayloadAt sym i <> i + 2 || rpcWaitAnchorAt sym i <> i + 3 then valid <- false
+    if rpcWaitTotal sym <> SYM_RPC_WAIT_CAP * 2 + 1 || rpcWaitCnt sym <> rpcWaitTotal sym then valid <- false
+    rpcWaitDemote sym 1 RpcWaitReason.DynamicHandle
+    if rpcWaitClassAt sym 1 <> RpcWaitClass.Unresolved || rpcWaitPayloadAt sym 1 <> int RpcWaitReason.DynamicHandle
+       || rpcWaitAnchorAt sym 1 <> 4 || rpcWaitClassAt sym 2 <> RpcWaitClass.OrderedCyclic then valid <- false
+    // A corrupted tag with priority 2 must never imply requested supervision.
+    sym.Actors.Waits.Class.[0] <- 99
+    if rpcWaitClassAt sym 0 <> RpcWaitClass.Unresolved || rpcWaitPayloadAt sym 0 <> int RpcWaitReason.UnprovedWaitOrder then valid <- false
+    rpcWaitReset sym
+    rpcWaitDemote sym 0 RpcWaitReason.RequestedSupervision
+    valid && sym.Raw.[lastPattern] = 737 && sym.Raw.[symSlot SymRegion.LiveFlag] = 2
+    && rpcWaitCnt sym = 0 && rpcWaitAnchorAt sym 0 = -1 && sym.Actors.Waits.Class.[0] = 99
+    && rpcWaitClassAt sym (-1) = RpcWaitClass.Unresolved && rpcWaitClassAt sym 0 = RpcWaitClass.Unresolved
+    && rpcWaitAdd sym 8 RpcWaitClass.AcyclicStatic 0 11 = 0 && rpcWaitAnchorAt sym 0 = 11
+
 [<EntryPoint>]
 let main (_argv: string array) : int =
     if not (writeEndpoints ()) then
         Console.ewriteln "Write endpoint contract failed"
         1
+    elif not (actorTags ()) then
+        Console.ewriteln "Actor tag contract failed"
+        2
+    elif not (actorTables ()) then
+        Console.ewriteln "Actor table contract failed"
+        3
     else
         Console.writeln "PHG contracts passed"
         0

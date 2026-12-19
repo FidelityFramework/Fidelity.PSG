@@ -143,6 +143,13 @@ type SymRegion =
     | FnMemConstrBase = 860160
     | ActivePatCnt = 876544
     | ActivePatBase = 876548
+    // Initial column storage. Counts and the live-program flag stay in
+    // place when the builder grows the corresponding columns.
+    | LiveBodyBase = 878600
+    | LiveBodyCnt = 878816
+    | LiveFlag = 878817
+    | RpcWaitBase = 878824
+    | RpcWaitCnt = 882920
 
 let symSlot (r: SymRegion) : int =
     require (int r >= 0 && int r < SYM_CAP)
@@ -162,6 +169,8 @@ let literal OPEN_MOD_CAP = 32
 let literal OPEN_SNAP_CAP = 1024
 let literal OPEN_SNAP_POOL_CAP = 16384
 let literal SYM_CE_EXTENDS_CAP = 512
+let literal SYM_LIVE_CAP = 72
+let literal SYM_RPC_WAIT_CAP = 1024
 
 prove sym_enum_mod_hash_regions_disjoint =
     ensure ((int SymRegion.PhgRootIdBase) + 32768 < (int SymRegion.HashEnumBase)
@@ -182,7 +191,12 @@ prove sym_enum_mod_hash_regions_disjoint =
             && (int SymRegion.DuCaseFldBase) + 2560 * 6 <= (int SymRegion.FnMemConstrBase)
             && (int SymRegion.FnMemConstrBase) + SYM_FN_CAP <= (int SymRegion.ActivePatCnt)
             && (int SymRegion.ActivePatCnt) + 4 <= (int SymRegion.ActivePatBase)
-            && (int SymRegion.ActivePatBase) + 256 * 8 < SYM_CAP)
+            && (int SymRegion.ActivePatBase) + 256 * 8 <= (int SymRegion.LiveBodyBase)
+            && (int SymRegion.LiveBodyBase) + SYM_LIVE_CAP * 3 <= (int SymRegion.LiveBodyCnt)
+            && (int SymRegion.LiveBodyCnt) < (int SymRegion.LiveFlag)
+            && (int SymRegion.LiveFlag) < (int SymRegion.RpcWaitBase)
+            && (int SymRegion.RpcWaitBase) + SYM_RPC_WAIT_CAP * 4 <= (int SymRegion.RpcWaitCnt)
+            && (int SymRegion.RpcWaitCnt) < SYM_CAP)
 // Structured diagnostics table inside `sym` (stride 4: off, len, codeId, aux; cap 256 -> 340000..341023)
 let literal SYM_DIAG_CAP = 256
 // Units-of-Measure & Dimension Vector tables inside `sym`
