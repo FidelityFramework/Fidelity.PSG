@@ -398,6 +398,8 @@ type DiagKind =
     | ModuleNotInScope = 216
     | ValueNotInScope = 217
     | ReservedKeyword = 218
+    | ModuleAssignmentType = 219
+    | ModuleAssignmentImmutable = 220
 
 /// A described write import carries identity only. The selected backend
 /// owns the calling convention and the realization of console operations.
@@ -436,7 +438,7 @@ type ProofOutcome =
     | Refuted = 2
 
 let toDiagKind (raw: int) : DiagKind =
-    if raw >= 0 && raw <= (int DiagKind.ReservedKeyword) then enum<DiagKind>(raw)
+    if raw >= 0 && raw <= (int DiagKind.ModuleAssignmentImmutable) then enum<DiagKind>(raw)
     else DiagKind.Unknown
 
 /// The payload of an ordered wait is a priority. An unresolved wait carries
@@ -928,6 +930,7 @@ type FnFlag =
     | PrefixOp = 72057594037927936
     | OpMember = 144115188075855872
     | TupleParamMember = 288230376151711744
+    | ModuleMutable = 576460752303423488
 
 /// Extract 4-bit `AbiRetKind` (`bits 8..11`) from `FnFlag` word (disjoint from `GradeZero..JsGlobal` at bits `12..15`).
 let externRetAbiOf (flags: int) : int = (flags >>> 8) &&& 15
