@@ -2452,6 +2452,7 @@ let literal PROOF_CAPACITY_UNSETTLED = 14
 let literal PROOF_DIVISOR_UNSETTLED = 15
 let literal PROOF_SHIFT_UNSETTLED = 16
 let literal PROOF_LENGTH_UNSETTLED = 17
+let literal PROOF_MATCH_UNSETTLED = 18
 
 let toContractKind (raw: int) : ContractKind =
     if raw >= 0 && raw <= 12 then enum<ContractKind>(raw) else ContractKind.Prove
