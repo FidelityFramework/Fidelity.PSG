@@ -7,6 +7,37 @@ open Fidelity.PHG.PhgByteHelpers
 // =========================================================================
 // Physical Symbol/Type/Layout Lookup, NTU Storage Carrier & Node Codata
 // =========================================================================
+/// Shared by the ABI checker and native lowering to resolve the same declaration.
+/// @spec-rule: rule.width-inference.boundary-coverage@0170
+let externCSymEq (fiA: int) (fiB: int) (src: int array) (tok: TokenSoA) (sym: SymStore) : bool =
+    let _sFn = sym.Core.Fn
+    if fiA < 0 || fiB < 0 || fiA >= _sFn.Aux.Length || fiB >= _sFn.Aux.Length then false
+    else
+        let tA = _sFn.Aux.[fiA]
+        let tB = _sFn.Aux.[fiB]
+        if tA < 0 || tB < 0 then false
+        else
+            let offA = tokStart tok tA + 1
+            let lenA = tokLen tok tA - 2
+            let offB = tokStart tok tB + 1
+            let lenB = tokLen tok tB - 2
+            lenA >= 0 && lenA = lenB && bytesEq src offA lenA src offB lenB
+
+let findCanonicalExternFi (fi: int) (src: int array) (tok: TokenSoA) (sym: SymStore) : int =
+    require (fi >= 0)
+    ensure fun r -> r >= 0 && r <= fi
+    let _sFn = sym.Core.Fn
+    let mutable found = fi
+    let mutable j = 0
+    while j < fi && j < _sFn.Flags.Length && found = fi do
+        invariant (j >= 0 && j <= fi && found >= 0 && found <= fi)
+        decreases (fi - j)
+        let fl = _sFn.Flags.[j]
+        if hasFnFlag fl FnFlag.Extern && not (hasFnFlag fl FnFlag.Unreachable) && not (hasFnFlag fl FnFlag.Erased) && externCSymEq j fi src tok sym then
+            found <- j
+        j <- j + 1
+    found
+
 let hasRecFlag (sym: SymStore) (ri: int) (flag: RecFlag) : bool =
     ri >= 0 && ri < SYM_REC_FLAGS_CAP && (sym.Raw.[(symSlot SymRegion.RecFlagsBase) + ri] &&& (int flag)) <> 0
 

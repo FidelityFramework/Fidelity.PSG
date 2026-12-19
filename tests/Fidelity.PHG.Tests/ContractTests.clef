@@ -74,7 +74,10 @@ let actorTags () : bool =
     && toDiagKind 209 = DiagKind.MeasureNotInScope
     && toDiagKind 210 = DiagKind.ScaleCycleNeedsDimension
     && toDiagKind 211 = DiagKind.UncoveredUnionCase && toDiagKind 212 = DiagKind.UncoveredEnumCase
-    && toCallKind 229 = CallKind.User && toDiagKind 213 = DiagKind.Unknown
+    && toDiagKind 213 = DiagKind.AbiRangeOverflow && toDiagKind 214 = DiagKind.AbiRangeUnbounded
+    && toObligationKind 13 = ObligationKind.AbiArgument && toObligationKind 14 = ObligationKind.None
+    && paramAbiTag (setParamAbiTag 271 6) = 6 && setParamAbiTag 511 0 = 271
+    && toCallKind 229 = CallKind.User && toDiagKind 215 = DiagKind.Unknown
 
 /// @spec-test: rule.saturation.unbounded@0239, rule.rpc.unresolved-supervised@0173
 let actorTables () : bool =

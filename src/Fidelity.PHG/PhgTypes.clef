@@ -392,6 +392,8 @@ type DiagKind =
     | ScaleCycleNeedsDimension = 210
     | UncoveredUnionCase = 211
     | UncoveredEnumCase = 212
+    | AbiRangeOverflow = 213
+    | AbiRangeUnbounded = 214
 
 /// A described write import carries identity only. The selected backend
 /// owns the calling convention and the realization of console operations.
@@ -430,7 +432,7 @@ type ProofOutcome =
     | Refuted = 2
 
 let toDiagKind (raw: int) : DiagKind =
-    if raw >= 0 && raw <= (int DiagKind.UncoveredEnumCase) then enum<DiagKind>(raw)
+    if raw >= 0 && raw <= (int DiagKind.AbiRangeUnbounded) then enum<DiagKind>(raw)
     else DiagKind.Unknown
 
 /// The payload of an ordered wait is a priority. An unresolved wait carries
@@ -1099,6 +1101,18 @@ let hasParamAttr (flags: int) (f: ParamAttrFlag) : bool =
 
 let setParamAttr (flags: int) (f: ParamAttrFlag) : int =
     flags ||| int f
+
+/// AbiArgument.Aux stores a carrier in the low nibble. Lo and Hi may each
+/// be absent. A missing endpoint has no numeric meaning, including zero.
+let literal ABI_HAS_LO = 512
+let literal ABI_HAS_HI = 1024
+
+/// Parameter metadata reserves bits 4 through 7 for the ABI carrier.
+let paramAbiTag (flags: int) : int =
+    (flags >>> 4) &&& 15
+
+let setParamAbiTag (flags: int) (tag: int) : int =
+    (flags &&& (~~~240)) ||| ((tag &&& 15) <<< 4)
 
 let stSlotIdx (slot: StateSlot) : int =
     require (int slot >= 0 && int slot < 64)
@@ -2583,6 +2597,7 @@ type ObligationKind =
     | BitsDomain = 10
     | ArenaCapacity = 11
     | EnumConstant = 12
+    | AbiArgument = 13
 
 /// @spec-rule: rule.standing.exactly-one@0009, rule.standing.pending-during-design@0009
 type ObligationStatus =
@@ -2653,7 +2668,7 @@ let toFallbackReason (raw: int) : DispatchFallbackReason =
     if raw >= 0 && raw <= 8 then enum<DispatchFallbackReason>(raw) else DispatchFallbackReason.None
 
 let toObligationKind (raw: int) : ObligationKind =
-    if raw >= 1 && raw <= int ObligationKind.EnumConstant then enum<ObligationKind>(raw) else ObligationKind.None
+    if raw >= 1 && raw <= int ObligationKind.AbiArgument then enum<ObligationKind>(raw) else ObligationKind.None
 
 let toObligationStatus (raw: int) : ObligationStatus =
     if raw >= 0 && raw <= 3 then enum<ObligationStatus>(raw) else ObligationStatus.Pending
