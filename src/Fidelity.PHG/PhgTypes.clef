@@ -387,6 +387,11 @@ type DiagKind =
     | EnumConstantValue = 205
     | EnumConstantUndefined = 206
     | InvalidEntryPoint = 207
+    | CyclicMeasureAbbreviation = 208
+    | MeasureNotInScope = 209
+    | ScaleCycleNeedsDimension = 210
+    | UncoveredUnionCase = 211
+    | UncoveredEnumCase = 212
 
 /// A described write import carries identity only. The selected backend
 /// owns the calling convention and the realization of console operations.
@@ -425,7 +430,7 @@ type ProofOutcome =
     | Refuted = 2
 
 let toDiagKind (raw: int) : DiagKind =
-    if raw >= 0 && raw <= (int DiagKind.InvalidEntryPoint) then enum<DiagKind>(raw)
+    if raw >= 0 && raw <= (int DiagKind.UncoveredEnumCase) then enum<DiagKind>(raw)
     else DiagKind.Unknown
 
 /// The payload of an ordered wait is a priority. An unresolved wait carries

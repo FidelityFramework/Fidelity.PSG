@@ -70,7 +70,11 @@ let actorTags () : bool =
     && toDiagKind 204 = DiagKind.EnumConstantTwice && toDiagKind 205 = DiagKind.EnumConstantValue
     && toDiagKind 206 = DiagKind.EnumConstantUndefined
     && toDiagKind 207 = DiagKind.InvalidEntryPoint
-    && toCallKind 229 = CallKind.User && toDiagKind 208 = DiagKind.Unknown
+    && toDiagKind 208 = DiagKind.CyclicMeasureAbbreviation
+    && toDiagKind 209 = DiagKind.MeasureNotInScope
+    && toDiagKind 210 = DiagKind.ScaleCycleNeedsDimension
+    && toDiagKind 211 = DiagKind.UncoveredUnionCase && toDiagKind 212 = DiagKind.UncoveredEnumCase
+    && toCallKind 229 = CallKind.User && toDiagKind 213 = DiagKind.Unknown
 
 /// @spec-test: rule.saturation.unbounded@0239, rule.rpc.unresolved-supervised@0173
 let actorTables () : bool =

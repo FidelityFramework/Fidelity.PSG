@@ -1440,9 +1440,11 @@ type AstSoA : struct(alignment = CacheLine) =
       // One-based proof links from constant arithmetic to its case and
       // from a successfully computed case to the declaring enumeration.
       EnumProof: View<int>
+      // Type whose full set of constructor payloads is covered by the unguarded arms.
+      DuCoverage: View<int>
       BoundsConflict: View<bool>
       Definition: View<NodeIndex> }
-    invariant (F1.Length = Kind.Length && F2.Length = Kind.Length && F3.Length = Kind.Length && F4.Length = Kind.Length && F5.Length = Kind.Length && Ty.Length = Kind.Length && Aux.Length = Kind.Length && Owner.Length = Kind.Length && Target.Length = Kind.Length && FirstUse.Length = Kind.Length && NextUse.Length = Kind.Length && FirstCaller.Length = Kind.Length && NextCaller.Length = Kind.Length && Erased.Length = Kind.Length && Escapes.Length = Kind.Length && Pure.Length = Kind.Length && DirectCalls.Length = Kind.Length && Definition.Length = Kind.Length && Extent.Length = Kind.Length && EnumProof.Length = Kind.Length && BoundsConflict.Length = Kind.Length && Control.Length = Kind.Length && FirstWrite.Length = Kind.Length && NextWrite.Length = Kind.Length && LoopOwner.Length = Kind.Length && WriteStart.Length = Kind.Length && WriteSites.Length = Kind.Length && WriteCount.Length = Kind.Length && GuardTerms.Length = Kind.Length && Arithmetic.Length = Kind.Length + 1 && BlockBindings.Length = Kind.Length && StorageEffects.Length = Kind.Length && ValueArgs.Length = Kind.Length)
+    invariant (F1.Length = Kind.Length && F2.Length = Kind.Length && F3.Length = Kind.Length && F4.Length = Kind.Length && F5.Length = Kind.Length && Ty.Length = Kind.Length && Aux.Length = Kind.Length && Owner.Length = Kind.Length && Target.Length = Kind.Length && FirstUse.Length = Kind.Length && NextUse.Length = Kind.Length && FirstCaller.Length = Kind.Length && NextCaller.Length = Kind.Length && Erased.Length = Kind.Length && Escapes.Length = Kind.Length && Pure.Length = Kind.Length && DirectCalls.Length = Kind.Length && Definition.Length = Kind.Length && Extent.Length = Kind.Length && EnumProof.Length = Kind.Length && DuCoverage.Length = Kind.Length && BoundsConflict.Length = Kind.Length && Control.Length = Kind.Length && FirstWrite.Length = Kind.Length && NextWrite.Length = Kind.Length && LoopOwner.Length = Kind.Length && WriteStart.Length = Kind.Length && WriteSites.Length = Kind.Length && WriteCount.Length = Kind.Length && GuardTerms.Length = Kind.Length && Arithmetic.Length = Kind.Length + 1 && BlockBindings.Length = Kind.Length && StorageEffects.Length = Kind.Length && ValueArgs.Length = Kind.Length)
 
 let astSoaCreate (cap: int) : AstSoA =
     let n = if cap > 0 then cap else 1
@@ -1464,6 +1466,7 @@ let astSoaCreate (cap: int) : AstSoA =
       DirectCalls = Arena.alloc a n
       Control = Arena.alloc a n; FirstWrite = Arena.alloc a n; NextWrite = Arena.alloc a n; BoundsConflict = Arena.alloc a n
       EnumProof = Arena.alloc a n
+      DuCoverage = Arena.alloc a n
       LoopOwner = Arena.alloc a n; WriteStart = Arena.alloc a n; WriteSites = Arena.alloc a n
       Arithmetic = Arena.alloc a (n + 1)
       WriteCount = Arena.alloc a n; GuardTerms = Arena.alloc a n; BlockBindings = Arena.alloc a n; StorageEffects = Arena.alloc a n; ValueArgs = Arena.alloc a n
