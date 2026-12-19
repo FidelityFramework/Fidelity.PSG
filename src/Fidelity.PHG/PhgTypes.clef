@@ -1960,6 +1960,16 @@ type AtomicOrder =
     | AcquireRelease = 3
     | SeqCst = 4
 
+/// Operand carrying the required nonnegative element count. Fallible
+/// allocations have their own result and do not impose this obligation.
+/// @spec-rule: rule.arena.alloc-capacity-required@0223, rule.array.operations.supplied@0216
+let allocationCountOperand (ck: int) : int =
+    ensure fun r -> r >= -1 && r <= 1
+    if ck = int CallKind.ArrZero || ck = int CallKind.ArrCreate || ck = int CallKind.ArrInit then 0
+    elif ck = int CallKind.ArenaAlloc || ck = int CallKind.ArenaAllocFill ||
+         ck = int CallKind.ArenaAllocInit || ck = int CallKind.ArenaAllocAligned then 1
+    else -1
+
 let toCallKind (raw: int) : CallKind =
     if raw >= 0 && raw <= (int CallKind.IncrementalBind) then enum<CallKind>(raw)
     else CallKind.User
@@ -2527,6 +2537,7 @@ type ObligationKind =
     | BitwiseBounds = 6
     | RealRange = 7
     | ContractCheck = 8
+    | AxisShape = 9
 
 /// @spec-rule: rule.standing.exactly-one@0009, rule.standing.pending-during-design@0009
 type ObligationStatus =
@@ -2597,7 +2608,7 @@ let toFallbackReason (raw: int) : DispatchFallbackReason =
     if raw >= 0 && raw <= 8 then enum<DispatchFallbackReason>(raw) else DispatchFallbackReason.None
 
 let toObligationKind (raw: int) : ObligationKind =
-    if raw >= 1 && raw <= 8 then enum<ObligationKind>(raw) else ObligationKind.None
+    if raw >= 1 && raw <= int ObligationKind.AxisShape then enum<ObligationKind>(raw) else ObligationKind.None
 
 let toObligationStatus (raw: int) : ObligationStatus =
     if raw >= 0 && raw <= 3 then enum<ObligationStatus>(raw) else ObligationStatus.Pending

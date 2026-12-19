@@ -287,10 +287,10 @@ let phgBitsetCollectSet (bits: int array) (wordCount: int) (maxNodes: int) (outI
     require (wordCount >= 0 && maxNodes >= 0)
     let mutable cnt = 0
     let mutable w = 0
-    while w + 4 <= wordCount && w + 4 <= bits.Length do
+    while w >= 0 && w <= wordCount - 4 && w <= bits.Length - 4 do
         if Simd.anyNonZero4 bits w <> 0 then
             let mutable lane = 0
-            while lane < 4 do
+            while lane < 4 && w + lane >= 0 && w + lane < bits.Length do
                 let mutable v = bits.[w + lane]
                 let baseIdx = (w + lane) * 64
                 while v <> 0 do
@@ -302,7 +302,7 @@ let phgBitsetCollectSet (bits: int array) (wordCount: int) (maxNodes: int) (outI
                     v <- v &&& (v - 1)
                 lane <- lane + 1
         w <- w + 4
-    while w < wordCount && w < bits.Length do
+    while w >= 0 && w < wordCount && w < bits.Length do
         let mutable v = bits.[w]
         let baseIdx = w * 64
         while v <> 0 do

@@ -44,8 +44,11 @@ type SymRecSoA : struct(alignment = CacheLine) =
       FldStart: View<int>
       FldCnt: View<int>
       DeclNode: View<int>
-      OwnerMod: View<int> }
-    invariant (NameLen.Length = NameOff.Length && FldStart.Length = NameOff.Length && FldCnt.Length = NameOff.Length && DeclNode.Length = NameOff.Length && OwnerMod.Length = NameOff.Length)
+      OwnerMod: View<int>
+      GeoKey: View<int> }
+    invariant (NameLen.Length = NameOff.Length && FldStart.Length = NameOff.Length && FldCnt.Length = NameOff.Length && DeclNode.Length = NameOff.Length && OwnerMod.Length = NameOff.Length &&
+        GeoKey.Length = NameOff.Length && View.disjoint GeoKey NameOff && View.disjoint GeoKey NameLen &&
+        View.disjoint GeoKey FldStart && View.disjoint GeoKey FldCnt && View.disjoint GeoKey DeclNode && View.disjoint GeoKey OwnerMod)
 
 type SymRecFldSoA : struct(alignment = CacheLine) =
     { NameOff: View<int>
@@ -176,11 +179,12 @@ let symRecSoaOfSym (sym: int array) : SymRecSoA =
           FldStart = View.slice (b + 2 * SYM_REC_CAP) (b + 3 * SYM_REC_CAP - 1) sym
           FldCnt   = View.slice (b + 3 * SYM_REC_CAP) (b + 4 * SYM_REC_CAP - 1) sym
           DeclNode = View.slice (b + 4 * SYM_REC_CAP) (b + 5 * SYM_REC_CAP - 1) sym
-          OwnerMod = View.slice (b + 5 * SYM_REC_CAP) (b + 6 * SYM_REC_CAP - 1) sym }
+          OwnerMod = View.slice (b + 5 * SYM_REC_CAP) (b + 6 * SYM_REC_CAP - 1) sym
+          GeoKey   = View.slice (b + 6 * SYM_REC_CAP) (b + 7 * SYM_REC_CAP - 1) sym }
     else
-        let a = Arena.create (6 * 8 + 16)
+        let a = Arena.create (7 * 8 + 16)
         { NameOff = Arena.alloc a 1; NameLen = Arena.alloc a 1; FldStart = Arena.alloc a 1
-          FldCnt = Arena.alloc a 1; DeclNode = Arena.alloc a 1; OwnerMod = Arena.alloc a 1 }
+          FldCnt = Arena.alloc a 1; DeclNode = Arena.alloc a 1; OwnerMod = Arena.alloc a 1; GeoKey = Arena.alloc a 1 }
 
 let symRecFldSoaOfSym (sym: int array) : SymRecFldSoA =
     if sym.Length >= SYM_CAP then
@@ -931,6 +935,7 @@ type PhgInference =
     | ShortcutFlow = 38
     | ShortcutVersion = 39
     | Coverage = 40
+    | FloatDivisor = 41
 
 // Low bits identify reads. Corresponding high bits identify possible writes.
 // Direct scalar writes additionally have exact binder incidence in WriteSites.

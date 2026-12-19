@@ -10,6 +10,11 @@ open Fidelity.PHG.PhgByteHelpers
 let hasRecFlag (sym: SymStore) (ri: int) (flag: RecFlag) : bool =
     ri >= 0 && ri < SYM_REC_FLAGS_CAP && (sym.Raw.[(symSlot SymRegion.RecFlagsBase) + ri] &&& (int flag)) <> 0
 
+/// Reused symbol slots can retain old keys. Only a current geometric record owns its key.
+/// @spec-rule: rule.saturation.identity@0239, rule.tensor-symmetry.requirement-established@0204
+let gfKeyAt (sym: SymStore) (ri: int) : int =
+    if hasRecFlag sym ri RecFlag.Geo && ri < sym.Core.Rec.GeoKey.Length then sym.Core.Rec.GeoKey.[ri] else 0
+
 let recInvBlk (sym: SymStore) (ri: int) : int =
     ensure fun r -> r >= -1
     if ri >= 0 && ri < SYM_REC_INV_CAP && (symSlot SymRegion.RecInvBase) + ri < sym.Raw.Length then
