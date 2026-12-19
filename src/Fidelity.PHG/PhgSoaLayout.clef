@@ -867,7 +867,7 @@ type PhgJournal : struct =
       Block: PhgTraceBlock array }
 
 let phgNewJournal () : PhgJournal =
-    { State = Array.zeroCreate 10
+    { State = Array.zeroCreate 13
       Block = mutable [ { Words = Array.zeroCreate 80 }; { Words = Array.zeroCreate 96 } ] }
 
 /// Count accepted queue insertions and removals across the revision, including
@@ -881,7 +881,12 @@ let phgDequeued (journal: PhgJournal) : unit =
     journal.State.[6] <- journal.State.[6] + 1
 
 let phgFrontierClosed (journal: PhgJournal) : bool =
-    journal.State.[7] = 0 && journal.State.[4] = journal.State.[6]
+    journal.State.[7] = 0 && journal.State.[4] = journal.State.[6] && journal.State.[10] = 0
+
+/// A match remains open after the final guard, until its exit states join.
+/// @spec-rule: rule.saturation.closure@0239, rule.saturation.incomplete@0239
+let phgDependenciesClosed (journal: PhgJournal) : bool =
+    journal.State.[11] = 0 && journal.State.[12] = 0 && journal.State.[10] = 0
 
 let literal PHG_EVENT_WORDS = 7
 
@@ -917,6 +922,12 @@ type PhgInference =
     | ReturnBranch = 29
     | CarrierOverflow = 30
     | Invalidate = 31
+    | GuardFlow = 32
+    | GuardTransfer = 33
+    | GuardSkipped = 34
+    | GuardVersion = 35
+    | GuardWrite = 36
+    | GuardPath = 37
 
 // Low bits identify reads. Corresponding high bits identify possible writes.
 // Direct scalar writes additionally have exact binder incidence in WriteSites.
@@ -1110,6 +1121,100 @@ type PhgEffectProjection =
       mutable GlobalCount: int
       mutable Closed: bool }
 
+/// One control relation per arm. The match and arm both index the row.
+/// Reverse incidence from operands follows Control. Rejection continues at
+/// the next pattern, while a successful guard transfers to Selected.
+/// @spec-rule: rule.saturation.dependencies@0239, rule.premise.arm.earlier-not-selected@0033
+type PhgMatchFlow : struct =
+    { Slot: View<int>
+      MatchSite: View<int>
+      Previous: View<int>
+      Effects: View<int>
+      Incoming: View<int>
+      Arm: View<int>
+      Pattern: View<int>
+      Guard: View<int>
+      Selected: View<int>
+      Rejected: View<int>
+      FirstGuard: View<int>
+      NextGuard: View<int> }
+
+type PhgMatchIndex = { mutable Current: PhgMatchFlow }
+
+let phgMatchFlow (nodes: int) (arms: int) : PhgMatchFlow =
+    require (nodes >= 0 && arms >= 0)
+    ensure fun r -> r.Slot.Length = nodes && r.Arm.Length = arms
+    let arena = Arena.create (nodes + 11 * arms + 96)
+    { Slot = Arena.alloc arena nodes
+      MatchSite = Arena.alloc arena arms
+      Previous = Arena.alloc arena arms
+      Effects = Arena.alloc arena arms
+      Incoming = Arena.alloc arena arms
+      Arm = Arena.alloc arena arms
+      Pattern = Arena.alloc arena arms
+      Guard = Arena.alloc arena arms
+      Selected = Arena.alloc arena arms
+      Rejected = Arena.alloc arena arms
+      FirstGuard = Arena.alloc arena arms
+      NextGuard = Arena.alloc arena arms }
+
+/// The guard defines a post-write value. The arm defines the distinct merge
+/// of that value with the pattern-miss path. Zero denotes match entry.
+/// @spec-rule: rule.mutable-storage.reads-same-value@0040, rule.saturation.dependencies@0239
+let phgGuardVersion (flow: PhgMatchFlow) (row: int) : int =
+    require (0 <= row && row < flow.Arm.Length)
+    if (flow.Effects.[row] >>> STORAGE_WRITE_SHIFT) <> 0 then flow.Guard.[row] + 1
+    else flow.Incoming.[row]
+
+/// The signed demand names the guard still to check (positive) or its
+/// outstanding control transfer (negative). Nested joins restore both.
+/// @spec-rule: rule.saturation.closure@0239, rule.saturation.incomplete@0239
+let phgDemandGuards (journal: PhgJournal) (flow: PhgMatchFlow) (site: int) (count: int) : int =
+    let previous = journal.State.[10]
+    journal.State.[11] <- journal.State.[11] + 1
+    journal.State.[12] <- site + 1
+    journal.State.[10] <- 0
+    if site < 0 || site >= flow.Slot.Length || count < 0 then journal.State.[7] <- 1
+    elif count > 0 then
+        let row = flow.Slot.[site]
+        if row < 0 || row > flow.Arm.Length - count || flow.MatchSite.[row] <> site ||
+           flow.Previous.[row] >= 0 || flow.Rejected.[row + count - 1] >= 0 then journal.State.[7] <- 1
+        else journal.State.[10] <- flow.FirstGuard.[row] + 1
+    previous
+
+let phgFinishGuards (journal: PhgJournal) (site: int) (parent: int) (previous: int) : unit =
+    if journal.State.[10] <> 0 || journal.State.[12] <> site + 1 || journal.State.[11] <= 0 then journal.State.[7] <- 1
+    journal.State.[10] <- previous
+    journal.State.[12] <- parent
+    journal.State.[11] <- journal.State.[11] - 1
+
+let phgOwnsGuard (journal: PhgJournal) (flow: PhgMatchFlow) (row: int) (arm: int) (guard: int) : bool =
+    guard >= 0 && row >= 0 && row < flow.Arm.Length && flow.Arm.[row] = arm &&
+    flow.Guard.[row] = guard && journal.State.[12] = flow.MatchSite.[row] + 1 && journal.State.[11] > 0
+
+/// @spec-rule: rule.saturation.evidence@0239, rule.saturation.dependencies@0239
+let phgConsumeGuard (journal: PhgJournal) (flow: PhgMatchFlow) (row: int) (arm: int) (guard: int) (effects: int) : unit =
+    if not (phgOwnsGuard journal flow row arm guard) || journal.State.[10] <> guard + 1 ||
+       flow.Effects.[row] <> effects then journal.State.[7] <- 1
+    else
+        journal.State.[10] <- -1 - guard
+        phgRecord journal PhgInference.GuardTransfer arm guard effects flow.NextGuard.[row]
+
+/// @spec-rule: rule.match.first-arm-selected@0030, rule.saturation.closure@0239
+let phgResolveGuard (journal: PhgJournal) (flow: PhgMatchFlow) (row: int) (arm: int) (guard: int) (paths: int) : unit =
+    if row < 0 || row >= flow.Arm.Length || not (phgOwnsGuard journal flow row arm guard) || journal.State.[10] <> -1 - guard ||
+       paths <= 0 || paths > 7 then journal.State.[7] <- 1
+    else
+        journal.State.[10] <- flow.NextGuard.[row] + 1
+        phgRecord journal PhgInference.GuardPath arm guard (phgGuardVersion flow row) paths
+
+/// @spec-rule: rule.pattern-guard.not-before-pattern@0030, rule.saturation.evidence@0239
+let phgSkipGuard (journal: PhgJournal) (flow: PhgMatchFlow) (row: int) (arm: int) (guard: int) : unit =
+    if not (phgOwnsGuard journal flow row arm guard) || journal.State.[10] <> guard + 1 then journal.State.[7] <- 1
+    else
+        journal.State.[10] <- flow.NextGuard.[row] + 1
+        phgRecord journal PhgInference.GuardSkipped arm guard flow.Incoming.[row] flow.NextGuard.[row]
+
 type SymStore : struct =
     { Raw: int array
       Core: SymCoreSoA
@@ -1117,6 +1222,7 @@ type SymStore : struct =
       Cs: SymCsSoA
       Zi: ZiBitsetSoA
       Journal: PhgJournal
+      Matches: PhgMatchIndex
       Writes: PhgEffectProjection
       PurityRequests: PhgPurityRequests
       InvariantReach: int array
@@ -1127,6 +1233,7 @@ let symStoreCreate (cap: int) : SymStore =
     let raw : int array = Array.zeroCreate n
     { Raw = raw
       Journal = phgNewJournal ()
+      Matches = { Current = phgMatchFlow 0 0 }
       Writes = { Current = phgParamEffectsCreate (); Summary = phgFunctionEffects 0; GlobalRoots = Array.zeroCreate 0; GlobalCount = -1; Closed = false }
       PurityRequests = { Count = Array.zeroCreate 1; Block = Array.create 1 { Words = Array.zeroCreate 64 } }
       InvariantReach = Array.zeroCreate ((int TypeRangeMax.FnPtrMax) + 1)
@@ -1166,6 +1273,13 @@ let phgValueSlot (rows: int array) (slots: int array) (op: int) (ty: int) (a: in
         else pos <- (pos + 1) &&& mask
     pos
 
+let phgValueBase () : int = 0 - (1 <<< 62)
+
+let phgValueRow (table: PhgValueTable) (key: int) : int =
+    let baseKey = phgValueBase ()
+    if key <= baseKey || key > baseKey + table.Used then -1
+    else (key - baseKey - 1) * 4
+
 let phgInternValue (state: PhgValueTable array) (op: int) (ty: int) (a: int) (b: int) : int =
     let used = state.[0].Used
     let old = state.[0].Rows
@@ -1187,7 +1301,7 @@ let phgInternValue (state: PhgValueTable array) (op: int) (ty: int) (a: int) (b:
         let code = slots.[slot]
         // Keep structural keys apart from positive local binders and from
         // the high-bit Skolem range at the bottom of the signed domain.
-        let baseKey = 0 - (1 <<< 62)
+        let baseKey = phgValueBase ()
         if code > 0 then baseKey + code
         else
             let offset = used * 4
