@@ -267,6 +267,13 @@ let phgCsFirstSetBit (bits: int array) (wordCount: int) : int =
         w <- w + 1
     res
 
+/// A storage word has 64 lanes, including the sign bit. The public
+/// popcount operation only counts nonnegative integers.
+/// @spec-rule: rule.bits.popcount.required@0140, rule.bits.popcount.value@0140
+let phgWordPopulation (word: int) : int =
+    if word < 0 then 1 + Bits.popcount (word &&& 0x7FFFFFFFFFFFFFFF)
+    else Bits.popcount word
+
 /// Vectorized bitset popcount: skips 256-bit zero blocks with `Simd.anyNonZero4` and counts via `Bits.popcount`.
 let phgBitsetPopcount (bits: int array) (wordCount: int) : int =
     require (wordCount >= 0)
@@ -274,11 +281,11 @@ let phgBitsetPopcount (bits: int array) (wordCount: int) : int =
     let mutable w = 0
     while w + 4 <= wordCount && w + 4 <= bits.Length do
         if Simd.anyNonZero4 bits w <> 0 then
-            total <- total + Bits.popcount bits.[w] + Bits.popcount bits.[w + 1] + Bits.popcount bits.[w + 2] + Bits.popcount bits.[w + 3]
+            total <- total + phgWordPopulation bits.[w] + phgWordPopulation bits.[w + 1] + phgWordPopulation bits.[w + 2] + phgWordPopulation bits.[w + 3]
         w <- w + 4
     while w < wordCount && w < bits.Length do
         let v = bits.[w]
-        if v <> 0 then total <- total + Bits.popcount v
+        if v <> 0 then total <- total + phgWordPopulation v
         w <- w + 1
     total
 
