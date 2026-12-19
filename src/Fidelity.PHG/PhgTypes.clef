@@ -400,6 +400,7 @@ type DiagKind =
     | ReservedKeyword = 218
     | ModuleAssignmentType = 219
     | ModuleAssignmentImmutable = 220
+    | EntryModeConflict = 221
 
 /// A described write import carries identity only. The selected backend
 /// owns the calling convention and the realization of console operations.
@@ -438,7 +439,7 @@ type ProofOutcome =
     | Refuted = 2
 
 let toDiagKind (raw: int) : DiagKind =
-    if raw >= 0 && raw <= (int DiagKind.ModuleAssignmentImmutable) then enum<DiagKind>(raw)
+    if raw >= 0 && raw <= (int DiagKind.EntryModeConflict) then enum<DiagKind>(raw)
     else DiagKind.Unknown
 
 /// The payload of an ordered wait is a priority. An unresolved wait carries
@@ -716,6 +717,15 @@ type MlirFlagSlot =
     | UseStrUtf8Mask = 19
     | UseNumParseMask = 20
     | UseExtMathMask = 21
+
+type EntryMode =
+    | Unspecified = 0
+    | Hosted = 1
+    | Library = 2
+    | ModuleExport = 3
+    | ResetVector = 4
+
+let literal ENTRY_IMPLICIT_NATIVE = -3
 
 type TcFlagSlot =
     | InEnsure = 0
