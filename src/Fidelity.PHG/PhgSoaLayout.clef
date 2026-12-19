@@ -1515,6 +1515,18 @@ let rec phgStableRead (ast: AstSoA) (region: int) (site: int) (writes: int) : bo
 let phgValueArgs (ast: AstSoA) (call: int) : int =
     if ast.ValueArgs.[call] > 0 then ast.ValueArgs.[call] - 1 else ast.F2.[call].Idx
 
+/// Only a resolved module value defined directly by an integer literal can be
+/// substituted in a scan without speculating a call before the first demand.
+/// @spec-rule: rule.saturation.projection@0239, rule.while.is-conditional@0041
+let phgScanModuleLiteral (ast: AstSoA) (sym: SymStore) (node: int) : int =
+    ensure fun r -> r = -1 || (0 <= r && r < ast.Kind.Length)
+    if node < 0 || node >= ast.Kind.Length || ast.Kind.[node] <> NodeKind.Var || toVarKind ast.F4.[node].Idx <> VarKind.ZeroArgFn then -1
+    else
+        let fi = ast.F5.[node]
+        let decl = if fi >= 0 && fi < sym.Core.Fn.DeclNode.Length then sym.Core.Fn.DeclNode.[fi] else -1
+        let body = if decl >= 0 && decl < ast.Kind.Length && ast.Kind.[decl] = NodeKind.DeclFn then ast.F5.[decl] else -1
+        if body >= 0 && body < ast.Kind.Length && ast.Kind.[body] = NodeKind.Int then body else -1
+
 /// Structural operands of values and transparent wrappers, in source order.
 /// Consumers check each site's obligations without forcing a runtime demand.
 /// @spec-rule: rule.saturation.dependencies@0239, rule.saturation.projection@0239, rule.read.evaluated-where-made-element@0063
