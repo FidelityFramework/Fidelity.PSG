@@ -2583,6 +2583,7 @@ type DispatchPlanKind =
     | AllocaFallback = 7
     | LoopSimd4 = 8
     | LoopScalar = 9
+    | SelfTail = 10
 
 type ObligationKind =
     | None = 0
@@ -2663,7 +2664,7 @@ let toEscapeKind (raw: int) : EscapeKind =
     if raw >= 0 && raw <= 2 then enum<EscapeKind>(raw) else EscapeKind.Local
 
 let toDispatchPlanKind (raw: int) : DispatchPlanKind =
-    if raw >= 0 && raw <= 9 then enum<DispatchPlanKind>(raw) else DispatchPlanKind.None
+    if raw >= 0 && raw <= int DispatchPlanKind.SelfTail then enum<DispatchPlanKind>(raw) else DispatchPlanKind.None
 
 let toFallbackReason (raw: int) : DispatchFallbackReason =
     if raw >= 0 && raw <= 8 then enum<DispatchFallbackReason>(raw) else DispatchFallbackReason.None
@@ -2925,6 +2926,7 @@ let phgDispatchPlanName (dp: int) : string =
     | DispatchPlanKind.AllocaFallback -> "alloca_fallback"
     | DispatchPlanKind.LoopSimd4 -> "loop_simd4"
     | DispatchPlanKind.LoopScalar -> "loop_scalar"
+    | DispatchPlanKind.SelfTail -> "self_tail"
     | _ -> "none"
 
 let phgFallbackReasonName (rsn: int) : string =
