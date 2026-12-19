@@ -2539,6 +2539,7 @@ type ObligationKind =
     | ContractCheck = 8
     | AxisShape = 9
     | BitsDomain = 10
+    | ArenaCapacity = 11
 
 /// @spec-rule: rule.standing.exactly-one@0009, rule.standing.pending-during-design@0009
 type ObligationStatus =
@@ -2609,7 +2610,7 @@ let toFallbackReason (raw: int) : DispatchFallbackReason =
     if raw >= 0 && raw <= 8 then enum<DispatchFallbackReason>(raw) else DispatchFallbackReason.None
 
 let toObligationKind (raw: int) : ObligationKind =
-    if raw >= 1 && raw <= int ObligationKind.BitsDomain then enum<ObligationKind>(raw) else ObligationKind.None
+    if raw >= 1 && raw <= int ObligationKind.ArenaCapacity then enum<ObligationKind>(raw) else ObligationKind.None
 
 let toObligationStatus (raw: int) : ObligationStatus =
     if raw >= 0 && raw <= 3 then enum<ObligationStatus>(raw) else ObligationStatus.Pending
@@ -2623,6 +2624,7 @@ let literal PROOF_LENGTH_UNSETTLED = 17
 let literal PROOF_MATCH_UNSETTLED = 18
 let literal PROOF_CTZ_UNSETTLED = 19
 let literal PROOF_POPCOUNT_UNSETTLED = 20
+let literal PROOF_ARENA_CAPACITY_UNSETTLED = 21
 
 let toContractKind (raw: int) : ContractKind =
     if raw >= 0 && raw <= 12 then enum<ContractKind>(raw) else ContractKind.Prove

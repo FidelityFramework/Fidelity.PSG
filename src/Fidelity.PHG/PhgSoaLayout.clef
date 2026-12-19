@@ -1199,9 +1199,10 @@ type PhgMatchFlow : struct =
 
 type PhgMatchIndex = { mutable Current: PhgMatchFlow }
 
-let phgShortcutFlow (arena: Arena) (logical: int) : PhgShortcutFlow =
+let phgShortcutFlow (logical: int) : PhgShortcutFlow =
     require (logical >= 0)
     ensure fun r -> r.Route.Length = logical && r.Left.Length = logical && r.Right.Length = logical && r.Writes.Length = logical
+    let arena = Arena.create (4 * logical + 32)
     { Route = Arena.alloc arena logical
       Left = Arena.alloc arena logical
       Right = Arena.alloc arena logical
@@ -1210,9 +1211,9 @@ let phgShortcutFlow (arena: Arena) (logical: int) : PhgShortcutFlow =
 let phgControlFlow (nodes: int) (arms: int) (logical: int) : PhgMatchFlow =
     require (nodes >= 0 && arms >= 0 && logical >= 0)
     ensure fun r -> r.Slot.Length = nodes && r.Arm.Length = arms
-    let arena = Arena.create (nodes + 12 * arms + 4 * logical + 136)
+    let arena = Arena.create (nodes + 12 * arms + 104)
     { Slot = Arena.alloc arena nodes
-      Shortcuts = phgShortcutFlow arena logical
+      Shortcuts = phgShortcutFlow logical
       MatchSite = Arena.alloc arena arms
       NeedsCoverage = Arena.alloc arena arms
       Previous = Arena.alloc arena arms
@@ -1900,7 +1901,8 @@ require let phgNodeSlotValid (ns: PhgNodesSoA) (nid: int) : bool =
 /// @spec-rule: rule.arena.supplied@0167, rule.placement.general-four-point-lattice@0225
 let phgNodesSoaCreate (cap: int) : PhgNodesSoA =
     let n = if cap > 0 then cap else 1
-    let ar = Arena.create ((n + 8) * 7 + 32)
+    // Thirteen columns each need up to eight words of cache-line padding.
+    let ar = Arena.create (n * 7 + 13 * 8)
     let c0 : View<NodeKind> = Arena.alloc ar n
     let c1 : View<NodeIndex> = Arena.alloc ar n
     let c2 : View<NodeIndex> = Arena.alloc ar n
@@ -2084,8 +2086,9 @@ require let csUnivSlotValid (u: PhgCsUnivSoA) (idx: int) : bool =
     0 <= idx && idx < u.Hash.Length
 
 /// Allocate an `Arena`-backed Tier-2 `PhgCsUnivSoA` (4 disjoint `CacheLine`-aligned columns of length `CS_UNIV_CAP`).
-let phgCsUnivSoaCreate (arena: Arena) : PhgCsUnivSoA =
+let phgCsUnivSoaCreate () : PhgCsUnivSoA =
     ensure fun r -> r.Hash.Length = CS_UNIV_CAP
+    let arena = Arena.create (CS_UNIV_STORE_LEN + 64)
     let c0 : View<int> = Arena.alloc arena CS_UNIV_CAP
     let c1 : View<int> = Arena.alloc arena CS_UNIV_CAP
     let c2 : View<int> = Arena.alloc arena CS_UNIV_CAP
@@ -2120,7 +2123,8 @@ require let thmSoaSlotValid (t: PhgTheoremSoA) (slot: int) : bool =
     0 <= slot && slot < t.Id.Length
 
 /// Allocate a fresh `Arena`-backed Tier-2 `PhgTheoremSoA` (8 disjoint `CacheLine`-aligned columns of length `THM_CAP`).
-let phgThmSoaCreate (arena: Arena) : PhgTheoremSoA =
+let phgThmSoaCreate () : PhgTheoremSoA =
+    let arena = Arena.create (8 * THM_CAP + 64)
     let c0 : View<int> = Arena.alloc arena THM_CAP
     let c1 : View<int> = Arena.alloc arena THM_CAP
     let c2 : View<int> = Arena.alloc arena THM_CAP
