@@ -1203,8 +1203,12 @@ type PhgMatchFlow : struct =
 
 type PhgMatchIndex = { mutable Current: PhgMatchFlow }
 
+/// Match sites and arm links are stored as signed NodeIndex values.
+/// @spec-rule: rule.width-inference.boundary-coverage@0170, rule.arena.alloc-capacity-required@0223
+let literal PHG_INDEX_MAX = 2147483647
+
 let phgShortcutFlow (logical: int) : PhgShortcutFlow =
-    require (logical >= 0)
+    require (logical >= 0 && logical <= PHG_INDEX_MAX)
     ensure fun r -> r.Route.Length = logical && r.Left.Length = logical && r.Right.Length = logical && r.Writes.Length = logical
     let arena = Arena.create (4 * logical + 32)
     { Route = Arena.alloc arena logical
@@ -1213,7 +1217,7 @@ let phgShortcutFlow (logical: int) : PhgShortcutFlow =
       Writes = Arena.alloc arena logical }
 
 let phgControlFlow (nodes: int) (arms: int) (logical: int) : PhgMatchFlow =
-    require (nodes >= 0 && arms >= 0 && logical >= 0)
+    require (nodes >= 0 && arms >= 0 && logical >= 0 && nodes <= PHG_INDEX_MAX && arms <= PHG_INDEX_MAX && logical <= PHG_INDEX_MAX)
     ensure fun r -> r.Slot.Length = nodes && r.Choice.Length = nodes && r.Arm.Length = arms
     let arena = Arena.create (2 * nodes + 12 * arms + 112)
     { Slot = Arena.alloc arena nodes
@@ -1233,7 +1237,7 @@ let phgControlFlow (nodes: int) (arms: int) (logical: int) : PhgMatchFlow =
       NextGuard = Arena.alloc arena arms }
 
 let phgMatchFlow (nodes: int) (arms: int) : PhgMatchFlow =
-    require (nodes >= 0 && arms >= 0)
+    require (nodes >= 0 && arms >= 0 && nodes <= PHG_INDEX_MAX && arms <= PHG_INDEX_MAX)
     ensure fun r -> r.Slot.Length = nodes && r.Choice.Length = nodes && r.Arm.Length = arms
     phgControlFlow nodes arms 0
 
@@ -1448,8 +1452,10 @@ type AstSoA : struct(alignment = CacheLine) =
       Definition: View<NodeIndex> }
     invariant (F1.Length = Kind.Length && F2.Length = Kind.Length && F3.Length = Kind.Length && F4.Length = Kind.Length && F5.Length = Kind.Length && Ty.Length = Kind.Length && Aux.Length = Kind.Length && Owner.Length = Kind.Length && Target.Length = Kind.Length && FirstUse.Length = Kind.Length && NextUse.Length = Kind.Length && FirstCaller.Length = Kind.Length && NextCaller.Length = Kind.Length && Erased.Length = Kind.Length && Escapes.Length = Kind.Length && Pure.Length = Kind.Length && DirectCalls.Length = Kind.Length && Definition.Length = Kind.Length && Extent.Length = Kind.Length && EnumProof.Length = Kind.Length && DuCoverage.Length = Kind.Length && BoundsConflict.Length = Kind.Length && Control.Length = Kind.Length && FirstWrite.Length = Kind.Length && NextWrite.Length = Kind.Length && LoopOwner.Length = Kind.Length && WriteStart.Length = Kind.Length && WriteSites.Length = Kind.Length && WriteCount.Length = Kind.Length && GuardTerms.Length = Kind.Length && Arithmetic.Length = Kind.Length + 1 && BlockBindings.Length = Kind.Length && StorageEffects.Length = Kind.Length && ValueArgs.Length = Kind.Length)
 
+let literal AST_MAX_ROWS = (ARENA_MAX_WORDS - 32) / 34 - 8
+
 let astSoaCreate (cap: int) : AstSoA =
-    let n = if cap > 0 then cap else 1
+    let n = if cap > AST_MAX_ROWS then 0 elif cap > 0 then cap else 1
     let a = Arena.create ((n + 8) * 34 + 32)
     let c0 : View<NodeKind> = Arena.alloc a n
     let c1 : View<NodeIndex> = Arena.alloc a n
@@ -1759,8 +1765,10 @@ type FileSpanSoA : struct(alignment = CacheLine) =
       End: View<SourceOffset> }
     invariant (End.Length = Start.Length && View.disjoint Start End)
 
+let literal FILE_SPAN_MAX_ROWS = ARENA_MAX_WORDS - 24
+
 let fileSpanSoaCreate (cap: int) : FileSpanSoA =
-    let n = if cap > 0 then cap else 1
+    let n = if cap > FILE_SPAN_MAX_ROWS then 0 elif cap > 0 then cap else 1
     let a = Arena.create (n + 24)
     let c0 : View<SourceOffset> = Arena.alloc a n
     let c1 : View<SourceOffset> = Arena.alloc a n
@@ -1771,7 +1779,10 @@ type SegSpanSoA : struct(alignment = CacheLine) =
       Len: View<SourceOffset> }
     invariant (Len.Length = Start.Length && View.disjoint Start Len)
 
+let literal SEG_SPAN_MAX_ROWS = ARENA_MAX_WORDS - 24
+
 let segSpanSoaCreate (cap: int) : SegSpanSoA =
+    require (cap <= SEG_SPAN_MAX_ROWS)
     let n = if cap > 0 then cap else 1
     let a = Arena.create (n + 24)
     let c0 : View<SourceOffset> = Arena.alloc a n
@@ -1792,8 +1803,10 @@ type TokenSoA : struct(alignment = CacheLine) =
     invariant (Binder.Length = Kind.Length && View.disjoint Binder Kind && View.disjoint Binder Start && View.disjoint Binder Len && View.disjoint Binder Meta)
     invariant (Start.Length = Kind.Length && Len.Length = Kind.Length && Meta.Length = Kind.Length && View.disjoint Kind Start && View.disjoint Kind Len && View.disjoint Kind Meta && View.disjoint Start Len && View.disjoint Start Meta && View.disjoint Len Meta)
 
+let literal TOKEN_MAX_ROWS = (ARENA_MAX_WORDS - 32) / 6 - 8
+
 let tokenSoaCreate (cap: int) : TokenSoA =
-    let n = if cap > 0 then cap else 1
+    let n = if cap > TOKEN_MAX_ROWS then 0 elif cap > 0 then cap else 1
     let a = Arena.create ((n + 8) * 6 + 32)
     let c0 : View<TokenKind> = Arena.alloc a n
     let c1 : View<SourceOffset> = Arena.alloc a n
@@ -1956,8 +1969,10 @@ require let phgNodeSlotValid (ns: PhgNodesSoA) (nid: int) : bool =
     0 <= nid && nid < ns.Core.Kind.Length && nid < ns.Ana.Esc.Length
 
 /// @spec-rule: rule.arena.supplied@0167, rule.placement.general-four-point-lattice@0225
+let literal PHG_NODE_MAX_ROWS = (ARENA_MAX_WORDS - 13 * 8) / 7
+
 let phgNodesSoaCreate (cap: int) : PhgNodesSoA =
-    let n = if cap > 0 then cap else 1
+    let n = if cap > PHG_NODE_MAX_ROWS then 0 elif cap > 0 then cap else 1
     // Thirteen columns each need up to eight words of cache-line padding.
     let ar = Arena.create (n * 7 + 13 * 8)
     let c0 : View<NodeKind> = Arena.alloc ar n
@@ -1995,8 +2010,10 @@ type PhgEdgesSoA : struct(alignment = CacheLine) = {
 require let phgEdgeSlotValid (e: PhgEdgesSoA) (idx: int) : bool =
     0 <= idx && idx < e.Cro.Length
 
+let literal PHG_EDGE_MAX_ROWS = (ARENA_MAX_WORDS - 32) / 2 - 8
+
 let phgEdgesSoaCreate (cap: int) : PhgEdgesSoA =
-    let n = if cap > 0 then cap else 1
+    let n = if cap > PHG_EDGE_MAX_ROWS then 0 elif cap > 0 then cap else 1
     let ar = Arena.create ((n + 8) * 2 + 32)
     let c0 : View<NodeIndex> = Arena.alloc ar n
     let c1 : View<NodeIndex> = Arena.alloc ar n
@@ -2047,8 +2064,10 @@ type PhgObsSoA : struct(alignment = CacheLine) = {
 require let phgObsSlotValid (o: PhgObsSoA) (idx: int) : bool =
     0 <= idx && idx < o.Site.Length
 
+let literal PHG_OBS_MAX_ROWS = (ARENA_MAX_WORDS - 32) / 10 - 8
+
 let phgObsSoaCreate (cap: int) : PhgObsSoA =
-    let n = if cap > 0 then cap else 1
+    let n = if cap > PHG_OBS_MAX_ROWS then 0 elif cap > 0 then cap else 1
     let ar = Arena.create ((n + 8) * 10 + 32)
     let c0 : View<NodeIndex> = Arena.alloc ar n
     let c1 : View<ObligationKind> = Arena.alloc ar n
@@ -2082,8 +2101,10 @@ type PhgContractColumns : struct(alignment = CacheLine) = {
 require let phgCtsSlotValid (c: PhgContractColumns) (idx: int) : bool =
     0 <= idx && idx < c.Owner.Length
 
+let literal PHG_CONTRACT_MAX_ROWS = (ARENA_MAX_WORDS - 32) / 3 - 8
+
 let phgContractColumns (cap: int) : PhgContractColumns =
-    let n = if cap > 0 then cap else 1
+    let n = if cap > PHG_CONTRACT_MAX_ROWS then 0 elif cap > 0 then cap else 1
     let ar = Arena.create ((n + 8) * 3 + 32)
     let c0 : View<NodeIndex> = Arena.alloc ar n
     let c1 : View<NodeIndex> = Arena.alloc ar n
@@ -2112,8 +2133,10 @@ let phgCtsSoaCreate (cap: int) : PhgCtsSoA =
 let phgReserveContract (store: PhgCtsSoA) (idx: int) : unit =
     let old = store.Rows
     let count = old.Owner.Length
-    if idx >= count then
-        let next = phgContractColumns (if idx < count * 2 then count * 2 else idx + 1)
+    if idx >= PHG_CONTRACT_MAX_ROWS || count = 0 then store.Journal.State.[5] <- 1
+    elif idx >= count then
+        let growth = min PHG_CONTRACT_MAX_ROWS (count * 2)
+        let next = phgContractColumns (max growth (idx + 1))
         let mutable i = 0
         while i < count do
             invariant (0 <= i && i <= count)

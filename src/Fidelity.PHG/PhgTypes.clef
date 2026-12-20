@@ -401,6 +401,7 @@ type DiagKind =
     | ModuleAssignmentType = 219
     | ModuleAssignmentImmutable = 220
     | EntryModeConflict = 221
+    | LiteralNotConstant = 222
 
 /// A described write import carries identity only. The selected backend
 /// owns the calling convention and the realization of console operations.
@@ -439,7 +440,7 @@ type ProofOutcome =
     | Refuted = 2
 
 let toDiagKind (raw: int) : DiagKind =
-    if raw >= 0 && raw <= (int DiagKind.EntryModeConflict) then enum<DiagKind>(raw)
+    if raw >= 0 && raw <= (int DiagKind.LiteralNotConstant) then enum<DiagKind>(raw)
     else DiagKind.Unknown
 
 /// The payload of an ordered wait is a priority. An unresolved wait carries
@@ -2005,7 +2006,8 @@ type AtomicOrder =
 /// @spec-rule: rule.arena.alloc-capacity-required@0223, rule.array.operations.supplied@0216
 let allocationCountOperand (ck: int) : int =
     ensure fun r -> r >= -1 && r <= 1
-    if ck = int CallKind.ArrZero || ck = int CallKind.ArrCreate || ck = int CallKind.ArrInit then 0
+    if ck = int CallKind.ArrZero || ck = int CallKind.ArrCreate || ck = int CallKind.ArrInit ||
+       ck = int CallKind.ArenaCreate || ck = int CallKind.ArenaCreateWithFloor then 0
     elif ck = int CallKind.ArenaAlloc || ck = int CallKind.ArenaAllocFill ||
          ck = int CallKind.ArenaAllocInit || ck = int CallKind.ArenaAllocAligned then 1
     else -1
@@ -2623,6 +2625,7 @@ type ObligationKind =
     | ArenaCapacity = 11
     | EnumConstant = 12
     | AbiArgument = 13
+    | LiteralConstant = 14
 
 /// @spec-rule: rule.standing.exactly-one@0009, rule.standing.pending-during-design@0009
 type ObligationStatus =
@@ -2693,7 +2696,7 @@ let toFallbackReason (raw: int) : DispatchFallbackReason =
     if raw >= 0 && raw <= 8 then enum<DispatchFallbackReason>(raw) else DispatchFallbackReason.None
 
 let toObligationKind (raw: int) : ObligationKind =
-    if raw >= 1 && raw <= int ObligationKind.AbiArgument then enum<ObligationKind>(raw) else ObligationKind.None
+    if raw >= 1 && raw <= int ObligationKind.LiteralConstant then enum<ObligationKind>(raw) else ObligationKind.None
 
 let toObligationStatus (raw: int) : ObligationStatus =
     if raw >= 0 && raw <= 3 then enum<ObligationStatus>(raw) else ObligationStatus.Pending
@@ -2708,6 +2711,8 @@ let literal PROOF_MATCH_UNSETTLED = 18
 let literal PROOF_CTZ_UNSETTLED = 19
 let literal PROOF_POPCOUNT_UNSETTLED = 20
 let literal PROOF_ARENA_CAPACITY_UNSETTLED = 21
+let literal PROOF_ARENA_SIZE = 22
+let literal ARENA_MAX_WORDS = 1152921504606846975
 
 let toContractKind (raw: int) : ContractKind =
     if raw >= 0 && raw <= 12 then enum<ContractKind>(raw) else ContractKind.Prove

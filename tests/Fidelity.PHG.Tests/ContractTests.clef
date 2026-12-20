@@ -75,9 +75,14 @@ let actorTags () : bool =
     && toDiagKind 210 = DiagKind.ScaleCycleNeedsDimension
     && toDiagKind 211 = DiagKind.UncoveredUnionCase && toDiagKind 212 = DiagKind.UncoveredEnumCase
     && toDiagKind 213 = DiagKind.AbiRangeOverflow && toDiagKind 214 = DiagKind.AbiRangeUnbounded
-    && toObligationKind 13 = ObligationKind.AbiArgument && toObligationKind 14 = ObligationKind.None
+    && toObligationKind 13 = ObligationKind.AbiArgument && toObligationKind 14 = ObligationKind.LiteralConstant
+    && toObligationKind 15 = ObligationKind.None && toObligationKind (-1) = ObligationKind.None
     && paramAbiTag (setParamAbiTag 271 6) = 6 && setParamAbiTag 511 0 = 271
-    && toDiagKind 215 = DiagKind.CeStatementOutside && toDiagKind 216 = DiagKind.Unknown
+    && toDiagKind 215 = DiagKind.CeStatementOutside && toDiagKind 216 = DiagKind.ModuleNotInScope
+    && toDiagKind 217 = DiagKind.ValueNotInScope && toDiagKind 218 = DiagKind.ReservedKeyword
+    && toDiagKind 219 = DiagKind.ModuleAssignmentType && toDiagKind 220 = DiagKind.ModuleAssignmentImmutable
+    && toDiagKind 221 = DiagKind.EntryModeConflict && toDiagKind 222 = DiagKind.LiteralNotConstant
+    && toDiagKind 223 = DiagKind.Unknown && toDiagKind (-1) = DiagKind.Unknown
     && toCallKind 229 = CallKind.User
 
 /// @spec-test: rule.saturation.unbounded@0239, rule.rpc.unresolved-supervised@0173
@@ -125,6 +130,18 @@ let enumMetadata () : bool =
            m.CarrierBits <> 64 || m.ExactBits <> 64 || m.OwnerMod <> 4095 || packEnumMetaRecord m <> word then valid <- false
     valid
 
+/// @spec-test: rule.width-inference.no-silent-overflow@0234, rule.arena.alloc-capacity-required@0223
+let columnLimits () : bool =
+    let nodes = phgNodesSoaCreate (PHG_NODE_MAX_ROWS + 1)
+    let edges = phgEdgesSoaCreate (PHG_EDGE_MAX_ROWS + 1)
+    let obs = phgObsSoaCreate (PHG_OBS_MAX_ROWS + 1)
+    let cts = phgCtsSoaCreate 2
+    phgReserveContract cts 2
+    let grown = cts.Rows.Owner.Length
+    phgReserveContract cts PHG_CONTRACT_MAX_ROWS
+    nodes.Core.Kind.Length = 0 && edges.Cro.Length = 0 && obs.Site.Length = 0 &&
+    grown >= 3 && cts.Rows.Owner.Length = grown && cts.Journal.State.[5] = 1
+
 [<EntryPoint>]
 let main (_argv: string array) : int =
     if not (writeEndpoints ()) then
@@ -139,6 +156,9 @@ let main (_argv: string array) : int =
     elif not (enumMetadata ()) then
         Console.ewriteln "Enum metadata contract failed"
         4
+    elif not (columnLimits ()) then
+        Console.ewriteln "PHG column limit contract failed"
+        5
     else
         Console.writeln "PHG contracts passed"
         0
