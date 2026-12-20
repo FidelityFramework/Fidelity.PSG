@@ -133,6 +133,24 @@ let phgPublishContract (origin: PhgInference) (phgHdr: int array) (phgCts: PhgCt
 let phgAddContract (phgHdr: int array) (phgCts: PhgCtsSoA) (ownerId: int) (clauseId: int) (predId: int) (elseId: int) (clauseKind: int) (discharge: int) (flags: int) (auxId: int) : int =
     phgPublishContract PhgInference.Contract phgHdr phgCts ownerId clauseId predId elseId clauseKind discharge flags auxId
 
+/// Fresh, replayed and merged contracts all project through the same
+/// site/predicate pair. A dynamic path prevents elision at a shared site.
+/// @spec-rule: rule.saturation.projection@0239, rule.saturation.revision@0239, rule.check.backstopped@0034
+let phgProjectCheck (ast: AstSoA) (cts: PhgCtsSoA) (row: int) : unit =
+    let rows = cts.Rows
+    if row >= 0 && row < rows.Owner.Length then
+        let site = rows.Clause.[row].Idx - 1
+        let pred = rows.Pred.[row].Idx
+        if site >= 0 && site < ast.Kind.Length && ast.Kind.[site] = NodeKind.Check &&
+           pred > 0 && pred <= ast.Kind.Length && ast.F2.[site].Idx = pred - 1 &&
+           rows.Packed.[row].Kind = int ContractKind.Check then
+            let proved = rows.Packed.[row].Discharge = int ContractDischarge.Proved
+            if proved && not (phgMayWrite ast (pred - 1)) && ast.CheckPredicate.[site].Idx >= 0 then
+                ast.CheckPredicate.[site] <- rows.Pred.[row]
+            else ast.CheckPredicate.[site] <- nodeIndex (-1)
+        else cts.Journal.State.[7] <- 1
+    else cts.Journal.State.[5] <- 1
+
 let phgContractOwner (phgCts: PhgCtsSoA) (idx: int) : int = phgCts.Rows.Owner.[idx].Idx
 let phgContractSite (phgCts: PhgCtsSoA) (idx: int) : int = phgCts.Rows.Clause.[idx].Idx
 let phgContractKind (phgCts: PhgCtsSoA) (idx: int) : int = phgCts.Rows.Packed.[idx].Kind

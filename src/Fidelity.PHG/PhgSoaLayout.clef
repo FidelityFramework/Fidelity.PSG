@@ -937,6 +937,17 @@ type PhgInference =
     | Coverage = 40
     | FloatDivisor = 41
     | CursorEffect = 42
+    | LoopHead = 43
+    | LoopStride = 44
+    | LoopBody = 45
+    | LoopStep = 46
+    | LoopDescent = 47
+    | LoopExit = 48
+    | RangeStep = 49
+    | RangeExit = 50
+    | LoopEntry = 51
+    | RangeEntry = 52
+    | LoopWrite = 53
 
 // Low bits identify reads. Corresponding high bits identify possible writes.
 // Direct scalar writes additionally have exact binder incidence in WriteSites.
@@ -1179,6 +1190,17 @@ type PhgShortcutFlow : struct =
       Right: View<int>
       Writes: View<int> }
 
+/// A row relates a loop head to the state entering its body and the back edge.
+/// First is the condition for a while loop and the first demand for a range.
+type PhgLoopFlow : struct =
+    { Site: View<int>
+      First: View<int>
+      Step: View<int>
+      Last: View<int>
+      Body: View<int>
+      HeadWrites: View<int>
+      BodyWrites: View<int> }
+
 /// One control relation per arm. The match and arm both index the row.
 /// Reverse incidence from operands follows Control. Rejection continues at
 /// the next pattern, while a successful guard transfers to Selected.
@@ -1188,6 +1210,7 @@ type PhgMatchFlow : struct =
       /// One-based join of an exclusive body. Zero for tests, guards and other operands.
       Choice: View<int>
       Shortcuts: PhgShortcutFlow
+      Loops: PhgLoopFlow
       MatchSite: View<int>
       NeedsCoverage: View<bool>
       Previous: View<int>
@@ -1216,13 +1239,27 @@ let phgShortcutFlow (logical: int) : PhgShortcutFlow =
       Right = Arena.alloc arena logical
       Writes = Arena.alloc arena logical }
 
-let phgControlFlow (nodes: int) (arms: int) (logical: int) : PhgMatchFlow =
-    require (nodes >= 0 && arms >= 0 && logical >= 0 && nodes <= PHG_INDEX_MAX && arms <= PHG_INDEX_MAX && logical <= PHG_INDEX_MAX)
+/// @spec-rule: rule.saturation.dependencies@0239, rule.arena.alloc-capacity-required@0223
+let phgLoopFlow (count: int) : PhgLoopFlow =
+    require (count >= 0 && count <= PHG_INDEX_MAX)
+    ensure fun r -> r.Site.Length = count && r.First.Length = count && r.Step.Length = count && r.Last.Length = count && r.Body.Length = count && r.HeadWrites.Length = count && r.BodyWrites.Length = count
+    let arena = Arena.create (7 * count + 56)
+    { Site = Arena.alloc arena count
+      First = Arena.alloc arena count
+      Step = Arena.alloc arena count
+      Last = Arena.alloc arena count
+      Body = Arena.alloc arena count
+      HeadWrites = Arena.alloc arena count
+      BodyWrites = Arena.alloc arena count }
+
+let phgControlFlow (nodes: int) (arms: int) (logical: int) (loops: int) : PhgMatchFlow =
+    require (nodes >= 0 && arms >= 0 && logical >= 0 && nodes <= PHG_INDEX_MAX && arms <= PHG_INDEX_MAX && logical <= PHG_INDEX_MAX && loops >= 0 && loops <= PHG_INDEX_MAX)
     ensure fun r -> r.Slot.Length = nodes && r.Choice.Length = nodes && r.Arm.Length = arms
     let arena = Arena.create (2 * nodes + 12 * arms + 112)
     { Slot = Arena.alloc arena nodes
       Choice = Arena.alloc arena nodes
       Shortcuts = phgShortcutFlow logical
+      Loops = phgLoopFlow loops
       MatchSite = Arena.alloc arena arms
       NeedsCoverage = Arena.alloc arena arms
       Previous = Arena.alloc arena arms
@@ -1239,7 +1276,7 @@ let phgControlFlow (nodes: int) (arms: int) (logical: int) : PhgMatchFlow =
 let phgMatchFlow (nodes: int) (arms: int) : PhgMatchFlow =
     require (nodes >= 0 && arms >= 0 && nodes <= PHG_INDEX_MAX && arms <= PHG_INDEX_MAX)
     ensure fun r -> r.Slot.Length = nodes && r.Choice.Length = nodes && r.Arm.Length = arms
-    phgControlFlow nodes arms 0
+    phgControlFlow nodes arms 0 0
 
 /// The guard defines a post-write value. The arm defines the distinct merge
 /// of that value with the pattern-miss path. Zero denotes match entry.
@@ -1449,14 +1486,16 @@ type AstSoA : struct(alignment = CacheLine) =
       // Type whose full set of constructor payloads is covered by the unguarded arms.
       DuCoverage: View<int>
       BoundsConflict: View<bool>
+      /// Positive one-based predicate only for a proved check. Negative keeps a dynamic guard.
+      CheckPredicate: View<NodeIndex>
       Definition: View<NodeIndex> }
-    invariant (F1.Length = Kind.Length && F2.Length = Kind.Length && F3.Length = Kind.Length && F4.Length = Kind.Length && F5.Length = Kind.Length && Ty.Length = Kind.Length && Aux.Length = Kind.Length && Owner.Length = Kind.Length && Target.Length = Kind.Length && FirstUse.Length = Kind.Length && NextUse.Length = Kind.Length && FirstCaller.Length = Kind.Length && NextCaller.Length = Kind.Length && Erased.Length = Kind.Length && Escapes.Length = Kind.Length && Pure.Length = Kind.Length && DirectCalls.Length = Kind.Length && Definition.Length = Kind.Length && Extent.Length = Kind.Length && EnumProof.Length = Kind.Length && DuCoverage.Length = Kind.Length && BoundsConflict.Length = Kind.Length && Control.Length = Kind.Length && FirstWrite.Length = Kind.Length && NextWrite.Length = Kind.Length && LoopOwner.Length = Kind.Length && WriteStart.Length = Kind.Length && WriteSites.Length = Kind.Length && WriteCount.Length = Kind.Length && GuardTerms.Length = Kind.Length && Arithmetic.Length = Kind.Length + 1 && BlockBindings.Length = Kind.Length && StorageEffects.Length = Kind.Length && ValueArgs.Length = Kind.Length)
+    invariant (F1.Length = Kind.Length && F2.Length = Kind.Length && F3.Length = Kind.Length && F4.Length = Kind.Length && F5.Length = Kind.Length && Ty.Length = Kind.Length && Aux.Length = Kind.Length && Owner.Length = Kind.Length && Target.Length = Kind.Length && FirstUse.Length = Kind.Length && NextUse.Length = Kind.Length && FirstCaller.Length = Kind.Length && NextCaller.Length = Kind.Length && Erased.Length = Kind.Length && Escapes.Length = Kind.Length && Pure.Length = Kind.Length && DirectCalls.Length = Kind.Length && CheckPredicate.Length = Kind.Length && Definition.Length = Kind.Length && Extent.Length = Kind.Length && EnumProof.Length = Kind.Length && DuCoverage.Length = Kind.Length && BoundsConflict.Length = Kind.Length && Control.Length = Kind.Length && FirstWrite.Length = Kind.Length && NextWrite.Length = Kind.Length && LoopOwner.Length = Kind.Length && WriteStart.Length = Kind.Length && WriteSites.Length = Kind.Length && WriteCount.Length = Kind.Length && GuardTerms.Length = Kind.Length && Arithmetic.Length = Kind.Length + 1 && BlockBindings.Length = Kind.Length && StorageEffects.Length = Kind.Length && ValueArgs.Length = Kind.Length)
 
-let literal AST_MAX_ROWS = (ARENA_MAX_WORDS - 32) / 34 - 8
+let literal AST_MAX_ROWS = (ARENA_MAX_WORDS - 32) / 35 - 8
 
 let astSoaCreate (cap: int) : AstSoA =
     let n = if cap > AST_MAX_ROWS then 0 elif cap > 0 then cap else 1
-    let a = Arena.create ((n + 8) * 34 + 32)
+    let a = Arena.create ((n + 8) * 35 + 32)
     let c0 : View<NodeKind> = Arena.alloc a n
     let c1 : View<NodeIndex> = Arena.alloc a n
     let c2 : View<NodeIndex> = Arena.alloc a n
@@ -1478,13 +1517,41 @@ let astSoaCreate (cap: int) : AstSoA =
       LoopOwner = Arena.alloc a n; WriteStart = Arena.alloc a n; WriteSites = Arena.alloc a n
       Arithmetic = Arena.alloc a (n + 1)
       WriteCount = Arena.alloc a n; GuardTerms = Arena.alloc a n; BlockBindings = Arena.alloc a n; StorageEffects = Arena.alloc a n; ValueArgs = Arena.alloc a n
+      CheckPredicate = Arena.alloc a n
       Erased = Arena.alloc a n; Escapes = Arena.alloc a n; Definition = Arena.alloc a n; Extent = Arena.alloc a n }
+
+/// @spec-rule: rule.saturation.projection@0239, rule.check.elided-gives-then-branch@0034
+let phgElidesCheck (ast: AstSoA) (site: int) : bool =
+    let pred = ast.CheckPredicate.[site].Idx
+    pred > 0 && ast.Kind.[site] = NodeKind.Check && ast.F2.[site].Idx = pred - 1
 
 let phgIsShortcut (ast: AstSoA) (site: int) : bool =
     ast.Kind.[site] = NodeKind.Binop && (ast.F1.[site].Idx = int TokenKind.And || ast.F1.[site].Idx = int TokenKind.Or)
 
 let phgMayWrite (ast: AstSoA) (site: int) : bool =
     ast.StorageEffects.[site] >>> STORAGE_WRITE_SHIFT <> 0 && not ast.Pure.[site]
+
+/// Validate the shared row before admitting its operands as proof inputs.
+/// @spec-rule: rule.saturation.dependencies@0239, rule.saturation.incomplete@0239
+let phgLoopCurrent (ast: AstSoA) (flow: PhgMatchFlow) (site: int) : bool =
+    let rows = flow.Loops
+    let row = if site >= 0 && site < flow.Slot.Length then flow.Slot.[site] else -1
+    if row < 0 || row >= rows.Site.Length || rows.Site.[row] <> site then false
+    else
+        let first = rows.First.[row]
+        let body = rows.Body.[row]
+        let step = rows.Step.[row]
+        let last = rows.Last.[row]
+        first >= 0 && first < ast.Kind.Length && body >= 0 && body < ast.Kind.Length &&
+        rows.HeadWrites.[row] = (ast.StorageEffects.[first] >>> STORAGE_WRITE_SHIFT) &&
+        rows.BodyWrites.[row] = (ast.StorageEffects.[body] >>> STORAGE_WRITE_SHIFT) &&
+        (if ast.Kind.[site] = NodeKind.While then
+             first = ast.F1.[site].Idx && body = ast.F2.[site].Idx && step = -1 && last = -1
+         else
+             first = ast.F2.[site].Idx && last = ast.F3.[site].Idx && body = ast.F5.[site] &&
+             step = forLoopStepNode ast.F4.[site].Idx && step < ast.Kind.Length &&
+             (forLoopMode ast.F4.[site].Idx = ForLoopMode.ContigIn || (last >= 0 && last < ast.Kind.Length)) &&
+             (forLoopMode ast.F4.[site].Idx <> ForLoopMode.RangeStepped || step >= 0))
 
 /// Reject incomplete or stale control relations before consuming their premises.
 /// @spec-rule: rule.saturation.closure@0239, rule.saturation.incomplete@0239
@@ -1519,6 +1586,32 @@ let rec phgStableRead (ast: AstSoA) (region: int) (site: int) (writes: int) : bo
             ast.Kind.[decl] = NodeKind.Let && ast.Owner.[decl] = ast.Owner.[region] &&
             not ast.Escapes.[decl] && ast.WriteCount.[region] = 0
         | _ -> false
+
+/// Preserve a read across a loop transition only when no participant can
+/// replace its value. Direct nonescaping cells have exact write incidence.
+/// @spec-rule: rule.mutable-storage.reads-same-value@0040, rule.saturation.identity@0239
+let rec phgLoopStable (ast: AstSoA) (region: int) (site: int) (writes: int) : bool =
+    if site < 0 || site >= ast.Kind.Length then false
+    elif writes = 0 then true
+    elif region < 0 || region >= ast.Kind.Length then false
+    elif ast.Kind.[site] = NodeKind.Var then
+        let decl = ast.Definition.[site].Idx - 1
+        if decl >= 0 && decl < ast.Kind.Length && ast.Kind.[decl] = NodeKind.Let &&
+           ast.Owner.[decl] = ast.Owner.[region] && not ast.Escapes.[decl] then
+            let mutable stable = true
+            let mutable left = ast.WriteCount.[region]
+            while left > 0 && stable do
+                decreases left
+                left <- left - 1
+                let write = ast.WriteSites.[ast.WriteStart.[region] + left]
+                let target = ast.Definition.[write].Idx - 1
+                if target < 0 || target = decl then stable <- false
+            stable
+        else phgStableRead ast region site writes
+    elif ast.Kind.[site] = NodeKind.Binop then
+        phgLoopStable ast region ast.F2.[site].Idx writes && phgLoopStable ast region ast.F3.[site].Idx writes
+    elif ast.Kind.[site] = NodeKind.Unary then phgLoopStable ast region ast.F2.[site].Idx writes
+    else phgStableRead ast region site writes
 
 let phgValueArgs (ast: AstSoA) (call: int) : int =
     if ast.ValueArgs.[call] > 0 then ast.ValueArgs.[call] - 1 else ast.F2.[call].Idx
