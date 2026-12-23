@@ -402,6 +402,7 @@ type DiagKind =
     | ModuleAssignmentImmutable = 220
     | EntryModeConflict = 221
     | LiteralNotConstant = 222
+    | OblClamp = 223
 
 /// A described write import carries identity only. The selected backend
 /// owns the calling convention and the realization of console operations.
@@ -440,7 +441,7 @@ type ProofOutcome =
     | Refuted = 2
 
 let toDiagKind (raw: int) : DiagKind =
-    if raw >= 0 && raw <= (int DiagKind.LiteralNotConstant) then enum<DiagKind>(raw)
+    if raw >= 0 && raw <= (int DiagKind.OblClamp) then enum<DiagKind>(raw)
     else DiagKind.Unknown
 
 /// The payload of an ordered wait is a priority. An unresolved wait carries
@@ -2712,6 +2713,8 @@ let literal PROOF_CTZ_UNSETTLED = 19
 let literal PROOF_POPCOUNT_UNSETTLED = 20
 let literal PROOF_ARENA_CAPACITY_UNSETTLED = 21
 let literal PROOF_ARENA_SIZE = 22
+let literal PROOF_ENUM_RANGE_UNSETTLED = 23
+let literal PROOF_SLICE_UNSETTLED = 24
 let literal ARENA_MAX_WORDS = 1152921504606846975
 
 let toContractKind (raw: int) : ContractKind =

@@ -220,21 +220,7 @@ let arrElemTy (ty: int) (sym: SymStore) : int =
     else (int PrimType.Unknown)
 
 let contiguousElemTy (sym: SymStore) (t: int) : int =
-    if t = (int PrimType.IntArr) || t = (int PrimType.OctetArr) || t = (int PrimType.OctetView) || t = (int PrimType.OctetRoView) then (int PrimType.Int)
-    elif t = (int PrimType.StrArr) then (int PrimType.Str)
-    elif t >= (int TypeRange.ArrBase) && t <= (int TypeRangeMax.ArrMax) then
-        let idx = t - (int TypeRange.ArrBase)
-        if idx >= 0 && idx < SYM_ARR_CAP && (symSlot SymRegion.ArrBase) + idx < sym.Raw.Length then sym.Raw.[(symSlot SymRegion.ArrBase) + idx] else (int PrimType.Unknown)
-    elif t >= (int TypeRange.ViewBase) && t <= (int TypeRangeMax.ViewMax) then
-        let idx = t - (int TypeRange.ViewBase)
-        if idx >= 0 && idx < SYM_VIEW_CAP && (symSlot SymRegion.ViewBase) + idx < sym.Raw.Length then sym.Raw.[(symSlot SymRegion.ViewBase) + idx] else (int PrimType.Unknown)
-    elif t >= (int TypeRange.RoViewBase) && t <= (int TypeRangeMax.RoViewMax) then
-        let idx = t - (int TypeRange.RoViewBase)
-        if idx >= 0 && idx < SYM_ROVIEW_CAP && (symSlot SymRegion.RoViewBase) + idx < sym.Raw.Length then sym.Raw.[(symSlot SymRegion.RoViewBase) + idx] else (int PrimType.Unknown)
-    elif t >= (int TypeRange.WoViewBase) && t <= (int TypeRangeMax.WoViewMax) then
-        let idx = t - (int TypeRange.WoViewBase)
-        if idx >= 0 && idx < SYM_WOVIEW_CAP && (symSlot SymRegion.WoViewBase) + idx < sym.Raw.Length then sym.Raw.[(symSlot SymRegion.WoViewBase) + idx] else (int PrimType.Unknown)
-    else (int PrimType.Unknown)
+    phgContiguousSlot sym.Raw t
 
 /// Returns `true` iff `t` is an interned passing-reference type (`inref<'T>`, `outref<'T>`, or `byref<'T>`).
 /// @spec-rule: rule.access-kind.passing-types@0145
@@ -557,16 +543,7 @@ let containerStrideBytes (sym: SymStore) (ty: int) : int =
 
 /// Read arbitrary-arity tuple element type `idx` (`0..3` inline in `SymTupSoA`, `>= 4` from `SYM_CS_MONO_ARG_BASE` via `ExOff`).
 let phgTupElemTy (sym: SymStore) (tupId: int) (idx: int) : int =
-    let sTup = sym.Core.Tup
-    if idx < 0 || tupId < 0 || tupId >= sTup.Arity.Length then (int PrimType.Unknown)
-    elif idx = 0 then sTup.E0.[tupId]
-    elif idx = 1 then sTup.E1.[tupId]
-    elif idx = 2 then sTup.E2.[tupId]
-    elif idx = 3 then sTup.E3.[tupId]
-    else
-        let exOff = sTup.ExOff.[tupId]
-        if exOff >= 0 && exOff + (idx - 4) < SYM_CS_MONO_ARG_CAP then sym.Raw.[(symSlot SymRegion.CsMonoArgBase) + exOff + (idx - 4)]
-        else (int PrimType.Unknown)
+    phgTupleSlot sym.Raw sym.Core.Tup tupId idx
 
 /// Read arbitrary-arity function parameter type `idx` (`0..3` inline in `SymFnSigSoA`, `>= 4` from `SYM_CS_MONO_ARG_BASE` via `Aux`).
 let phgFnParamTy (sym: SymStore) (sigId: int) (idx: int) : int =
@@ -704,19 +681,7 @@ let rec isTrivialGlobalConst (nid: int) (ast: AstSoA) (depth: int) : bool =
 /// Read arbitrary-arity DU case payload type `idx` (`0..2` inline in `SymDuCaseSoA` when `pc <= 3`;
 /// when `pc > 3`, `0..1` inline and `2..pc-1` stored in `SYM_CS_MONO_ARG_BASE` via `P2`).
 let phgDuCasePayloadTy (sym: SymStore) (caseId: int) (idx: int) : int =
-    let sDc = sym.Core.DuCase
-    if caseId < 0 || caseId >= sDc.PayCnt.Length then (int PrimType.Unknown)
-    else
-        let pc = sDc.PayCnt.[caseId]
-        if idx < 0 || idx >= pc then (int PrimType.Unknown)
-        elif idx = 0 then sDc.P0.[caseId]
-        elif idx = 1 then sDc.P1.[caseId]
-        elif pc <= 3 then sDc.P2.[caseId]
-        else
-            let exOff = sDc.P2.[caseId]
-            if exOff >= 0 && exOff + (idx - 2) < SYM_CS_MONO_ARG_CAP then
-                sym.Raw.[(symSlot SymRegion.CsMonoArgBase) + exOff + (idx - 2)]
-            else (int PrimType.Unknown)
+    phgPayloadSlot sym.Raw sym.Core.DuCase caseId idx
 
 /// Store optional named payload field `(off, len)` on DU case `caseId` at payload slot `slot` (`0..2`).
 /// @spec-rule: rule.pattern.union-case.by-field-name.matches@0071
@@ -979,6 +944,7 @@ let phgThmInsert (phgHdr: int array) (soa: PhgTheoremSoA) (thmId: int) (premiseF
 
 /// Preserve the pristine behavior before lowering splits it at an RPC cut.
 /// @spec-rule: rule.saturation.unbounded@0239
+/// @spec-rule: rule.index.required@0062
 let liveBodyAdd (sym: SymStore) (nameTok: int) (declNode: int) (pristine: int) : int =
     ensure fun r -> r >= -1
     let slot = symSlot SymRegion.LiveBodyCnt
@@ -991,13 +957,15 @@ let liveBodyAdd (sym: SymStore) (nameTok: int) (declNode: int) (pristine: int) :
             let data : int array = Array.zeroCreate words
             if capacity > 0 && 3 * capacity <= data.Length then
                 let next = symLiveBodies data 0 capacity
-                for i = 0 to n - 1 do
+                let mutable i = 0
+                while i >= 0 && i < n && i < next.NameTok.Length && i < old.NameTok.Length && i < next.DeclNode.Length && i < old.DeclNode.Length && i < next.Pristine.Length && i < old.Pristine.Length do
                     next.NameTok.[i] <- old.NameTok.[i]
                     next.DeclNode.[i] <- old.DeclNode.[i]
                     next.Pristine.[i] <- old.Pristine.[i]
-                sym.Actors.Bodies <- next
+                    i <- i + 1
+                if i = n then sym.Actors.Bodies <- next
     let rows = sym.Actors.Bodies
-    if n < 0 || n >= rows.NameTok.Length then -1
+    if n < 0 || n >= rows.NameTok.Length || n >= rows.DeclNode.Length || n >= rows.Pristine.Length then -1
     else
         rows.NameTok.[n] <- nameTok
         rows.DeclNode.[n] <- declNode
@@ -1023,6 +991,7 @@ let rpcWaitCnt (sym: SymStore) : int =
 /// Grow before publishing a row. Never drop a wait or its source anchor
 /// when the program exceeds the initial symbol-store reservation.
 /// @spec-rule: rule.saturation.unbounded@0239, rule.rpc.unresolved-supervised@0173
+/// @spec-rule: rule.index.required@0062
 let rpcWaitAdd (sym: SymStore) (callNode: int) (cls: RpcWaitClass) (payload: int) (anchorTok: int) : int =
     ensure fun r -> r >= -1
     let slot = symSlot SymRegion.RpcWaitCnt
@@ -1035,14 +1004,16 @@ let rpcWaitAdd (sym: SymStore) (callNode: int) (cls: RpcWaitClass) (payload: int
             let data : int array = Array.zeroCreate words
             if capacity > 0 && 4 * capacity <= data.Length then
                 let next = symRpcWaits data 0 capacity
-                for i = 0 to n - 1 do
+                let mutable i = 0
+                while i >= 0 && i < n && i < next.CallNode.Length && i < old.CallNode.Length && i < next.Class.Length && i < old.Class.Length && i < next.Payload.Length && i < old.Payload.Length && i < next.Anchor.Length && i < old.Anchor.Length do
                     next.CallNode.[i] <- old.CallNode.[i]
                     next.Class.[i] <- old.Class.[i]
                     next.Payload.[i] <- old.Payload.[i]
                     next.Anchor.[i] <- old.Anchor.[i]
-                sym.Actors.Waits <- next
+                    i <- i + 1
+                if i = n then sym.Actors.Waits <- next
     let rows = sym.Actors.Waits
-    if n < 0 || n >= rows.CallNode.Length then -1
+    if n < 0 || n >= rows.CallNode.Length || n >= rows.Class.Length || n >= rows.Payload.Length || n >= rows.Anchor.Length then -1
     else
         rows.CallNode.[n] <- callNode
         rows.Class.[n] <- int cls
@@ -1051,25 +1022,29 @@ let rpcWaitAdd (sym: SymStore) (callNode: int) (cls: RpcWaitClass) (payload: int
         sym.Raw.[slot] <- n + 1
         n
 
+/// @spec-rule: rule.index.required@0062
 let rpcWaitClassAt (sym: SymStore) (row: int) : RpcWaitClass =
-    if row < 0 || row >= rpcWaitCnt sym then RpcWaitClass.Unresolved
+    if row < 0 || row >= rpcWaitCnt sym || row >= sym.Actors.Waits.Class.Length then RpcWaitClass.Unresolved
     else toRpcWaitClass sym.Actors.Waits.Class.[row]
 
 /// Never interpret a priority as a supervision request after a bad class tag.
+/// @spec-rule: rule.index.required@0062
 let rpcWaitPayloadAt (sym: SymStore) (row: int) : int =
-    if row < 0 || row >= rpcWaitCnt sym then int RpcWaitReason.UnprovedWaitOrder
+    if row < 0 || row >= rpcWaitCnt sym || row >= sym.Actors.Waits.Class.Length || row >= sym.Actors.Waits.Payload.Length then int RpcWaitReason.UnprovedWaitOrder
     else
         let cls = sym.Actors.Waits.Class.[row]
         if cls <> int (toRpcWaitClass cls) then int RpcWaitReason.UnprovedWaitOrder
         else sym.Actors.Waits.Payload.[row]
 
+/// @spec-rule: rule.index.required@0062
 let rpcWaitAnchorAt (sym: SymStore) (row: int) : int =
-    if row < 0 || row >= rpcWaitCnt sym then -1 else sym.Actors.Waits.Anchor.[row]
+    if row < 0 || row >= rpcWaitCnt sym || row >= sym.Actors.Waits.Anchor.Length then -1 else sym.Actors.Waits.Anchor.[row]
 
+/// @spec-rule: rule.index.required@0062
 let rpcWaitDemote (sym: SymStore) (row: int) (reason: RpcWaitReason) : unit =
-    if row >= 0 && row < rpcWaitCnt sym then
+    if row >= 0 && row < rpcWaitCnt sym && row < sym.Actors.Waits.Class.Length then
         sym.Actors.Waits.Class.[row] <- int RpcWaitClass.Unresolved
-        sym.Actors.Waits.Payload.[row] <- int reason
+        if row < sym.Actors.Waits.Payload.Length then sym.Actors.Waits.Payload.[row] <- int reason
 
 /// Stamp a T4 lowering-preservation flag (`PHG_T4_NO_FASTMATH` or `PHG_T4_BRANCHLESS`) onto the settled PHG header.
 /// @spec-rule: rule.exact-accumulation.no-unproved-reassociation@0226, rule.arithmetic.not-fused@0108

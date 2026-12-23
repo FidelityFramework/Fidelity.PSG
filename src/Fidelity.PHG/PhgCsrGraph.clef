@@ -56,6 +56,7 @@ let phgResetObligationLinks (obs: PhgObsSoA) (retained: int) : unit =
     i <- 0
     while i < retained && i < obs.Site.Length do
         phgLinkObligation obs i obs.Site.[i].Idx
+        obs.CheckRow.[i] <- nodeIndex 0
         obs.IndexSign.[i] <- 0
         obs.IndexUpper.[i] <- -1
         i <- i + 1
@@ -63,8 +64,12 @@ let phgResetObligationLinks (obs: PhgObsSoA) (retained: int) : unit =
 /// @spec-rule: rule.standing.exactly-one@0009
 let phgAddObligation (phgHdr: int array) (phgObs: PhgObsSoA) (siteNodeId: int) (kind: int) (status: int) (lo: int) (hi: int) (auxBits: int) : int =
     let idx = phgHdr.[(phgHdrSlot PhgHdrSlot.ObCnt)]
-    check (phgObsSlotValid phgObs idx) then
+    let count = phgHdr.[phgHdrSlot PhgHdrSlot.NodeCnt]
+    check (phgObsSlotValid phgObs idx && siteNodeId > 0 && siteNodeId < count &&
+           kind > int ObligationKind.None && kind <= int ObligationKind.LiteralConstant &&
+           status >= int ObligationStatus.Static && status <= int ObligationStatus.Violated) then
         phgObs.Site.[idx] <- nodeIndex siteNodeId
+        phgObs.CheckRow.[idx] <- nodeIndex 0
         phgObs.IndexSign.[idx] <- 0
         phgObs.IndexUpper.[idx] <- -1
         phgLinkObligation phgObs idx siteNodeId
@@ -79,9 +84,48 @@ let phgAddObligation (phgHdr: int array) (phgObs: PhgObsSoA) (siteNodeId: int) (
         phgObs.Head.[phgObs.Site.Length] <- nodeIndex 1
         -1
 
-let phgSetObligationStatus (phgHdr: int array) (phgObs: PhgObsSoA) (idx: int) (newStatus: int) : unit =
-    if idx >= 0 && idx < phgHdr.[(phgHdrSlot PhgHdrSlot.ObCnt)] && idx < phgObs.Status.Length then
-        phgObs.Status.[idx] <- toObligationStatus newStatus
+/// A later pass must address the same occurrence and kind. In particular
+/// conditional bounds cannot upgrade another guard or erase a violation.
+/// @spec-rule: rule.saturation.identity@0239, rule.standing.exactly-one@0009
+let phgSetObligationStatus (hdr: int array) (obs: PhgObsSoA) (idx: int) (site: int) (kind: ObligationKind) (status: ObligationStatus) : unit =
+    if idx < 0 || idx >= hdr.[phgHdrSlot PhgHdrSlot.ObCnt] || idx >= obs.Site.Length ||
+       site <= 0 || obs.Site.[idx].Idx <> site || kind = ObligationKind.None || obs.Kind.[idx] <> kind ||
+       (kind = ObligationKind.ContractCheck && obs.Status.[idx] <> status) ||
+       (obs.Status.[idx] = ObligationStatus.Violated && status <> ObligationStatus.Violated) then
+        obs.Head.[obs.Site.Length] <- nodeIndex 1
+    else obs.Status.[idx] <- status
+
+/// One site-kind pair denotes at most one structural obligation. A call
+/// with multiple preconditions or a repeated check requires an explicit row.
+/// @spec-rule: rule.saturation.identity@0239, rule.saturation.dependencies@0239
+let phgUniqueObligation (hdr: int array) (obs: PhgObsSoA) (site: int) (kind: ObligationKind) : int =
+    let mutable i = phgFirstObligation obs site
+    let mutable limit = min obs.Site.Length hdr.[phgHdrSlot PhgHdrSlot.ObCnt]
+    let mutable found = -1
+    while i >= 0 && i < limit && found <> -2 do
+        decreases limit
+        if obs.Site.[i].Idx = site && obs.Kind.[i] = kind then
+            found <- if found = -1 then i else -2
+        limit <- i
+        i <- obs.Prev.[i].Idx - 1
+    if i = -1 && found >= 0 then found else -1
+
+/// Validate the bound, operand and extent for the exact indexed read or
+/// store. A distance from the end has a different endpoint convention.
+/// @spec-rule: rule.index.required@0062, rule.saturation.evidence@0239
+let phgCommitIndexBound (ast: AstSoA) (hdr: int array) (obs: PhgObsSoA) (journal: PhgJournal) (rule: PhgInference) (row: int) (site: int) (index: int) (extent: int) (bound: int) : unit =
+    let valid =
+        if rule = PhgInference.FromEndDischarge then bound > 0 && bound <= extent
+        elif rule = PhgInference.ExtentDischarge || rule = PhgInference.MaskDischarge || rule = PhgInference.RangeDischarge then bound >= 0 && bound < extent
+        else false
+    if valid && site >= 0 && site < ast.Kind.Length && index >= 0 && index < ast.Kind.Length &&
+       (ast.Kind.[site] = NodeKind.Index || ast.Kind.[site] = NodeKind.AssignIdx) &&
+       ast.F2.[site].Idx = index && row >= 0 && row < obs.Site.Length && obs.Aux.[row].Idx = index &&
+       obs.Status.[row] = ObligationStatus.Pending && not ast.BoundsConflict.[site] &&
+       phgUniqueObligation hdr obs (site + 1) ObligationKind.ArrBounds = row then
+        phgSetObligationStatus hdr obs row (site + 1) ObligationKind.ArrBounds ObligationStatus.Static
+        phgRecord journal rule site index extent bound
+    else journal.State.[7] <- 1
 
 let phgRecountObligations (phgHdr: int array) (phgObs: PhgObsSoA) : unit =
     let rawCnt = phgHdr.[(phgHdrSlot PhgHdrSlot.ObCnt)]
@@ -106,50 +150,358 @@ let phgRecountObligations (phgHdr: int array) (phgObs: PhgObsSoA) : unit =
     phgHdr.[(phgHdrSlot PhgHdrSlot.ObSolver)] <- s2
     phgHdr.[(phgHdrSlot PhgHdrSlot.ObViolated)] <- s3
 
-/// @spec-rule: rule.contracts.erased-clauses-proof-only@0038
-let phgPublishContract (origin: PhgInference) (phgHdr: int array) (phgCts: PhgCtsSoA) (ownerId: int) (clauseId: int) (predId: int) (elseId: int) (clauseKind: int) (discharge: int) (flags: int) (auxId: int) : int =
-    let idx = phgHdr.[(phgHdrSlot PhgHdrSlot.CtCnt)]
-    phgReserveContract phgCts idx
-    let rows = phgCts.Rows
-    check (phgCtsSlotValid rows idx) then
-        rows.Owner.[idx] <- nodeIndex ownerId
-        rows.Clause.[idx] <- nodeIndex clauseId
-        rows.Pred.[idx] <- nodeIndex predId
-        rows.Else.[idx] <- nodeIndex elseId
-        rows.Packed.[idx] <- phgCtPacked clauseKind discharge flags
-        rows.Aux.[idx] <- nodeIndex auxId
-        phgHdr.[(phgHdrSlot PhgHdrSlot.CtCnt)] <- idx + 1
-        if phgCts.Journal.State.[0] <> 0 then
-            let hasPath = clauseKind = int ContractKind.Ensure || clauseKind = int ContractKind.Prove
-            let path = if hasPath && auxId > 0 then auxId else 0
-            let context = (path <<< 32) ||| (ownerId &&& 0xFFFFFFFF)
-            phgRecord phgCts.Journal origin clauseId predId context discharge
-        idx
+/// Validate raw fields before any lossy packing. Kernel and product evidence
+/// belong to disjoint rule families. A dynamic decision needs a runtime arm.
+/// @spec-rule: rule.saturation.identity@0239, rule.standing.exactly-one@0009
+let phgJudgmentFields (n: int) (owner: int) (site: int) (pred: int) (alt: int) (kind: int) (ds: int) (flags: int) (aux: int) : bool =
+    owner >= 0 && owner < n && site > 0 && site < n && pred > 0 && pred < n &&
+    (alt = -1 || (alt > 0 && alt < n && kind = int ContractKind.Check)) &&
+    (aux = -1 || (aux > 0 && aux < n)) && flags >= 0 && flags <= 255 &&
+    kind >= 0 && kind <= int ContractKind.TypeInvariant && ds >= 0 && ds <= int ContractDischarge.Vacuous &&
+    (ds <> int ContractDischarge.Kernel || kind = int ContractKind.TheoremApp || kind = int ContractKind.Decreases) &&
+    (ds <> int ContractDischarge.Product || (kind >= int ContractKind.RelationalEq && kind <= int ContractKind.DistBound)) &&
+    (ds <> int ContractDischarge.Dynamic || kind = int ContractKind.Check)
+
+/// Reserve both halves of a contract before validating the first row
+/// or a row crossing the current support capacity.
+/// @spec-rule: rule.saturation.dependencies@0239, rule.saturation.evidence@0239
+let phgReserveSupport (cts: PhgCtsSoA) (row: int) : unit =
+    let pos = row * PHG_SUPPORT_WORDS
+    let old = cts.Support
+    if pos + PHG_SUPPORT_WORDS > old.Length then
+        let next = Array.zeroCreate (max (pos + PHG_SUPPORT_WORDS) (max 256 (old.Length * 2)))
+        Array.blit old 0 next 0 old.Length
+        cts.Support <- next
+
+/// @spec-rule: rule.saturation.dependencies@0239, rule.saturation.evidence@0239
+let phgLinkJudgment (ast: AstSoA) (cts: PhgCtsSoA) (origin: PhgInference) (row: int) : unit =
+    let pos = row * PHG_SUPPORT_WORDS
+    let words = cts.Support
+    let heads = cts.Dependents
+    let rows = cts.Rows
+    let site = rows.Clause.[row].Idx - 1
+    let pred = rows.Pred.[row].Idx - 1
+    words.[pos + 7] <- cts.Revision
+    words.[pos + PHG_GUARD_SOURCE] <- if ast.Kind.[site] = NodeKind.Check then ast.F5.[site] else 0
+    words.[pos + PHG_GUARD_TARGET] <- 0
+    words.[pos + 8] <- int origin
+    words.[pos + 9] <- ast.Control.[site]
+    words.[pos + 10] <- ast.Definition.[pred].Idx
+    words.[pos + 11] <- ast.Ty.[pred].Idx
+    words.[pos + 12] <- ast.StorageEffects.[pred]
+    words.[pos + 13] <- ast.Owner.[site]
+    words.[pos + 14] <- ast.Target.[pred]
+    words.[pos + 15] <- phgCtPackI32 rows.Packed.[row]
+    words.[pos + 16] <- rows.Owner.[row].Idx
+    words.[pos + 17] <- site
+    words.[pos + 18] <- pred
+    words.[pos + 19] <- rows.Else.[row].Idx
+    words.[pos + 20] <- rows.Aux.[row].Idx
+    words.[pos + 21] <- int ast.Kind.[pred]
+    words.[pos + 22] <- ast.F1.[pred].Idx
+    words.[pos + 23] <- ast.F2.[pred].Idx
+    words.[pos + 24] <- ast.F3.[pred].Idx
+    words.[pos + 25] <- ast.F4.[pred].Idx
+    words.[pos + 26] <- ast.F5.[pred]
+    words.[pos + 27] <- ast.ValueArgs.[pred]
+    words.[pos + 28] <- ast.Control.[pred]
+    words.[pos + 29] <- ast.Owner.[pred]
+    words.[pos + 30] <- if ast.Pure.[pred] then 1 else 0
+    words.[pos + PHG_CHECK_WITNESS] <- 0
+    words.[pos + PHG_PREMISE_FIRST] <- 0
+    words.[pos + PHG_PREMISE_USER] <- 0
+    words.[pos + PHG_PROOF_DECL] <- 0
+    phgCaptureInputs ast cts row pred
+    let mutable role = 0
+    while role < 7 do
+        decreases (7 - role)
+        let node = phgSupportNode rows words row role
+        if node > 0 && node < heads.Length then
+            words.[pos + role] <- heads.[node]
+            heads.[node] <- pos + role + 1
+        role <- role + 1
+
+/// A rank entry feeds the step and any requirement carried across
+/// a recursive capture. Keep distinct rows even at a shared call site.
+/// A malformed list cannot be repaired by appending a fresh use.
+/// @spec-rule: rule.saturation.dependencies@0239, rule.saturation.revision@0239
+let phgLinkRank (cts: PhgCtsSoA) (row: int) (rank: int) : int =
+    let words = cts.Support
+    let pos = row * PHG_SUPPORT_WORDS
+    let h = pos + PHG_RANK_FIRST
+    let t = pos + PHG_RANK_LAST
+    let newer = pos + PHG_RANK_NEWER
+    let older = pos + PHG_RANK_OLDER
+    if rank < 0 || rank > row || h < 0 || h >= words.Length || t < 0 || t >= words.Length ||
+       newer < 0 || newer >= words.Length || older < 0 || older >= words.Length then -1
     else
-        phgCts.Journal.State.[5] <- 1
+        words.[h] <- 0
+        words.[t] <- 0
+        words.[newer] <- 0
+        words.[older] <- 0
+        if rank = 0 then 0
+        else
+            let root = (rank - 1) * PHG_SUPPORT_WORDS
+            let head = root + PHG_RANK_FIRST
+            let tail = root + PHG_RANK_LAST
+            if head < 0 || head >= words.Length || tail < 0 || tail >= words.Length then -1
+            else
+                let prior = words.[head]
+                if prior = 0 && words.[tail] = 0 then
+                    words.[tail] <- row + 1
+                    words.[head] <- row + 1
+                    rank
+                elif prior <= rank || prior > row || not (phgRankEdge cts (prior - 1) rank row) then -1
+                else
+                    let link = (prior - 1) * PHG_SUPPORT_WORDS + PHG_RANK_NEWER
+                    if link < 0 || link >= words.Length || words.[link] <> 0 then -1
+                    else
+                        words.[older] <- prior
+                        words.[link] <- row + 1
+                        words.[head] <- row + 1
+                        rank
+
+
+/// Each admission recovers the current context rather than trusting any
+/// worker or cache row numbers. Growing the table cannot change a row ID.
+/// @spec-rule: rule.require.premise@0038, rule.saturation.dependencies@0239
+let phgLinkContext (ast: AstSoA) (cts: PhgCtsSoA) (row: int) : unit =
+    let words = cts.Support
+    let pos = row * PHG_SUPPORT_WORDS
+    let body = phgScopeBody ast cts row
+    let parent = phgScopeParent ast cts row body
+    words.[pos + PHG_DESCENT_ENTRY] <- phgLinkRank cts row (phgRankEntry ast cts row)
+    words.[pos + PHG_SCOPE_BODY] <- body + 1
+    words.[pos + PHG_SCOPE_PARENT] <- parent
+    words.[pos + PHG_SCOPE_FIRST] <- 0
+    words.[pos + PHG_SCOPE_NEWER] <- 0
+    words.[pos + PHG_SCOPE_OLDER] <- 0
+    if parent > 0 && parent <= row then
+        let head = (parent - 1) * PHG_SUPPORT_WORDS + PHG_SCOPE_FIRST
+        let last = words.[head]
+        words.[pos + PHG_SCOPE_OLDER] <- last
+        if last > parent && last <= row then words.[(last - 1) * PHG_SUPPORT_WORDS + PHG_SCOPE_NEWER] <- row + 1
+        words.[head] <- row + 1
+    let order = phgScopeEvidence ast cts row
+    words.[pos + PHG_SCOPE_RULE] <- order.Test
+    words.[pos + PHG_SCOPE_MASK] <- order.Possible
+    words.[pos + PHG_SCOPE_TERMS] <- order.Terms
+    words.[pos + PHG_ENTRY_SIGNS] <- order.Entry
+    words.[pos + PHG_FORMULA] <- phgFormulaEvidence ast cts row order
+
+/// @spec-rule: rule.contracts.erased-clauses-proof-only@0038
+/// @spec-rule: rule.index.required@0062
+let phgPublishContract (ast: AstSoA) (origin: PhgInference) (phgHdr: int array) (phgCts: PhgCtsSoA) (ownerId: int) (clauseId: int) (predId: int) (elseId: int) (clauseKind: int) (discharge: int) (flags: int) (auxId: int) : int =
+    if phgHdr.Length < 32 then
+        phgCts.Journal.State.[7] <- 1
         -1
+    else
+        let idx = phgHdr.[(phgHdrSlot PhgHdrSlot.CtCnt)]
+        phgReserveContract phgCts idx
+        if idx >= 0 && idx < phgCts.Rows.Owner.Length then phgReserveSupport phgCts idx
+        let rows = phgCts.Rows
+        let n = phgHdr.[phgHdrSlot PhgHdrSlot.NodeCnt]
+        let live = n = phgCts.Dependents.Length && n <= ast.Kind.Length + 1 && phgCts.Revision = phgHdr.[phgHdrSlot PhgHdrSlot.RevId]
+        let shaped = live && phgContractOrigin (int origin) && phgJudgmentFields n ownerId clauseId predId elseId clauseKind discharge flags auxId
+        let first =
+            if not shaped then -1
+            elif discharge = int ContractDischarge.Kernel then
+                phgKernelPremises ast phgHdr phgCts idx ownerId (clauseId - 1) (predId - 1) clauseKind (int origin) false
+            else idx
+        check (phgCtsSlotValid rows idx && shaped && first >= 0 && first <= idx &&
+               idx >= 0 && idx < phgCts.Support.Length / PHG_SUPPORT_WORDS) then
+            rows.Owner.[idx] <- nodeIndex ownerId
+            rows.Clause.[idx] <- nodeIndex clauseId
+            rows.Pred.[idx] <- nodeIndex predId
+            rows.Else.[idx] <- nodeIndex elseId
+            rows.Packed.[idx] <- phgCtPacked clauseKind discharge flags
+            rows.Aux.[idx] <- nodeIndex auxId
+            let order = phgOrderEvidence ast phgCts idx
+            phgLinkJudgment ast phgCts origin idx
+            let proofAt = idx * PHG_SUPPORT_WORDS
+            phgCts.Support.[proofAt + PHG_ORDER_RULE] <- order.Rule
+            phgCts.Support.[proofAt + PHG_ORDER_GAP] <- order.Gap
+            phgCts.Support.[proofAt + PHG_ORDER_AXES] <- order.Axes
+            phgLinkContext ast phgCts idx
+            // Live analysis can still visit both branches. Cached and merged
+            // decisions must agree with the checked proof before import.
+            if origin = PhgInference.Contract && clauseKind = int ContractKind.Check &&
+               discharge = int ContractDischarge.Proved && not (phgCheckDecided phgCts idx) then
+                rows.Packed.[idx] <- phgCtPacked clauseKind (int ContractDischarge.Dynamic) flags
+                phgCts.Support.[proofAt + 15] <- phgCtPackI32 rows.Packed.[idx]
+            phgHdr.[(phgHdrSlot PhgHdrSlot.CtCnt)] <- idx + 1
+            if discharge = int ContractDischarge.Kernel then
+                let words = phgCts.Support
+                let pos = idx * PHG_SUPPORT_WORDS
+                words.[pos + PHG_PREMISE_FIRST] <- first + 1
+                if clauseKind = int ContractKind.TheoremApp && (ast.Kind.[clauseId - 1] = NodeKind.Prove || clauseId = predId) then
+                    words.[pos + PHG_PROOF_DECL] <- phgProofDecl ast phgCts (predId - 1) + 1
+                elif clauseKind = int ContractKind.Decreases && ast.Kind.[clauseId - 1] = NodeKind.Call then
+                    let decl = phgDescentDecl ast phgCts (clauseId - 1) (predId - 1)
+                    words.[pos + PHG_PROOF_DECL] <- decl + 1
+                    words.[pos + PHG_DESCENT_EFFECTS] <- phgDescentEffects ast decl (clauseId - 1) (phgProofMeasure ast phgCts decl)
+                let mutable prior = first
+                while prior < idx do
+                    decreases (idx - prior)
+                    words.[prior * PHG_SUPPORT_WORDS + PHG_PREMISE_USER] <- idx + 1
+                    prior <- prior + 1
+            // Every standing has the same admission test, including negative
+            // results, cached rows and worker imports. The checker re-reads
+            // the operands and the order before the first projection.
+            let current = phgCurrentJudgment ast phgHdr phgCts idx
+            if not current then
+                rows.Packed.[idx] <- phgCtPacked clauseKind (int ContractDischarge.Unsettled) flags
+                phgCts.Support.[proofAt + 15] <- phgCtPackI32 rows.Packed.[idx]
+                phgCts.Journal.State.[7] <- 1
+            elif discharge = int ContractDischarge.Kernel then
+                phgHdr.[phgHdrSlot PhgHdrSlot.T3KernelCnt] <- phgHdr.[phgHdrSlot PhgHdrSlot.T3KernelCnt] + 1
+            elif discharge = int ContractDischarge.Product then
+                phgHdr.[phgHdrSlot PhgHdrSlot.T4ProvedCnt] <- phgHdr.[phgHdrSlot PhgHdrSlot.T4ProvedCnt] + 1
+            if phgCts.Journal.State.[0] <> 0 then
+                let hasPath = clauseKind = int ContractKind.Ensure || clauseKind = int ContractKind.Prove
+                let path = if hasPath && auxId > 0 then auxId else 0
+                let context = (path <<< 32) ||| (ownerId &&& 0xFFFFFFFF)
+                phgRecord phgCts.Journal origin clauseId predId context rows.Packed.[idx].Discharge
+            if current then idx else -1
+        else
+            if first < 0 then phgCts.Journal.State.[7] <- 1
+            else phgCts.Journal.State.[5] <- 1
+            -1
 
 /// @spec-rule: rule.saturation.projection@0239, rule.saturation.evidence@0239
-let phgAddContract (phgHdr: int array) (phgCts: PhgCtsSoA) (ownerId: int) (clauseId: int) (predId: int) (elseId: int) (clauseKind: int) (discharge: int) (flags: int) (auxId: int) : int =
-    phgPublishContract PhgInference.Contract phgHdr phgCts ownerId clauseId predId elseId clauseKind discharge flags auxId
+let phgAddContract (ast: AstSoA) (phgHdr: int array) (phgCts: PhgCtsSoA) (ownerId: int) (clauseId: int) (predId: int) (elseId: int) (clauseKind: int) (discharge: int) (flags: int) (auxId: int) : int =
+    phgPublishContract ast PhgInference.Contract phgHdr phgCts ownerId clauseId predId elseId clauseKind discharge flags auxId
 
-/// Fresh, replayed and merged contracts all project through the same
-/// site/predicate pair. A dynamic path prevents elision at a shared site.
-/// @spec-rule: rule.saturation.projection@0239, rule.saturation.revision@0239, rule.check.backstopped@0034
-let phgProjectCheck (ast: AstSoA) (cts: PhgCtsSoA) (row: int) : unit =
+/// Invalidation is directed. A failed step can withdraw only its own entry
+/// proof and cannot introduce an affirmative judgment.
+/// @spec-rule: rule.saturation.dependencies@0239, rule.standing.exactly-one@0009
+let phgRejectInduction (hdr: int array) (cts: PhgCtsSoA) (row: int) (owner: int) (pred: int) (refuted: bool) : unit =
     let rows = cts.Rows
-    if row >= 0 && row < rows.Owner.Length then
+    if row >= 0 && row < hdr.[phgHdrSlot PhgHdrSlot.CtCnt] && row < rows.Owner.Length &&
+       row < cts.Support.Length / PHG_SUPPORT_WORDS && cts.Revision = hdr.[phgHdrSlot PhgHdrSlot.RevId] &&
+       cts.Support.[row * PHG_SUPPORT_WORDS + 7] = cts.Revision &&
+       rows.Owner.[row].Idx = owner && rows.Pred.[row].Idx = pred &&
+       rows.Packed.[row].Kind = int ContractKind.Invariant && rows.Packed.[row].Discharge = int ContractDischarge.Proved then
+        let old = rows.Packed.[row]
+        let ds = if refuted then int ContractDischarge.Refuted else int ContractDischarge.Unsettled
+        rows.Packed.[row] <- { old with Discharge = ds }
+        cts.Support.[row * PHG_SUPPORT_WORDS + 15] <- phgCtPackI32 rows.Packed.[row]
+        if not refuted then cts.Support.[row * PHG_SUPPORT_WORDS + PHG_FORMULA] <- 0
+        phgRecord cts.Journal PhgInference.Induction rows.Clause.[row].Idx pred old.Discharge ds
+    else cts.Journal.State.[7] <- 1
+
+type PhgInductionResult : struct =
+    { Closed: bool; Withdrawn: int }
+
+/// An induction step may use every hypothesis at the same loop head.
+/// A failed member invalidates all conclusions that relied on this group.
+/// A closed expression with its own unconditional evidence needs no
+/// induction hypothesis. It survives independently of its siblings.
+/// @spec-rule: rule.invariant.while.obligation-step@0041, rule.invariant.for.range.obligation-step@0041, rule.saturation.dependencies@0239
+let phgCloseInduction (ast: AstSoA) (hdr: int array) (cts: PhgCtsSoA) (owner: int) (sites: int array) (entries: int array) (count: int) (completed: bool) : PhgInductionResult =
+    let rows = cts.Rows
+    let mutable withdrawn = 0
+    let mutable ok = completed && count >= 0 && count <= sites.Length && count = entries.Length
+    let mutable i = 0
+    while i < count && i < sites.Length && i < entries.Length do
+        decreases (count - i)
+        let r = entries.[i]
+        let site = sites.[i]
+        if site < 0 || site >= ast.Kind.Length || ast.Kind.[site] <> NodeKind.Invariant ||
+           not (phgCurrentJudgment ast hdr cts r) || rows.Owner.[r].Idx <> owner ||
+           rows.Clause.[r].Idx <> site + 1 || rows.Pred.[r].Idx <> ast.F2.[site].Idx + 1 ||
+           rows.Packed.[r].Kind <> int ContractKind.Invariant ||
+           (i > 0 && entries.[i - 1] >= r) then
+            cts.Journal.State.[7] <- 1
+            ok <- false
+        elif rows.Packed.[r].Discharge <> int ContractDischarge.Proved then ok <- false
+        i <- i + 1
+    if not ok then
+        if i <> count || count <> entries.Length then cts.Journal.State.[7] <- 1
+        while i > 0 do
+            decreases i
+            i <- i - 1
+            let r = entries.[i]
+            let site = sites.[i]
+            if r >= 0 && r < rows.Owner.Length && site >= 0 && site < ast.Kind.Length &&
+               rows.Clause.[r].Idx = site + 1 && rows.Packed.[r].Discharge = int ContractDischarge.Proved then
+                let independent = phgCurrentJudgment ast hdr cts r &&
+                                  cts.Support.[r * PHG_SUPPORT_WORDS + PHG_ORDER_RULE] <> 0 &&
+                                  cts.Support.[r * PHG_SUPPORT_WORDS + PHG_ORDER_AXES] = 0
+                if not independent then
+                    phgRejectInduction hdr cts r owner (ast.F2.[site].Idx + 1) false
+                    if rows.Packed.[r].Discharge = int ContractDischarge.Unsettled then withdrawn <- withdrawn + 1
+    { Closed = ok; Withdrawn = withdrawn }
+
+
+/// Join the contract and obligation through the live site, owner, predicate
+/// and alternate branch. A dynamic path prevents elision at a shared site.
+/// @spec-rule: rule.saturation.projection@0239, rule.saturation.revision@0239, rule.check.backstopped@0034
+let phgProjectCheck (ast: AstSoA) (sym: SymStore) (hdr: int array) (obs: PhgObsSoA) (cts: PhgCtsSoA) (row: int) : unit =
+    let rows = cts.Rows
+    if phgCurrentJudgment ast hdr cts row then
         let site = rows.Clause.[row].Idx - 1
         let pred = rows.Pred.[row].Idx
+        let owner = rows.Owner.[row].Idx
+        let fi = if site >= 0 && site < ast.Owner.Length then ast.Owner.[site] else -1
+        let ds = rows.Packed.[row].Discharge
+        let proved = ds = int ContractDischarge.Proved
+        let status =
+            if proved then int ObligationStatus.Static
+            elif ds = int ContractDischarge.Dynamic then int ObligationStatus.Pending
+            elif ds = int ContractDischarge.Refuted then int ObligationStatus.Violated
+            else -1
+        let mutable link = phgFirstObligation obs (site + 1)
+        let mutable witness = -1
+        let mutable limit = min obs.Site.Length hdr.[phgHdrSlot PhgHdrSlot.ObCnt]
+        while link >= 0 && link < limit && witness < 0 do
+            decreases limit
+            if obs.Site.[link].Idx = site + 1 && obs.Kind.[link] = ObligationKind.ContractCheck &&
+               obs.CheckRow.[link].Idx = 0 && int obs.Status.[link] = status then
+                witness <- link
+            limit <- link
+            link <- obs.Prev.[link].Idx - 1
         if site >= 0 && site < ast.Kind.Length && ast.Kind.[site] = NodeKind.Check &&
            pred > 0 && pred <= ast.Kind.Length && ast.F2.[site].Idx = pred - 1 &&
+           ast.Ty.[pred - 1].Idx = int PrimType.Bool && witness >= 0 &&
+           rows.Else.[row].Idx = (if ast.F4.[site].Idx >= 0 then ast.F4.[site].Idx + 1 else -1) &&
+           owner > 0 && owner <= ast.Kind.Length &&
+           (fi < 0 || (fi < sym.Core.Fn.DeclNode.Length && sym.Core.Fn.DeclNode.[fi] = owner - 1)) &&
+           cts.Support.[row * PHG_SUPPORT_WORDS + PHG_CHECK_WITNESS] = 0 &&
            rows.Packed.[row].Kind = int ContractKind.Check then
-            let proved = rows.Packed.[row].Discharge = int ContractDischarge.Proved
-            if proved && not (phgMayWrite ast (pred - 1)) && ast.CheckPredicate.[site].Idx >= 0 then
+            ast.Checks.[0] <- { Header = hdr; Obligations = obs; Contracts = cts }
+            cts.Support.[row * PHG_SUPPORT_WORDS + PHG_CHECK_WITNESS] <- witness + 1
+            obs.CheckRow.[witness] <- nodeIndex (row + 1)
+            if proved && phgMayWrite ast (pred - 1) then
+                ast.CheckPredicate.[site] <- nodeIndex (-1)
+                cts.Journal.State.[7] <- 1
+            elif proved && ast.CheckPredicate.[site].Idx >= 0 then
                 ast.CheckPredicate.[site] <- rows.Pred.[row]
             else ast.CheckPredicate.[site] <- nodeIndex (-1)
-        else cts.Journal.State.[7] <- 1
+            phgRecord cts.Journal PhgInference.CheckProjection site (pred - 1) row witness
+        else
+            if site >= 0 && site < ast.Kind.Length then ast.CheckPredicate.[site] <- nodeIndex (-1)
+            cts.Journal.State.[7] <- 1
     else cts.Journal.State.[5] <- 1
+
+/// @spec-rule: rule.check.backstopped@0034, rule.standing.exactly-one@0009
+let phgCommitCheck (ast: AstSoA) (sym: SymStore) (hdr: int array) (obs: PhgObsSoA) (cts: PhgCtsSoA) (owner: int) (site: int) (ds: ContractDischarge) : int =
+    let alt = ast.F4.[site].Idx
+    let row = phgAddContract ast hdr cts owner (site + 1) (ast.F2.[site].Idx + 1) (if alt >= 0 then alt + 1 else -1) (int ContractKind.Check) (int ds) 0 (-1)
+    let actual = if row >= 0 then cts.Rows.Packed.[row].Discharge else int ContractDischarge.Dynamic
+    let status =
+        if actual = int ContractDischarge.Proved then ObligationStatus.Static
+        elif actual = int ContractDischarge.Refuted then ObligationStatus.Violated
+        else ObligationStatus.Pending
+    let accepted = if row < 0 then ObligationStatus.Pending else status
+    let ob = phgAddObligation hdr obs (site + 1) (int ObligationKind.ContractCheck) (int accepted) 0 0 0
+    if ob >= 0 && row >= 0 then phgProjectCheck ast sym hdr obs cts row
+    if ob >= 0 && row >= 0 && obs.CheckRow.[ob].Idx = row + 1 &&
+       cts.Support.[row * PHG_SUPPORT_WORDS + PHG_CHECK_WITNESS] = ob + 1 &&
+       (actual <> int ContractDischarge.Proved || not (phgMayWrite ast ast.F2.[site].Idx)) then row
+    else
+        cts.Journal.State.[7] <- 1
+        -1
 
 let phgContractOwner (phgCts: PhgCtsSoA) (idx: int) : int = phgCts.Rows.Owner.[idx].Idx
 let phgContractSite (phgCts: PhgCtsSoA) (idx: int) : int = phgCts.Rows.Clause.[idx].Idx

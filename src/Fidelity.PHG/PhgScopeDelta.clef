@@ -376,6 +376,34 @@ let verifyFphgIdx4 (data: int array) (dataLen: int) (expectedFp: int) : int =
             let actual = phg4Fnv1a64 data FPHG4_HEADER_BYTES (total - FPHG4_HEADER_BYTES)
             if actual = checksum then 1 else 0
 
+/// Preflight every participant and enum before mutating any destination.
+/// The payload checksum alone cannot justify a standing.
+/// @spec-rule: rule.saturation.identity@0239, rule.saturation.revision@0239
+let phg4RowsValid (data: int array) (off: int) (n: int) (obc: int) (ctc: int) : bool =
+    let mutable i = 0
+    let mutable ok = n > 0 && obc >= 0 && ctc >= 0 && off >= 0 && off <= data.Length &&
+                     obc <= (data.Length - off) / 32 && ctc <= (data.Length - off - obc * 32) / 24
+    while i < obc && ok do
+        decreases (obc - i)
+        let pos = off + i * 32
+        let site = phg4ReadI32LE data (pos + 20)
+        let ks = phg4ReadI32LE data (pos + 24)
+        ok <- site > 0 && site < n && ks >= 0 && (ks &&& 255) > 0 && (ks &&& 255) <= int ObligationKind.LiteralConstant &&
+              (ks >>> 8) <= int ObligationStatus.Violated
+        i <- i + 1
+    i <- 0
+    while i < ctc && ok do
+        decreases (ctc - i)
+        let pos = off + obc * 32 + i * 24
+        let raw = phg4ReadI32LE data (pos + 16)
+        let packed = phgCtUnpackI32 raw
+        ok <- raw = phgCtPackI32 packed &&
+              phgJudgmentFields n (phg4ReadI32LE data pos) (phg4ReadI32LE data (pos + 4))
+                  (phg4ReadI32LE data (pos + 8)) (phg4ReadI32LE data (pos + 12))
+                  packed.Kind packed.Discharge packed.Flags (phg4ReadI32LE data (pos + 20))
+        i <- i + 1
+    ok
+
 /// Symmetric FPHGIDX4 Schema v2 decoder: verifies integrity and restores header counts, obligations, and contracts.
 /// Returns 1 on valid decode, 0 on any magic/version/checksum/bounds failure (fail-closed).
 /// @spec-rule: rule.phase.design-time-fact-not-recomputed@0008, rule.ntu.coeffects-preserved@0232
@@ -414,7 +442,13 @@ let decodeFphgIdx4 (data: int array) (dataLen: int) (expectedFp: int) (phgHdr: i
             let obsBytes = phg4Align8 (obc * 32)
             let ctsBytes = phg4Align8 (ctc * 24)
             if off < FPHG4_HEADER_BYTES || off + obsBytes + ctsBytes > total || off + obsBytes + ctsBytes > data.Length then 0
+            elif not (phg4RowsValid data off n obc ctc) then 0
             else
+                phgCts.Support <- Array.zeroCreate 0
+                phgCts.ProofFns <- Array.zeroCreate 0
+                phgCts.ProofTokens <- tokenSoaCreate 0
+                phgCts.ProofSource <- Array.zeroCreate 0
+                phgCts.Dependents <- Array.zeroCreate 0
                 phgResetObligationLinks phgObs 0
                 let mutable i = 0
                 while i < obc do
@@ -427,6 +461,7 @@ let decodeFphgIdx4 (data: int array) (dataLen: int) (expectedFp: int) (phgHdr: i
                     let ks = phg4ReadI32LE data (bo + 24)
                     let aux = phg4ReadI32LE data (bo + 28)
                     phgObs.Site.[i] <- nodeIndex site
+                    phgObs.CheckRow.[i] <- nodeIndex 0
                     phgObs.IndexSign.[i] <- 0
                     phgObs.IndexUpper.[i] <- -1
                     phgLinkObligation phgObs i site
