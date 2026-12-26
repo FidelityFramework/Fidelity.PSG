@@ -87,24 +87,17 @@ let parseIntVal (src: int array) (tok: TokenSoA) (ti: int) : int =
             elif l >= 2 then src.[s + 1]
             else 0
         else
-            let endIdx = s + l
-            let mutable i = s
-            let mutable rad = 10
-            if endIdx - i >= 2 && src.[i] = int '0' && (src.[i + 1] = int 'x' || src.[i + 1] = int 'X') then
-                rad <- 16
-                i <- i + 2
-            let mutable acc = 0
-            while i < endIdx do
-                let c = src.[i]
-                if c <> int '_' then
-                    let d =
-                        if c >= int '0' && c <= int '9' then c - int '0'
-                        elif c >= int 'a' && c <= int 'f' then c - int 'a' + 10
-                        elif c >= int 'A' && c <= int 'F' then c - int 'A' + 10
-                        else 0
-                    acc <- acc * rad + d
-                i <- i + 1
-            acc
+            // Only a direct, checked unary minus can consume magnitude 2^63.
+            // Its low 64 bits are the representation of the signed minimum.
+            // @spec-rule: rule.width-inference.no-silent-overflow@0234
+            let magnitude = phgMagnitudeInput src tok ti true
+            if magnitude = -2 then -9223372036854775807 - 1 else magnitude
+
+/// The one high magnitude already has the bit pattern of the minimum.
+/// Only the immediate operand of a literal negation uses this conversion.
+/// @spec-rule: rule.pattern.constant.negative@0102, rule.arithmetic.integer-exact@0044
+let phgNegatedLiteral (word: int) : int =
+    if word = -9223372036854775807 - 1 then word else 0 - word
 
 let hashSlice (buf: int array) (off: int) (len: int) (seed: int) : int =
     let mutable h = (2166136261 ^^^ seed) * 16777619

@@ -1992,12 +1992,51 @@ let phgApplicationSite (ast: AstSoA) (rows: PhgContractColumns) (row: int) : int
         if scope >= 0 then scope else phgFrameScope ast rows row
 
 /// Independently read integer tokens without truncating, or using the
-/// producer's constant folder. A negative token encodes a synthetic
-/// nonnegative literal. An unsupported or out-of-range literal yields -1.
-/// @spec-rule: rule.arithmetic.integer-exact@0044, rule.saturation.identity@0239
-let phgNatural (cts: PhgCtsSoA) (ti: int) : int =
-    let tok = cts.ProofTokens
-    let src = cts.ProofSource
+/// @spec-rule: rule.literal.numeric.no-suffix@0017, rule.lexical.longest-match@0018
+let phgIntegerRadix (src: int array) (start: int) (stop: int) : int =
+    ensure fun r -> r >= 2 && r <= 16 && (r = 2 || r = 8 || r = 10 || r = 16)
+    if start < 0 || stop > src.Length || stop <= start || stop - start < 2 || src.[start] <> 48 then 10
+    else
+        let p = src.[start + 1]
+        if p = 88 || p = 120 then 16
+        elif p = 79 || p = 111 then 8
+        elif p = 66 || p = 98 then 2
+        else 10
+
+let phgIntegerDigit (ch: int) (radix: int) : int =
+    ensure fun r -> r >= -1 && r <= 15
+    let d =
+        if ch >= 48 && ch <= 57 then ch - 48
+        elif ch >= 65 && ch <= 70 then ch - 55
+        elif ch >= 97 && ch <= 102 then ch - 87
+        else -1
+    if d < radix then d else -1
+
+/// Return the end of the longest complete group. An underscore requires
+/// a preceding digit and a following digit in the same radix.
+/// @spec-rule: rule.literal.numeric.no-suffix@0017, rule.literal.numeric.integer-before-range@0017
+let phgDigitGroupsEnd (src: int array) (start: int) (stop: int) (radix: int) : int =
+    ensure fun r -> r >= 0
+    if start < 0 then 0
+    elif start >= stop || stop > src.Length then start
+    else
+        let mutable i = start
+        let mutable finish = start
+        while i < stop do
+            invariant (start <= i && i <= stop && 0 <= finish)
+            decreases (stop - i)
+            if phgIntegerDigit src.[i] radix >= 0 then
+                i <- i + 1
+                finish <- i
+            elif i > start && src.[i] = 95 && i + 1 < stop && phgIntegerDigit src.[i + 1] radix >= 0 then
+                i <- i + 2
+                finish <- i
+            else i <- stop
+        finish
+
+/// The optional last carry denotes the unsigned magnitude of the signed
+/// minimum. Only a checked unary minus may consume that distinct result.
+let phgMagnitudeInput (src: int array) (tok: TokenSoA) (ti: int) (minimum: bool) : int =
     if ti < 0 then 0 - (ti + 1)
     elif ti >= tok.Start.Length || ti >= tok.Len.Length then -1
     else
@@ -2005,31 +2044,38 @@ let phgNatural (cts: PhgCtsSoA) (ti: int) : int =
         let count = tok.Len.[ti].Pos
         if start < 0 || count < 1 || count > src.Length || start > src.Length - count then -1
         else
-            let mutable radix = 10
-            if count >= 3 && src.[start] = 48 then
-                let p = src.[start + 1]
-                if p = 88 || p = 120 then radix <- 16
-                elif p = 79 || p = 111 then radix <- 8
-                elif p = 66 || p = 98 then radix <- 2
-            let mutable i = if radix = 10 then 0 else 2
-            let mutable result = 0
-            let mutable digit = false
-            while result >= 0 && i < count do
-                decreases (count - i)
-                let ch = src.[start + i]
-                if ch = 95 && digit then digit <- false
-                else
-                    let d =
-                        if ch >= 48 && ch <= 57 then ch - 48
-                        elif ch >= 65 && ch <= 70 then ch - 55
-                        elif ch >= 97 && ch <= 102 then ch - 87
-                        else -1
-                    if d < 0 || d >= radix || result > (9223372036854775807 - d) / radix then result <- -1
+            let radix = phgIntegerRadix src start (start + count)
+            if radix <> 10 && count < 2 then -1
+            else
+                let mutable i = if radix = 10 then 0 else 2
+                let mutable result = 0
+                let mutable digit = false
+                while result >= 0 && i >= 0 && i < count do
+                    decreases (count - i)
+                    let ch = src.[start + i]
+                    if ch = 95 && digit then digit <- false
                     else
-                        result <- result * radix + d
-                        digit <- true
-                i <- i + 1
-            if digit then result else -1
+                        let d = phgIntegerDigit ch radix
+                        if d < 0 then result <- -1
+                        elif result > (9223372036854775807 - d) / radix then
+                            digit <- true
+                            let carry = 9223372036854775807 % radix + 1
+                            let prefix = 9223372036854775807 / radix + carry / radix
+                            result <- if minimum && i = count - 1 && result = prefix && d = carry % radix then -2 else -1
+                        else
+                            result <- result * radix + d
+                            digit <- true
+                    i <- i + 1
+                if digit then result else -1
+
+let phgNaturalInput (src: int array) (tok: TokenSoA) (ti: int) : int =
+    phgMagnitudeInput src tok ti false
+
+/// producer's constant folder. A negative token encodes a synthetic
+/// nonnegative literal. An unsupported or out-of-range literal yields -1.
+/// @spec-rule: rule.arithmetic.integer-exact@0044, rule.saturation.identity@0239
+let phgNatural (cts: PhgCtsSoA) (ti: int) : int =
+    phgNaturalInput cts.ProofSource cts.ProofTokens ti
 
 /// Resolve a qualified enumeration member independently of its folded
 /// integer. An enumeration is open. Neither its extrema nor its named
