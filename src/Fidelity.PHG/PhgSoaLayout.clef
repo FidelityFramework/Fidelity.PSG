@@ -1363,6 +1363,52 @@ let phgSkipGuard (journal: PhgJournal) (flow: PhgMatchFlow) (row: int) (arm: int
         journal.State.[10] <- flow.NextGuard.[row] + 1
         phgRecord journal PhgInference.GuardSkipped arm guard flow.Incoming.[row] flow.NextGuard.[row]
 
+let literal SYM_WORK_STATE_LEN = 16
+let literal SYM_WORK_REACH_SETTLED = 0
+let literal SYM_WORK_JS_IN_ASYNC = 1
+let literal SYM_WORK_COMP_BUF = 2
+let literal SYM_WORK_COMP_CNT = 3
+let literal SYM_WORK_COMP_CAP = 4
+let literal SYM_WORK_COMP_ARR_TY = 5
+let literal SYM_WORK_USE_BOX_OCTET = 6
+let literal SYM_WORK_INTERN_OVERFLOW = 7
+let literal SYM_WORK_USE_EMPTY_I8 = 8
+let literal SYM_WORK_PHG_NODE_CNT = 9
+let literal SYM_WORK_MATCH_PLAN_CNT = 10
+let literal SYM_WORK_MATCH_LUT_CNT = 11
+
+type SymWorkSoA : struct =
+    { FnFlags: int array
+      FnRetTy: int array
+      RecFldTy: int array
+      CapTy: int array
+      State: int array
+      MatchPlanRaw: int array
+      MatchPlan: SymMatchPlanSoA
+      MatchLut: int array }
+
+let symWorkSoaCreate () : SymWorkSoA =
+    ensure fun r ->
+        r.FnFlags.Length = SYM_FN_CAP && r.FnRetTy.Length = SYM_FN_CAP &&
+        r.RecFldTy.Length = SYM_REC_FLD_CAP && r.CapTy.Length = SYM_CAP_CAP &&
+        r.State.Length = SYM_WORK_STATE_LEN &&
+        r.MatchPlanRaw.Length = SYM_MATCH_PLAN_CAP * 4 &&
+        r.MatchLut.Length = SYM_MATCH_LUT_CAP
+    let mpRaw : int array = Array.zeroCreate (SYM_MATCH_PLAN_CAP * 4)
+    let mp : SymMatchPlanSoA =
+        { Kind = View.slice (0 * SYM_MATCH_PLAN_CAP) (1 * SYM_MATCH_PLAN_CAP - 1) mpRaw
+          MinTag = View.slice (1 * SYM_MATCH_PLAN_CAP) (2 * SYM_MATCH_PLAN_CAP - 1) mpRaw
+          Mask = View.slice (2 * SYM_MATCH_PLAN_CAP) (3 * SYM_MATCH_PLAN_CAP - 1) mpRaw
+          Aux = View.slice (3 * SYM_MATCH_PLAN_CAP) (4 * SYM_MATCH_PLAN_CAP - 1) mpRaw }
+    { FnFlags = Array.zeroCreate SYM_FN_CAP
+      FnRetTy = Array.zeroCreate SYM_FN_CAP
+      RecFldTy = Array.zeroCreate SYM_REC_FLD_CAP
+      CapTy = Array.zeroCreate SYM_CAP_CAP
+      State = Array.zeroCreate SYM_WORK_STATE_LEN
+      MatchPlanRaw = mpRaw
+      MatchPlan = mp
+      MatchLut = Array.zeroCreate SYM_MATCH_LUT_CAP }
+
 type SymStore : struct =
     { Raw: int array
       Actors: SymActorStore
@@ -1375,7 +1421,8 @@ type SymStore : struct =
       Writes: PhgEffectProjection
       PurityRequests: PhgPurityRequests
       InvariantReach: int array
-      Dir: DirState }
+      Dir: DirState
+      Work: SymWorkSoA }
 
 let symStoreCreate (cap: int) : SymStore =
     ensure fun r -> r.Raw.Length >= SYM_CAP
@@ -1403,7 +1450,111 @@ let symStoreCreate (cap: int) : SymStore =
         { Abbrev = symAbbrevSoaOfSym raw; CsConstr = symCsConstrSoaOfSym raw; CsMem = symCsMemSoaOfSym raw
           CsLaw = symCsLawSoaOfSym raw; FnCsMap = symFnCsMapSoaOfSym raw; CsAblaw = symCsAblawSoaOfSym raw }
       Zi = ziBitsetSoaOfSym raw
-      Dir = dirStateCreate () }
+      Dir = dirStateCreate ()
+      Work = symWorkSoaCreate () }
+
+let symEffFnFlags (sym: SymStore) (fi: int) : int =
+    if fi < 0 || fi >= SYM_FN_CAP then 0
+    else
+        let baseFl = sym.Core.Fn.Flags.[fi]
+        let wFl = sym.Work.FnFlags.[fi]
+        let reachSettled = sym.Work.State.[SYM_WORK_REACH_SETTLED] <> 0
+        let withReach =
+            if reachSettled then
+                (baseFl &&& (~~~(int FnFlag.Unreachable))) ||| (wFl &&& (int FnFlag.Unreachable))
+            else baseFl
+        let withFresh = withReach ||| (wFl &&& (int FnFlag.ReturnsFreshOwned))
+        if (wFl &&& (int FnFlag.CExport)) <> 0 then
+            let expMask = (int FnFlag.CExport) ||| (15 <<< 8)
+            let cleared = withFresh &&& (~~~((int FnFlag.Unreachable) ||| (15 <<< 8)))
+            let reachBit = if reachSettled then (wFl &&& (int FnFlag.Unreachable)) else 0
+            cleared ||| (wFl &&& expMask) ||| reachBit
+        else withFresh
+
+let symFnIsUnreachable (sym: SymStore) (fi: int) : bool =
+    hasFnFlag (symEffFnFlags sym fi) FnFlag.Unreachable
+
+let symFnIsCExport (sym: SymStore) (fi: int) : bool =
+    hasFnFlag (symEffFnFlags sym fi) FnFlag.CExport
+
+let symFnReturnsFreshOwned (sym: SymStore) (fi: int) : bool =
+    hasFnFlag (symEffFnFlags sym fi) FnFlag.ReturnsFreshOwned
+
+let symEffFnRetTy (sym: SymStore) (fi: int) : int =
+    if fi < 0 || fi >= SYM_FN_CAP then 0
+    else
+        let w = sym.Work.FnRetTy.[fi]
+        if w > 0 then w else sym.Core.Fn.RetTy.[fi]
+
+let symEffRecFldTy (sym: SymStore) (rfi: int) : int =
+    if rfi < 0 || rfi >= SYM_REC_FLD_CAP then 0
+    else
+        let w = sym.Work.RecFldTy.[rfi]
+        if w > 0 then w else sym.Core.RecFld.Ty.[rfi]
+
+let symEffCapTy (sym: SymStore) (ci: int) : int =
+    if ci < 0 || ci >= SYM_CAP_CAP then 0
+    else
+        let w = sym.Work.CapTy.[ci]
+        if w > 0 then w else sym.Ext.Cap.Ty.[ci]
+
+let symUseEmptyI8Global (sym: SymStore) : bool =
+    let idx = mlirFlagIdx MlirFlagSlot.UseEmptyI8Global
+    (idx < sym.Raw.Length && sym.Raw.[idx] <> 0) ||
+    (SYM_WORK_USE_EMPTY_I8 < sym.Work.State.Length && sym.Work.State.[SYM_WORK_USE_EMPTY_I8] <> 0)
+
+let symUseBoxOctetView (sym: SymStore) : bool =
+    let idx = mlirFlagIdx MlirFlagSlot.UseBoxOctetView
+    (idx < sym.Raw.Length && sym.Raw.[idx] <> 0) ||
+    (SYM_WORK_USE_BOX_OCTET < sym.Work.State.Length && sym.Work.State.[SYM_WORK_USE_BOX_OCTET] <> 0)
+
+let symPhgNodeCnt (sym: SymStore) : int =
+    if SYM_WORK_PHG_NODE_CNT < sym.Work.State.Length && sym.Work.State.[SYM_WORK_PHG_NODE_CNT] > 0 then
+        sym.Work.State.[SYM_WORK_PHG_NODE_CNT]
+    else
+        let idx = mlirFlagIdx MlirFlagSlot.PhgNodeCnt
+        if idx < sym.Raw.Length then sym.Raw.[idx] else 0
+
+/// Reset post-freeze working state for symbols from `startFn` / `startRecFld` / `startCap` onward
+/// (used by LSP incremental suffix re-analysis so stale reachability/width flags never leak across edits).
+let symWorkResetForSuffix (sym: SymStore) (startFn: int) (startRecFld: int) (startCap: int) : unit =
+    let fnFlags = sym.Work.FnFlags
+    let fnRetTy = sym.Work.FnRetTy
+    let fnLen = fnFlags.Length
+    let fn0 = if startFn < 0 then 0 elif startFn > fnLen then fnLen else startFn
+    let mutable fi = fn0
+    while fi < fnLen do
+        invariant (fn0 <= fi && fi <= fnLen)
+        decreases (fnLen - fi)
+        fnFlags.[fi] <- 0
+        if fi < fnRetTy.Length then fnRetTy.[fi] <- 0
+        fi <- fi + 1
+    let recFldTy = sym.Work.RecFldTy
+    let rfLen = recFldTy.Length
+    let rf0 = if startRecFld < 0 then 0 elif startRecFld > rfLen then rfLen else startRecFld
+    let mutable ri = rf0
+    while ri < rfLen do
+        invariant (rf0 <= ri && ri <= rfLen)
+        decreases (rfLen - ri)
+        recFldTy.[ri] <- 0
+        ri <- ri + 1
+    let capTy = sym.Work.CapTy
+    let capLen = capTy.Length
+    let c0 = if startCap < 0 then 0 elif startCap > capLen then capLen else startCap
+    let mutable ci = c0
+    while ci < capLen do
+        invariant (c0 <= ci && ci <= capLen)
+        decreases (capLen - ci)
+        capTy.[ci] <- 0
+        ci <- ci + 1
+    let wState = sym.Work.State
+    let stLen = wState.Length
+    let mutable si = 0
+    while si < stLen do
+        invariant (0 <= si && si <= stLen)
+        decreases (stLen - si)
+        wState.[si] <- 0
+        si <- si + 1
 
 /// Revision-local structural values. Slots contain row + 1, so the empty
 /// slot is distinct from every value. A hash only selects the first probe.
@@ -1649,6 +1800,7 @@ type PhgCarrierSelection : struct =
       Selected: int array }
 
 let phgEmptySelection () : PhgCarrierSelection =
+    ensure fun r -> r.Revision = -1 && r.Count = 0
     { Roles = octRwSoaCreate 0; Count = 0; Revision = -1; Eligible = Array.zeroCreate 0; Selected = Array.zeroCreate 0 }
 
 /// The builder owns one replaceable set of columns until commitment. Stable
@@ -1744,6 +1896,65 @@ type PhgCheckProjection : struct =
 /// heads are zero-based dense expression indices. -1 denotes no link.
 /// @spec-rule: rule.saturation.dependencies@0239
 
+let literal AST_MAX_ROWS = (ARENA_MAX_WORDS - 32) / 37 - 8
+
+let literal AST_WORK_STATE_LEN = 8
+let literal AST_WORK_FROZEN = 0
+let literal AST_WORK_FROZEN_AST_CNT = 1
+let literal AST_WORK_FROZEN_EX_CNT = 2
+let literal AST_WORK_AST_CNT = 3
+let literal AST_WORK_EX_CNT = 4
+let literal FREEZE_DIGEST_WORDS = 4
+
+type AstWorkSoA : struct(alignment = CacheLine) =
+    { PureValueKey: View<int>
+      ArenaAlign: View<NodeIndex>
+      RuntimeGuard: View<NodeIndex>
+      ParamAbiTag: View<NodeIndex>
+      WidthTy: View<NodeIndex>
+      WidthF5: View<NodeIndex>
+      Extent: View<int>
+      BoundsConflict: View<bool>
+      State: View<int>
+      FreezeDigest: View<int> }
+    invariant (ArenaAlign.Length = PureValueKey.Length &&
+               RuntimeGuard.Length = PureValueKey.Length &&
+               ParamAbiTag.Length = PureValueKey.Length &&
+               WidthTy.Length = PureValueKey.Length &&
+               WidthF5.Length = PureValueKey.Length &&
+               Extent.Length = PureValueKey.Length &&
+               BoundsConflict.Length = PureValueKey.Length &&
+               State.Length = AST_WORK_STATE_LEN &&
+               FreezeDigest.Length = FREEZE_DIGEST_WORDS)
+
+let astWorkSoaCreate (n: int) : AstWorkSoA =
+    require (n >= 0 && n <= AST_MAX_ROWS)
+    ensure fun r ->
+        r.PureValueKey.Length = n &&
+        r.State.Length = AST_WORK_STATE_LEN &&
+        r.FreezeDigest.Length = FREEZE_DIGEST_WORDS
+    let a = Arena.create ((n + 8) * 8 + 48)
+    let c0 : View<int> = Arena.alloc a n
+    let c1 : View<NodeIndex> = Arena.alloc a n
+    let c2 : View<NodeIndex> = Arena.alloc a n
+    let c3 : View<NodeIndex> = Arena.alloc a n
+    let c4 : View<NodeIndex> = Arena.alloc a n
+    let c5 : View<NodeIndex> = Arena.alloc a n
+    let c6 : View<int> = Arena.alloc a n
+    let c7 : View<bool> = Arena.alloc a n
+    let c8 : View<int> = Arena.alloc a AST_WORK_STATE_LEN
+    let c9 : View<int> = Arena.alloc a FREEZE_DIGEST_WORDS
+    { PureValueKey = c0
+      ArenaAlign = c1
+      RuntimeGuard = c2
+      ParamAbiTag = c3
+      WidthTy = c4
+      WidthF5 = c5
+      Extent = c6
+      BoundsConflict = c7
+      State = c8
+      FreezeDigest = c9 }
+
 type AstSoA : struct(alignment = CacheLine) =
     { Kind: View<NodeKind>
       F1: View<NodeIndex>
@@ -1792,14 +2003,14 @@ type AstSoA : struct(alignment = CacheLine) =
       Checks: PhgCheckProjection array
       /// Positive one-based predicate only for a proved check. Negative keeps a dynamic guard.
       CheckPredicate: View<NodeIndex>
-      Definition: View<NodeIndex> }
-    invariant (F1.Length = Kind.Length && F2.Length = Kind.Length && F3.Length = Kind.Length && F4.Length = Kind.Length && F5.Length = Kind.Length && Ty.Length = Kind.Length && Aux.Length = Kind.Length && Owner.Length = Kind.Length && Target.Length = Kind.Length && FirstUse.Length = Kind.Length && NextUse.Length = Kind.Length && FirstCaller.Length = Kind.Length && NextCaller.Length = Kind.Length && Erased.Length = Kind.Length && Escapes.Length = Kind.Length && Pure.Length = Kind.Length && DirectCalls.Length = Kind.Length && CheckPredicate.Length = Kind.Length && Definition.Length = Kind.Length && Extent.Length = Kind.Length && EnumProof.Length = Kind.Length && DuCoverage.Length = Kind.Length && BoundsConflict.Length = Kind.Length && Control.Length = Kind.Length && FirstWrite.Length = Kind.Length && NextWrite.Length = Kind.Length && LoopOwner.Length = Kind.Length && WriteStart.Length = Kind.Length && WriteSites.Length = Kind.Length && WriteCount.Length = Kind.Length && GuardTerms.Length = Kind.Length && Arithmetic.Length = Kind.Length + 1 && BlockBindings.Length = Kind.Length && StorageEffects.Length = Kind.Length && ResolvedWrites.Length = Kind.Length && ValueArgs.Length = Kind.Length)
-
-let literal AST_MAX_ROWS = (ARENA_MAX_WORDS - 32) / 36 - 8
+      Definition: View<NodeIndex>
+      EagerMark: View<bool>
+      Work: AstWorkSoA array }
+    invariant (F1.Length = Kind.Length && F2.Length = Kind.Length && F3.Length = Kind.Length && F4.Length = Kind.Length && F5.Length = Kind.Length && Ty.Length = Kind.Length && Aux.Length = Kind.Length && Owner.Length = Kind.Length && Target.Length = Kind.Length && FirstUse.Length = Kind.Length && NextUse.Length = Kind.Length && FirstCaller.Length = Kind.Length && NextCaller.Length = Kind.Length && Erased.Length = Kind.Length && Escapes.Length = Kind.Length && Pure.Length = Kind.Length && DirectCalls.Length = Kind.Length && CheckPredicate.Length = Kind.Length && Definition.Length = Kind.Length && EagerMark.Length = Kind.Length && Extent.Length = Kind.Length && EnumProof.Length = Kind.Length && DuCoverage.Length = Kind.Length && BoundsConflict.Length = Kind.Length && Control.Length = Kind.Length && FirstWrite.Length = Kind.Length && NextWrite.Length = Kind.Length && LoopOwner.Length = Kind.Length && WriteStart.Length = Kind.Length && WriteSites.Length = Kind.Length && WriteCount.Length = Kind.Length && GuardTerms.Length = Kind.Length && Arithmetic.Length = Kind.Length + 1 && BlockBindings.Length = Kind.Length && StorageEffects.Length = Kind.Length && ResolvedWrites.Length = Kind.Length && ValueArgs.Length = Kind.Length && Work.Length = 1)
 
 let astSoaCreate (cap: int) : AstSoA =
     let n = if cap > AST_MAX_ROWS then 0 elif cap > 0 then cap else 1
-    let a = Arena.create ((n + 8) * 36 + 32)
+    let a = Arena.create ((n + 8) * 37 + 32)
     let c0 : View<NodeKind> = Arena.alloc a n
     let c1 : View<NodeIndex> = Arena.alloc a n
     let c2 : View<NodeIndex> = Arena.alloc a n
@@ -1823,7 +2034,178 @@ let astSoaCreate (cap: int) : AstSoA =
       WriteCount = Arena.alloc a n; GuardTerms = Arena.alloc a n; BlockBindings = Arena.alloc a n; StorageEffects = Arena.alloc a n; ResolvedWrites = Arena.alloc a n; ValueArgs = Arena.alloc a n
       CheckPredicate = Arena.alloc a n
       Checks = Array.create 1 { Header = Array.zeroCreate 32; Obligations = phgObsSoaCreate 1; Contracts = phgCtsSoaCreate 1 }
-      Erased = Arena.alloc a n; Escapes = Arena.alloc a n; Definition = Arena.alloc a n; Extent = Arena.alloc a n }
+      Erased = Arena.alloc a n; Escapes = Arena.alloc a n; Definition = Arena.alloc a n; EagerMark = Arena.alloc a n; Extent = Arena.alloc a n
+      Work = Array.create 1 (astWorkSoaCreate n) }
+
+let astEffTy (ast: AstSoA) (n: int) : int =
+    if n < 0 || n >= ast.Kind.Length then 0
+    else
+        let wk = ast.Work.[0]
+        if n < wk.WidthTy.Length && wk.WidthTy.[n].Idx > 0 then wk.WidthTy.[n].Idx
+        else ast.Ty.[n].Idx
+
+let astEffF5 (ast: AstSoA) (n: int) : int =
+    if n < 0 || n >= ast.Kind.Length then 0
+    else
+        let wk = ast.Work.[0]
+        if n < wk.WidthF5.Length && wk.WidthF5.[n].Idx > 0 then wk.WidthF5.[n].Idx
+        else ast.F5.[n]
+
+let astEffParamAttr (ast: AstSoA) (pn: int) : int =
+    if pn < 0 || pn >= ast.Kind.Length then 0
+    else
+        let cur = ast.F3.[pn].Idx
+        let wk = ast.Work.[0]
+        if pn < wk.ParamAbiTag.Length then
+            let tag = wk.ParamAbiTag.[pn].Idx
+            if tag > 0 && tag <= 15 then setParamAbiTag cur tag else cur
+        else cur
+
+let astEffArenaAlign (ast: AstSoA) (n: int) : int =
+    if n < 0 || n >= ast.Kind.Length then 0
+    else
+        let wk = ast.Work.[0]
+        if n < wk.ArenaAlign.Length then ast.Aux.[n] ||| wk.ArenaAlign.[n].Idx
+        else ast.Aux.[n]
+
+let astPureValueKey (ast: AstSoA) (n: int) : int =
+    if n < 0 || n >= ast.Kind.Length then 0
+    else
+        let wk = ast.Work.[0]
+        if n < wk.PureValueKey.Length && wk.PureValueKey.[n] <= -2 then wk.PureValueKey.[n]
+        else ast.Aux.[n]
+
+let astRuntimeGuard (ast: AstSoA) (n: int) : int =
+    if n < 0 || n >= ast.Kind.Length then 0
+    else
+        let wk = ast.Work.[0]
+        if n < wk.RuntimeGuard.Length && wk.RuntimeGuard.[n].Idx > 0 then wk.RuntimeGuard.[n].Idx
+        else ast.F5.[n]
+
+let astEffCheckPred (ast: AstSoA) (o: int) : int =
+    if o < 0 || o >= ast.Kind.Length then -1
+    else
+        let rg = astRuntimeGuard ast o
+        if rg > 0 then rg - 1 else ast.F2.[o].Idx
+
+let astCurAstCnt (ast: AstSoA) (st: int array) : int =
+    let wk = ast.Work.[0]
+    if wk.State.[AST_WORK_FROZEN] <> 0 then wk.State.[AST_WORK_AST_CNT]
+    elif st.Length > stSlotIdx StateSlot.AstCnt then st.[stSlotIdx StateSlot.AstCnt]
+    else 0
+
+let astCurExCnt (ast: AstSoA) (st: int array) : int =
+    let wk = ast.Work.[0]
+    if wk.State.[AST_WORK_FROZEN] <> 0 then wk.State.[AST_WORK_EX_CNT]
+    elif st.Length > stSlotIdx StateSlot.ExCnt then st.[stSlotIdx StateSlot.ExCnt]
+    else 0
+
+let astSetWorkAstCnt (ast: AstSoA) (st: int array) (v: int) : unit =
+    let wk = ast.Work.[0]
+    if wk.State.[AST_WORK_FROZEN] <> 0 then
+        let fl = wk.State.[AST_WORK_FROZEN_AST_CNT]
+        wk.State.[AST_WORK_AST_CNT] <- if v < fl then fl else v
+    elif st.Length > stSlotIdx StateSlot.AstCnt then
+        st.[stSlotIdx StateSlot.AstCnt] <- v
+
+let astSetWorkExCnt (ast: AstSoA) (st: int array) (v: int) : unit =
+    let wk = ast.Work.[0]
+    if wk.State.[AST_WORK_FROZEN] <> 0 then
+        let fl = wk.State.[AST_WORK_FROZEN_EX_CNT]
+        wk.State.[AST_WORK_EX_CNT] <- if v < fl then fl else v
+    elif st.Length > stSlotIdx StateSlot.ExCnt then
+        st.[stSlotIdx StateSlot.ExCnt] <- v
+
+let astAllocWorkRow (ast: AstSoA) (st: int array) (kind: int) (f1: int) (f2: int) (f3: int) (f4: int) (f5: int) : int =
+    ensure fun r -> r = -1 || (r >= 0 && r < ast.Kind.Length)
+    let wk = ast.Work.[0]
+    if wk.State.[AST_WORK_FROZEN] <> 0 then
+        let frozenLim = wk.State.[AST_WORK_FROZEN_AST_CNT]
+        let cur = wk.State.[AST_WORK_AST_CNT]
+        let next = if cur < frozenLim then frozenLim else cur
+        if next < 0 || next >= ast.Kind.Length then -1
+        else
+            wk.State.[AST_WORK_AST_CNT] <- next + 1
+            ast.Kind.[next] <- toNodeKind kind
+            ast.F1.[next] <- nodeIndex f1
+            ast.F2.[next] <- nodeIndex f2
+            ast.F3.[next] <- nodeIndex f3
+            ast.F4.[next] <- nodeIndex f4
+            ast.F5.[next] <- f5
+            ast.Ty.[next] <- nodeIndex 0
+            ast.Aux.[next] <- 0
+            if next < wk.PureValueKey.Length then
+                wk.PureValueKey.[next] <- 0
+                wk.ArenaAlign.[next] <- nodeIndex 0
+                wk.RuntimeGuard.[next] <- nodeIndex 0
+                wk.ParamAbiTag.[next] <- nodeIndex 0
+                wk.WidthTy.[next] <- nodeIndex 0
+                wk.WidthF5.[next] <- nodeIndex 0
+                wk.Extent.[next] <- 0
+                wk.BoundsConflict.[next] <- false
+            next
+    elif st.Length <= stSlotIdx StateSlot.AstCnt then -1
+    else
+        let next = st.[stSlotIdx StateSlot.AstCnt]
+        if next < 0 || next >= ast.Kind.Length then -1
+        else
+            st.[stSlotIdx StateSlot.AstCnt] <- next + 1
+            ast.Kind.[next] <- toNodeKind kind
+            ast.F1.[next] <- nodeIndex f1
+            ast.F2.[next] <- nodeIndex f2
+            ast.F3.[next] <- nodeIndex f3
+            ast.F4.[next] <- nodeIndex f4
+            ast.F5.[next] <- f5
+            ast.Ty.[next] <- nodeIndex 0
+            ast.Aux.[next] <- 0
+            next
+
+let astAllocWorkEx (ast: AstSoA) (ex: int array) (st: int array) (cnt: int) : int =
+    ensure fun r -> r = -1 || (r >= 0 && r <= ex.Length && cnt >= 0 && cnt <= ex.Length - r)
+    if cnt < 0 then -1
+    else
+        let wk = ast.Work.[0]
+        if wk.State.[AST_WORK_FROZEN] <> 0 then
+            let frozenLim = wk.State.[AST_WORK_FROZEN_EX_CNT]
+            let cur = wk.State.[AST_WORK_EX_CNT]
+            let next = if cur < frozenLim then frozenLim else cur
+            if next < 0 || next > ex.Length || cnt > ex.Length - next then -1
+            else
+                wk.State.[AST_WORK_EX_CNT] <- next + cnt
+                next
+        elif st.Length <= stSlotIdx StateSlot.ExCnt then -1
+        else
+            let next = st.[stSlotIdx StateSlot.ExCnt]
+            if next < 0 || next > ex.Length || cnt > ex.Length - next then -1
+            else
+                st.[stSlotIdx StateSlot.ExCnt] <- next + cnt
+                next
+
+/// Unfreeze `ast.Work.[0]` and clear suffix working columns `[startAst .. lim)` before incremental suffix re-check.
+let astUnfreezeForSuffix (ast: AstSoA) (startAst: int) : unit =
+    let wk = ast.Work.[0]
+    let hi0 = wk.State.[AST_WORK_AST_CNT]
+    let hi1 = if hi0 > wk.State.[AST_WORK_FROZEN_AST_CNT] then hi0 else wk.State.[AST_WORK_FROZEN_AST_CNT]
+    let lim = if hi1 <= 0 then 0 elif hi1 <= wk.PureValueKey.Length then hi1 else wk.PureValueKey.Length
+    let lo = if startAst < 0 then 0 elif startAst > lim then lim else startAst
+    let mutable i = lo
+    while i < lim do
+        invariant (lo <= i && i <= lim)
+        decreases (lim - i)
+        wk.PureValueKey.[i] <- 0
+        wk.ArenaAlign.[i] <- nodeIndex 0
+        wk.RuntimeGuard.[i] <- nodeIndex 0
+        wk.ParamAbiTag.[i] <- nodeIndex 0
+        wk.WidthTy.[i] <- nodeIndex 0
+        wk.WidthF5.[i] <- nodeIndex 0
+        wk.Extent.[i] <- 0
+        wk.BoundsConflict.[i] <- false
+        i <- i + 1
+    wk.State.[AST_WORK_FROZEN] <- 0
+    wk.State.[AST_WORK_FROZEN_AST_CNT] <- 0
+    wk.State.[AST_WORK_FROZEN_EX_CNT] <- 0
+    wk.State.[AST_WORK_AST_CNT] <- 0
+    wk.State.[AST_WORK_EX_CNT] <- 0
 
 /// The first seven words are links to previous uses of the owner, clause,
 /// predicate, alternate, path or target, control and resolved definition.
@@ -2658,14 +3040,15 @@ let phgDynamicRow (ast: AstSoA) (cts: PhgCtsSoA) (site: int) : int =
         result
 
 /// ANF may supply an executable predicate after proof publication. Keep
-/// the source slot immutable and record the new slot on the dynamic row.
+/// the source slot immutable and record the new slot in post-freeze working state.
 /// @spec-rule: rule.check.backstopped@0034, rule.saturation.dependencies@0239
 let phgRuntimeGuard (ast: AstSoA) (site: int) (target: int) : bool =
-    if site < 0 || site >= ast.Kind.Length || ast.Kind.[site] <> NodeKind.Check ||
+    let wk = ast.Work.[0]
+    if site < 0 || site >= ast.Kind.Length || site >= wk.RuntimeGuard.Length || ast.Kind.[site] <> NodeKind.Check ||
        target < 0 || target >= ast.Kind.Length || ast.CheckPredicate.[site].Idx > 0 then false
     elif ast.CheckPredicate.[site].Idx = 0 then
         // Structural analysis without a published judgment has no proof to project.
-        ast.F5.[site] <- target + 1
+        wk.RuntimeGuard.[site] <- nodeIndex (target + 1)
         true
     else
         let cts = ast.Checks.[0].Contracts
@@ -2676,17 +3059,19 @@ let phgRuntimeGuard (ast: AstSoA) (site: int) (target: int) : bool =
             if cts.Support.[at + PHG_GUARD_SOURCE] <> ast.F5.[site] || cts.Support.[at + PHG_GUARD_TARGET] <> 0 then false
             else
                 cts.Support.[at + PHG_GUARD_TARGET] <- target + 1
-                ast.F5.[site] <- target + 1
+                wk.RuntimeGuard.[site] <- nodeIndex (target + 1)
                 true
 
 /// @spec-rule: rule.saturation.revision@0239, rule.saturation.projection@0239
 let phgRuntimeCurrent (ast: AstSoA) (cts: PhgCtsSoA) (n: int) (source: int) : bool =
     let row = phgDynamicRow ast cts n
-    if row < 0 then false
+    let wk = ast.Work.[0]
+    if row < 0 || n < 0 || n >= wk.RuntimeGuard.Length then false
     else
         let at = row * PHG_SUPPORT_WORDS
         let target = cts.Support.[at + PHG_GUARD_TARGET]
-        target > 0 && target <= ast.Kind.Length && ast.F5.[n] = target &&
+        target > 0 && target <= ast.Kind.Length && wk.RuntimeGuard.[n].Idx = target &&
+        ast.F5.[n] = source &&
         ast.Ty.[target - 1].Idx = int PrimType.Bool && cts.Support.[at + PHG_GUARD_SOURCE] = source
 
 /// Follow the reverse incidences before the physical write. Never replace a
@@ -2754,10 +3139,10 @@ let phgCarrierCurrent (ast: AstSoA) (cts: PhgCtsSoA) (n: int) (version: int) (f5
            roles.Id.[role].Idx <> id || id < 0 || id >= width.Eligible.Length || width.Eligible.[id] = 0 ||
            not (phgCarrierType cts.ProofFns source physical) then false
         elif roles.Slot.[role].N = 6 then
-            ast.F5.[n] = f5 && ty = source && ast.Ty.[n].Idx = physical
+            ast.F5.[n] = f5 && ty = source && ast.Ty.[n].Idx = source && astEffTy ast n = physical
         else
             roles.Slot.[role].N = 5 && (ast.Kind.[n] = NodeKind.Let || ast.Kind.[n] = NodeKind.AssignField) &&
-            ast.Ty.[n].Idx = ty && f5 = source && ast.F5.[n] = physical
+            ast.Ty.[n].Idx = ty && f5 = source && ast.F5.[n] = source && astEffF5 ast n = physical
 
 /// A typed operand version is shared by occurrences on the same revision.
 /// Validate every field, including the resolved atom and storage effects.
@@ -4427,10 +4812,9 @@ let phgRowInputs (ast: AstSoA) (cts: PhgCtsSoA) (row: int) : bool =
         let pred = rows.Pred.[row].Idx - 1
         site >= 0 && site < ast.Kind.Length && pred >= 0 && pred < ast.Kind.Length &&
         words.[pos + 7] = cts.Revision &&
-        (ast.Kind.[site] <> NodeKind.Check || words.[pos + PHG_GUARD_SOURCE] = ast.F5.[site] ||
-         phgRuntimeCurrent ast cts site words.[pos + PHG_GUARD_SOURCE]) &&
+        (ast.Kind.[site] <> NodeKind.Check || words.[pos + PHG_GUARD_SOURCE] = ast.F5.[site]) &&
         (words.[pos + PHG_GUARD_TARGET] = 0 ||
-         (words.[pos + PHG_GUARD_TARGET] = ast.F5.[site] && phgDynamicRow ast cts site = row)) &&
+         (site < ast.Work.[0].RuntimeGuard.Length && words.[pos + PHG_GUARD_TARGET] = ast.Work.[0].RuntimeGuard.[site].Idx && phgDynamicRow ast cts site = row)) &&
         phgContractOrigin words.[pos + 8] && words.[pos + 9] = ast.Control.[site] &&
         words.[pos + 10] = ast.Definition.[pred].Idx && words.[pos + 11] = ast.Ty.[pred].Idx &&
         words.[pos + 12] = ast.StorageEffects.[pred] && words.[pos + 13] = ast.Owner.[site] &&

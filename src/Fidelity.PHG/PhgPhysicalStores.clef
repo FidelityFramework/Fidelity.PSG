@@ -32,7 +32,7 @@ let findCanonicalExternFi (fi: int) (src: int array) (tok: TokenSoA) (sym: SymSt
     while j < fi && j < _sFn.Flags.Length && found = fi do
         invariant (j >= 0 && j <= fi && found >= 0 && found <= fi)
         decreases (fi - j)
-        let fl = _sFn.Flags.[j]
+        let fl = symEffFnFlags sym j
         if hasFnFlag fl FnFlag.Extern && not (hasFnFlag fl FnFlag.Unreachable) && not (hasFnFlag fl FnFlag.Erased) && externCSymEq j fi src tok sym then
             found <- j
         j <- j + 1
@@ -292,13 +292,15 @@ let builtinListElemTy (sym: SymStore) (t: int) : int =
 let isTagOnlyDuTy (sym: SymStore) (t: int) : bool =
     if t >= (int TypeRange.DuBase) && t < (int TypeRange.TupBase) then
         let di = t - (int TypeRange.DuBase)
-        di >= 0 && di < SYM_DU_FLAGS_CAP && (sym.Raw.[(symSlot SymRegion.DuFlagsBase) + di] &&& (int DuFlag.TagOnly)) <> 0
+        let idx = (symSlot SymRegion.DuFlagsBase) + di
+        di >= 0 && di < SYM_DU_FLAGS_CAP && idx >= 0 && idx < sym.Raw.Length && (sym.Raw.[idx] &&& (int DuFlag.TagOnly)) <> 0
     else false
 
 let isStructDuTy (sym: SymStore) (t: int) : bool =
     if t >= (int TypeRange.DuBase) && t < (int TypeRange.TupBase) then
         let di = t - (int TypeRange.DuBase)
-        di >= 0 && di < SYM_DU_FLAGS_CAP && (sym.Raw.[(symSlot SymRegion.DuFlagsBase) + di] &&& (int DuFlag.Struct)) <> 0
+        let idx = (symSlot SymRegion.DuFlagsBase) + di
+        di >= 0 && di < SYM_DU_FLAGS_CAP && idx >= 0 && idx < sym.Raw.Length && (sym.Raw.[idx] &&& (int DuFlag.Struct)) <> 0
     else false
 
 /// Lookup refined function-type contract entry index in `SYM_RFN_BASE` for `fnTy` (`-1` if unrefined).
@@ -713,7 +715,7 @@ let fnNeedsGlobalMemo (fi: int) (ast: AstSoA) (sym: SymStore) (st: int array) : 
     if fi < 0 || fi >= sFn.ParamCnt.Length then false
     else
         let pCnt = sFn.ParamCnt.[fi]
-        let flags = sFn.Flags.[fi]
+        let flags = symEffFnFlags sym fi
         let dn = sFn.DeclNode.[fi]
         let nonMemoBits = (int FnFlag.Extern) ||| (int FnFlag.Entry) ||| (int FnFlag.Lambda) ||| (int FnFlag.Erased) ||| (int FnFlag.Unreachable) ||| (int FnFlag.GenericTmpl) ||| (int FnFlag.JsExtern)
         pCnt = 0 && fi <> st.[stSlotIdx StateSlot.EntryFn] && (flags &&& nonMemoBits) = 0 && dn >= 0 && (int ast.Kind.[dn]) <> (int NodeKind.DeclDo) && not (isTrivialGlobalConst ast.F5.[dn] ast 0)
@@ -749,7 +751,7 @@ let collectEagerGlobalsSorted (sym: SymStore) (st: int array) (outFns: int array
         while fi < fnCnt && cnt < outCap do
             invariant (0 <= fi && 0 <= cnt && cnt <= outCap)
             let fo = fi
-            let fl = _sFn.Flags.[fo]
+            let fl = symEffFnFlags sym fo
             if (fl &&& (int FnFlag.Eager)) <> 0 && _sFn.ParamCnt.[fo] = 0 && (fl &&& skipBits) = 0 then
                 insertEagerSorted sym outFns cnt fi _sFn.NameOff.[fo]
                 cnt <- cnt + 1

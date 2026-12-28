@@ -17,5 +17,6 @@ sources = [
     "PhgByteHelpers.clef",
     "PhgPhysicalStores.clef",
     "PhgCsrGraph.clef",
-    "PhgScopeDelta.clef"
+    "PhgScopeDelta.clef",
+    "PhgForm.clef"
 ]

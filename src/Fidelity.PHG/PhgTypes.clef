@@ -16,6 +16,7 @@ let sourceOffset (x: int) : SourceOffset =
     if x >= -1 && x <= 2147483647 then { Pos = x } else { Pos = -1 }
 
 let nodeIndex (x: int) : NodeIndex =
+    ensure fun r -> x < -2147483648 || x > 2147483647 || r.Idx = x
     if x >= -2147483648 && x <= 2147483647 then { Idx = x } else { Idx = -1 }
 
 let smallCount (x: int) : SmallCount =
@@ -745,6 +746,7 @@ type TcFlagSlot =
     | FoldMask = 11
     | TargetPlat = 12
     | InYieldCtx = 13
+    | InternOverflow = 14
 
 type AstSlot =
     | Kind = 0
@@ -1053,21 +1055,28 @@ let forLoopMode (raw: int) : ForLoopMode =
     if lo >= 0 && lo <= 3 then enum<ForLoopMode>(lo)
     else ForLoopMode.RangeUp
 
+let literal FOR_STEP_NODE_MAX = 134217727
+
 let forLoopSeqIdxPlus1 (raw: int) : int =
     ensure fun r -> 0 <= r && r <= 4095
-    (raw >>> 4) &&& 4095
+    if (raw &&& 15) = 3 then 0 else (raw >>> 4) &&& 4095
 
 let forLoopStepNode (raw: int) : int =
     ensure fun r -> r >= -1
     if (raw &&& 15) = 3 then
-        let enc = (raw >>> 16) &&& 268435455
+        let enc = (raw >>> 4) &&& FOR_STEP_NODE_MAX
         if enc > 0 then enc - 1 else -1
     else -1
 
 let packForLoopStepped (stepNPlus1: int) : int =
-    require (1 <= stepNPlus1 && stepNPlus1 <= 268435455)
-    ensure fun r -> (r &&& 15) = 3 && ((r >>> 16) &&& 268435455) = stepNPlus1
-    3 ||| (stepNPlus1 <<< 16)
+    require (1 <= stepNPlus1 && stepNPlus1 <= FOR_STEP_NODE_MAX)
+    ensure fun r ->
+        r >= 0 && r <= 2147483647 &&
+        (r &&& 15) = 3 &&
+        ((r >>> 4) &&& FOR_STEP_NODE_MAX) = stepNPlus1
+    let r = 3 ||| (stepNPlus1 <<< 4)
+    prove (r >= 0 && r <= 2147483647)
+    r
 
 let packForLoopMode (m: ForLoopMode) (seqIdxPlus1: int) : int =
     require (seqIdxPlus1 >= 0 && seqIdxPlus1 <= 4095)
@@ -1229,6 +1238,16 @@ prove phg_for_loop_mode_roundtrip (seqP1: int) =
             (p1 &&& 15) = 1 &&
             (p2 &&& 15) = 2 &&
             ((p2 >>> 4) &&& 4095) = seqP1)
+
+prove phg_for_step_encoding_fits_node_index (stepRow: int) =
+    require (0 <= stepRow && stepRow < FOR_STEP_NODE_MAX)
+    let packed = packForLoopStepped (stepRow + 1)
+    let stored = nodeIndex packed
+    prove (stored.Idx = packed)
+    ensure (packed >= 0 && packed <= 2147483647 &&
+            stored.Idx = packed &&
+            (stored.Idx &&& 15) = 3 &&
+            ((stored.Idx >>> 4) &&& FOR_STEP_NODE_MAX) = stepRow + 1)
 
 prove arr_comp_ex_count_exact =
     let c1 = arrCompExCount ArrCompKind.Range 0

@@ -5,6 +5,7 @@ open Fidelity.PHG.PhgSoaLayout
 open Fidelity.PHG.PhgByteHelpers
 open Fidelity.PHG.PhgPhysicalStores
 open Fidelity.PHG.PhgScopeDelta
+open Fidelity.PHG.PhgForm
 open Fidelity.Data.Json
 
 let endpointRoundTrip (value: IntrinsicWriteEndpoint) : bool =
@@ -82,7 +83,8 @@ let actorTags () : bool =
     && toDiagKind 217 = DiagKind.ValueNotInScope && toDiagKind 218 = DiagKind.ReservedKeyword
     && toDiagKind 219 = DiagKind.ModuleAssignmentType && toDiagKind 220 = DiagKind.ModuleAssignmentImmutable
     && toDiagKind 221 = DiagKind.EntryModeConflict && toDiagKind 222 = DiagKind.LiteralNotConstant
-    && toDiagKind 223 = DiagKind.Unknown && toDiagKind (-1) = DiagKind.Unknown
+    && toDiagKind 223 = DiagKind.OblClamp && toDiagKind 224 = DiagKind.NumericSuffix
+    && toDiagKind 225 = DiagKind.Unknown && toDiagKind (-1) = DiagKind.Unknown
     && toCallKind 229 = CallKind.User
 
 /// @spec-test: rule.saturation.unbounded@0239, rule.rpc.unresolved-supervised@0173
@@ -98,21 +100,27 @@ let actorTables () : bool =
         if rpcWaitAdd sym i RpcWaitClass.OrderedCyclic (i + 2) (i + 3) <> i then valid <- false
     for i = 0 to SYM_LIVE_CAP do
         let bodies = sym.Actors.Bodies
-        if bodies.NameTok.[i] <> i || bodies.DeclNode.[i] <> i + 1 || bodies.Pristine.[i] <> i + 2 then valid <- false
+        if i >= bodies.NameTok.Length || i >= bodies.DeclNode.Length || i >= bodies.Pristine.Length ||
+           bodies.NameTok.[i] <> i || bodies.DeclNode.[i] <> i + 1 || bodies.Pristine.[i] <> i + 2 then valid <- false
     for i = 0 to SYM_RPC_WAIT_CAP * 2 do
-        if sym.Actors.Waits.CallNode.[i] <> i || rpcWaitClassAt sym i <> RpcWaitClass.OrderedCyclic
+        let waits = sym.Actors.Waits
+        if i >= waits.CallNode.Length || waits.CallNode.[i] <> i || rpcWaitClassAt sym i <> RpcWaitClass.OrderedCyclic
            || rpcWaitPayloadAt sym i <> i + 2 || rpcWaitAnchorAt sym i <> i + 3 then valid <- false
     if rpcWaitTotal sym <> SYM_RPC_WAIT_CAP * 2 + 1 || rpcWaitCnt sym <> rpcWaitTotal sym then valid <- false
     rpcWaitDemote sym 1 RpcWaitReason.DynamicHandle
     if rpcWaitClassAt sym 1 <> RpcWaitClass.Unresolved || rpcWaitPayloadAt sym 1 <> int RpcWaitReason.DynamicHandle
        || rpcWaitAnchorAt sym 1 <> 4 || rpcWaitClassAt sym 2 <> RpcWaitClass.OrderedCyclic then valid <- false
     // A corrupted tag with priority 2 must never imply requested supervision.
-    sym.Actors.Waits.Class.[0] <- 99
-    if rpcWaitClassAt sym 0 <> RpcWaitClass.Unresolved || rpcWaitPayloadAt sym 0 <> int RpcWaitReason.UnprovedWaitOrder then valid <- false
-    rpcWaitReset sym
-    rpcWaitDemote sym 0 RpcWaitReason.RequestedSupervision
+    let waitClasses = sym.Actors.Waits.Class
+    if waitClasses.Length <= 0 then valid <- false
+    else
+        waitClasses.[0] <- 99
+        if rpcWaitClassAt sym 0 <> RpcWaitClass.Unresolved || rpcWaitPayloadAt sym 0 <> int RpcWaitReason.UnprovedWaitOrder then valid <- false
+        rpcWaitReset sym
+        rpcWaitDemote sym 0 RpcWaitReason.RequestedSupervision
+        if waitClasses.[0] <> 99 then valid <- false
     valid && sym.Raw.[lastPattern] = 737 && sym.Raw.[symSlot SymRegion.LiveFlag] = 2
-    && rpcWaitCnt sym = 0 && rpcWaitAnchorAt sym 0 = -1 && sym.Actors.Waits.Class.[0] = 99
+    && rpcWaitCnt sym = 0 && rpcWaitAnchorAt sym 0 = -1
     && rpcWaitClassAt sym (-1) = RpcWaitClass.Unresolved && rpcWaitClassAt sym 0 = RpcWaitClass.Unresolved
     && rpcWaitAdd sym 8 RpcWaitClass.AcyclicStatic 0 11 = 0 && rpcWaitAnchorAt sym 0 = 11
 
@@ -142,6 +150,704 @@ let columnLimits () : bool =
     nodes.Core.Kind.Length = 0 && edges.Cro.Length = 0 && obs.Site.Length = 0 &&
     grown >= 3 && cts.Rows.Owner.Length = grown && cts.Journal.State.[5] = 1
 
+/// @spec-test: rule.saturation.revision@0239, rule.phase.design-time-fact-not-recomputed@0008
+let decodeRevisionRoundTrip () : bool =
+    let srcHdr : int array = Array.zeroCreate 32
+    srcHdr.[phgHdrSlot PhgHdrSlot.RevId] <- 42
+    srcHdr.[phgHdrSlot PhgHdrSlot.Fp] <- 123456789
+    srcHdr.[phgHdrSlot PhgHdrSlot.NodeCnt] <- 4
+    srcHdr.[phgHdrSlot PhgHdrSlot.EdgeCnt] <- 0
+    srcHdr.[phgHdrSlot PhgHdrSlot.StrBytes] <- 0
+    srcHdr.[phgHdrSlot PhgHdrSlot.ObCnt] <- 1
+    srcHdr.[phgHdrSlot PhgHdrSlot.CtCnt] <- 1
+    let srcNodes = phgNodesSoaCreate 4
+    let srcEdges = phgEdgesSoaCreate 1
+    let srcObs = phgObsSoaCreate 2
+    srcObs.Site.[0] <- nodeIndex 1
+    srcObs.Kind.[0] <- ObligationKind.ArrBounds
+    srcObs.Status.[0] <- ObligationStatus.Static
+    srcObs.Lo.[0] <- 0
+    srcObs.Hi.[0] <- 10
+    srcObs.Aux.[0] <- nodeIndex 0
+    let srcCts = phgCtsSoaCreate 2
+    srcCts.Revision <- 42
+    srcCts.Rows.Owner.[0] <- nodeIndex 1
+    srcCts.Rows.Clause.[0] <- nodeIndex 2
+    srcCts.Rows.Pred.[0] <- nodeIndex 3
+    srcCts.Rows.Else.[0] <- nodeIndex (-1)
+    srcCts.Rows.Packed.[0] <- phgCtPacked (int ContractKind.Require) (int ContractDischarge.Proved) 0
+    srcCts.Rows.Aux.[0] <- nodeIndex (-1)
+    let strBuf : int array = Array.zeroCreate 1
+    let needed = fphg4RequiredBytes srcHdr
+    if needed < FPHG4_HEADER_BYTES then false
+    else
+        let buf : int array = Array.zeroCreate needed
+        let written = encodeFphgIdx4 srcHdr srcNodes srcEdges srcObs srcCts strBuf buf
+        let dstHdr : int array = Array.zeroCreate 32
+        let dstObs = phgObsSoaCreate 2
+        let dstCts = phgCtsSoaCreate 2
+        dstCts.Revision <- 7
+        dstCts.Carriers <- { dstCts.Carriers with Revision = 42; Count = 1 }
+        let ok = decodeFphgIdx4 buf written 123456789 dstHdr dstObs dstCts
+        // Boundary case: RevId = 0 with ObCnt = 0 and CtCnt = 0 must succeed and keep Carriers.Revision = -1.
+        let zHdr : int array = Array.zeroCreate 32
+        zHdr.[phgHdrSlot PhgHdrSlot.RevId] <- 0
+        zHdr.[phgHdrSlot PhgHdrSlot.Fp] <- 555
+        zHdr.[phgHdrSlot PhgHdrSlot.NodeCnt] <- 2
+        let zNeeded = fphg4RequiredBytes zHdr
+        let mutable zOk = false
+        if zNeeded >= FPHG4_HEADER_BYTES then
+            let zBuf : int array = Array.zeroCreate zNeeded
+            let zNodes = phgNodesSoaCreate 2
+            let zEdges = phgEdgesSoaCreate 1
+            let zObs = phgObsSoaCreate 1
+            let zCts = phgCtsSoaCreate 1
+            let zWritten = encodeFphgIdx4 zHdr zNodes zEdges zObs zCts strBuf zBuf
+            let zdHdr : int array = Array.zeroCreate 32
+            let zdObs = phgObsSoaCreate 1
+            let zdCts = phgCtsSoaCreate 1
+            zdCts.Revision <- 13
+            zdCts.Carriers <- { zdCts.Carriers with Revision = 0; Count = 1 }
+            let d0 = decodeFphgIdx4 zBuf zWritten 555 zdHdr zdObs zdCts
+            // Negative RevId (-1) collides with phgEmptySelection().Revision and must fail closed.
+            phg4WriteI64LE zBuf 8 (-1)
+            let negHdr : int array = Array.zeroCreate 32
+            negHdr.[phgHdrSlot PhgHdrSlot.RevId] <- 77
+            let negObs = phgObsSoaCreate 1
+            let negCts = phgCtsSoaCreate 1
+            negCts.Revision <- 77
+            let dNeg = decodeFphgIdx4 zBuf zWritten 555 negHdr negObs negCts
+            zOk <- zWritten = zNeeded && d0 = 1 &&
+                   zdHdr.[phgHdrSlot PhgHdrSlot.RevId] = 0 && zdCts.Revision = 0 &&
+                   zdCts.Carriers.Revision = -1 && zdCts.Carriers.Count = 0 &&
+                   dNeg = 0 && negHdr.[phgHdrSlot PhgHdrSlot.RevId] = 77 && negCts.Revision = 77
+        // Fail-closed check: expectedFp mismatch must leave destination untouched.
+        let fpHdr : int array = Array.zeroCreate 32
+        fpHdr.[phgHdrSlot PhgHdrSlot.RevId] <- 88
+        let fpObs = phgObsSoaCreate 2
+        let fpCts = phgCtsSoaCreate 2
+        fpCts.Revision <- 88
+        let fpOk = decodeFphgIdx4 buf written 999999 fpHdr fpObs fpCts
+        // Fail-closed check: capacity overflow (obc > dstObs.Site.Length and ctc > dstCts.Rows.Owner.Length) must leave destination untouched.
+        let capHdr : int array = Array.zeroCreate 32
+        capHdr.[phgHdrSlot PhgHdrSlot.RevId] <- 66
+        let capObs = phgObsSoaCreate (PHG_OBS_MAX_ROWS + 1)
+        let capCts = phgCtsSoaCreate 2
+        capCts.Revision <- 66
+        let capObsOk = decodeFphgIdx4 buf written 123456789 capHdr capObs capCts
+        let capCtsHdr : int array = Array.zeroCreate 32
+        capCtsHdr.[phgHdrSlot PhgHdrSlot.RevId] <- 67
+        let capCtsObs = phgObsSoaCreate 2
+        let capCtsSmall = phgCtsSoaCreate (PHG_CONTRACT_MAX_ROWS + 1)
+        capCtsSmall.Revision <- 67
+        let capCtsOk = decodeFphgIdx4 buf written 123456789 capCtsHdr capCtsObs capCtsSmall
+        // Fail-closed check: tampered checksum must leave destination revision untouched.
+        if FPHG4_HEADER_BYTES < buf.Length then
+            buf.[FPHG4_HEADER_BYTES] <- buf.[FPHG4_HEADER_BYTES] ^^^ 1
+        let badHdr : int array = Array.zeroCreate 32
+        badHdr.[phgHdrSlot PhgHdrSlot.RevId] <- 99
+        let badObs = phgObsSoaCreate 2
+        let badCts = phgCtsSoaCreate 2
+        badCts.Revision <- 99
+        let badOk = decodeFphgIdx4 buf written 123456789 badHdr badObs badCts
+        written = needed && ok = 1 && zOk &&
+        dstHdr.[phgHdrSlot PhgHdrSlot.RevId] = 42 &&
+        dstCts.Revision = 42 &&
+        dstCts.Revision = dstHdr.[phgHdrSlot PhgHdrSlot.RevId] &&
+        dstCts.Carriers.Revision = -1 && dstCts.Carriers.Count = 0 &&
+        dstHdr.[phgHdrSlot PhgHdrSlot.ObCnt] = 1 && dstHdr.[phgHdrSlot PhgHdrSlot.CtCnt] = 1 &&
+        fpOk = 0 && fpHdr.[phgHdrSlot PhgHdrSlot.RevId] = 88 && fpCts.Revision = 88 &&
+        capObsOk = 0 && capHdr.[phgHdrSlot PhgHdrSlot.RevId] = 66 && capCts.Revision = 66 &&
+        capCtsOk = 0 && capCtsHdr.[phgHdrSlot PhgHdrSlot.RevId] = 67 && capCtsSmall.Revision = 67 &&
+        badOk = 0 && badHdr.[phgHdrSlot PhgHdrSlot.RevId] = 99 && badCts.Revision = 99
+
+let forStepRoundTrip () : bool =
+    let samples = [ 0; 1; 32766; 32767; 32768; 65535; 65536; 1000000; FOR_STEP_NODE_MAX - 1 ]
+    let mutable ok = true
+    let mutable i = 0
+    while i < samples.Length do
+        let s = samples.[i]
+        if s >= 0 && s < FOR_STEP_NODE_MAX then
+            let packed = packForLoopStepped (s + 1)
+            let stored = nodeIndex packed
+            if stored.Idx <> packed || forLoopMode stored.Idx <> ForLoopMode.RangeStepped ||
+               forLoopSeqIdxPlus1 stored.Idx <> 0 || forLoopStepNode stored.Idx <> s then
+                ok <- false
+        i <- i + 1
+    ok
+
+let duFlagsCapAligned () : bool =
+    let sym = symStoreCreate 0
+    let ceBase = symSlot SymRegion.CeModFlagsBase
+    sym.Raw.[ceBase] <- 4242
+    let du512 = symSlot SymRegion.DuFlagsBase + 512
+    let du679 = symSlot SymRegion.DuFlagsBase + 679
+    sym.Raw.[du512] <- (int DuFlag.TagOnly) ||| (int DuFlag.RequireQualifiedAccess)
+    sym.Raw.[du679] <- (int DuFlag.Struct) ||| (int DuFlag.TagOnly)
+    SYM_DU_FLAGS_CAP = SYM_DU_CAP && SYM_DU_FLAGS_CAP = 680 &&
+    sym.Raw.[ceBase] = 4242 &&
+    isTagOnlyDuTy sym ((int TypeRange.DuBase) + 512) &&
+    isStructDuTy sym ((int TypeRange.DuBase) + 679) &&
+    isTagOnlyDuTy sym ((int TypeRange.DuBase) + 679)
+
+let freezeBarrierTamper () : bool =
+    let ast = astSoaCreate 32
+    let ex : int array = Array.zeroCreate 32
+    let sym = symStoreCreate 0
+    let st : int array = Array.zeroCreate 64
+    let actual : int array = Array.zeroCreate FREEZE_DIGEST_WORDS
+    st.[stSlotIdx StateSlot.AstCnt] <- 4
+    st.[stSlotIdx StateSlot.ExCnt] <- 4
+    st.[stSlotIdx StateSlot.FnCnt] <- 1
+    st.[stSlotIdx StateSlot.FnSigCnt] <- 1
+    st.[stSlotIdx StateSlot.RecFldCnt] <- 1
+    st.[stSlotIdx StateSlot.DuCnt] <- 1
+    st.[stSlotIdx StateSlot.DuCaseCnt] <- 1
+    st.[stSlotIdx StateSlot.RecCnt] <- 1
+    st.[stSlotIdx StateSlot.TupCnt] <- 1
+    st.[stSlotIdx StateSlot.OptCnt] <- 1
+    st.[stSlotIdx StateSlot.ResCnt] <- 1
+    st.[stSlotIdx StateSlot.DimCnt] <- 1
+    st.[stSlotIdx StateSlot.StrCnt] <- 1
+    sym.Raw.[symSlot SymRegion.CapCnt] <- 1
+    sym.Raw.[symSlot SymRegion.EnumCnt] <- 1
+    sym.Raw.[symSlot SymRegion.OptBase] <- int PrimType.Int
+    sym.Raw.[symSlot SymRegion.DimBase + SYM_DIM_STRIDE] <- 1
+    ast.Kind.[0] <- NodeKind.Check
+    ast.F3.[0] <- nodeIndex 17
+    ast.F5.[0] <- 23
+    ast.Ty.[0] <- nodeIndex (int PrimType.IntArr)
+    ast.Aux.[0] <- 4
+    ast.Extent.[0] <- 12
+    ast.BoundsConflict.[0] <- false
+    ex.[0] <- 99
+    sym.Core.Fn.Flags.[0] <- int FnFlag.Rec
+    sym.Core.Fn.RetTy.[0] <- int PrimType.IntArr
+    sym.Core.FnSig.Flags.[0] <- 3
+    sym.Core.RecFld.Ty.[0] <- int PrimType.IntArr
+    sym.Raw.[symSlot SymRegion.DuFlagsBase] <- int DuFlag.Struct
+    sym.Ext.Cap.Ty.[0] <- int PrimType.IntArr
+    sym.Core.Str.Len.[0] <- 7
+    phgFreezeStated true ast ex sym st
+    let mutable ok = phgVerifyFreezeDigest ast ex sym st actual
+    // Post-freeze writes strictly to working/scratch tables must preserve the stated digest.
+    let wk = ast.Work.[0]
+    wk.WidthTy.[0] <- nodeIndex (int PrimType.OctetArr)
+    wk.WidthF5.[0] <- nodeIndex (int PrimType.OctetArr)
+    wk.RuntimeGuard.[0] <- nodeIndex 9
+    wk.PureValueKey.[0] <- -5
+    wk.ArenaAlign.[0] <- nodeIndex (int ArenaAlignFlag.CacheLine)
+    wk.ParamAbiTag.[0] <- nodeIndex 2
+    wk.Extent.[0] <- 77
+    wk.BoundsConflict.[0] <- true
+    sym.Work.FnFlags.[0] <- int FnFlag.Unreachable
+    sym.Work.FnRetTy.[0] <- int PrimType.OctetArr
+    let wRow = astAllocWorkRow ast st (int NodeKind.Var) 1 0 0 2 (-1)
+    let wEx = astAllocWorkEx ast ex st 2
+    if wRow <> 4 || wEx <> 4 then ok <- false
+    if wEx >= 0 && wEx + 1 < ex.Length then
+        ex.[wEx] <- 777
+        ex.[wEx + 1] <- 888
+    if not (phgVerifyFreezeDigest ast ex sym st actual) then ok <- false
+    // Every stated mutation must immediately trip the freeze barrier (fail closed).
+    ast.Kind.[0] <- NodeKind.Var
+    if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
+    ast.Kind.[0] <- NodeKind.Check
+    ast.F3.[0] <- nodeIndex 18
+    if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
+    ast.F3.[0] <- nodeIndex 17
+    ast.F5.[0] <- 24
+    if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
+    ast.F5.[0] <- 23
+    ast.Ty.[0] <- nodeIndex (int PrimType.OctetArr)
+    if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
+    ast.Ty.[0] <- nodeIndex (int PrimType.IntArr)
+    ast.Aux.[0] <- 12
+    if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
+    ast.Aux.[0] <- 4
+    ast.Extent.[0] <- 13
+    if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
+    ast.Extent.[0] <- 12
+    ast.BoundsConflict.[0] <- true
+    if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
+    ast.BoundsConflict.[0] <- false
+    ex.[0] <- 100
+    if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
+    ex.[0] <- 99
+    sym.Core.Fn.Flags.[0] <- (int FnFlag.Rec) ||| (int FnFlag.Unreachable)
+    if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
+    sym.Core.Fn.Flags.[0] <- int FnFlag.Rec
+    sym.Core.Fn.RetTy.[0] <- int PrimType.OctetArr
+    if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
+    sym.Core.Fn.RetTy.[0] <- int PrimType.IntArr
+    sym.Core.FnSig.Flags.[0] <- 4
+    if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
+    sym.Core.FnSig.Flags.[0] <- 3
+    sym.Core.RecFld.Ty.[0] <- int PrimType.OctetArr
+    if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
+    sym.Core.RecFld.Ty.[0] <- int PrimType.IntArr
+    sym.Raw.[symSlot SymRegion.DuFlagsBase] <- int DuFlag.TagOnly
+    if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
+    sym.Raw.[symSlot SymRegion.DuFlagsBase] <- int DuFlag.Struct
+    sym.Ext.Cap.Ty.[0] <- int PrimType.OctetArr
+    if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
+    sym.Ext.Cap.Ty.[0] <- int PrimType.IntArr
+    sym.Core.Str.Len.[0] <- 8
+    if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
+    sym.Core.Str.Len.[0] <- 7
+    st.[stSlotIdx StateSlot.AstCnt] <- 5
+    if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
+    st.[stSlotIdx StateSlot.AstCnt] <- 4
+    st.[stSlotIdx StateSlot.ExCnt] <- 5
+    if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
+    st.[stSlotIdx StateSlot.ExCnt] <- 4
+    // Newly hardened stated SymStore tables: Opt, Rec, Du, DuCase, Tup, Res, Dim, Enum, MlirFlagSlot.
+    st.[stSlotIdx StateSlot.OptCnt] <- 2
+    if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
+    st.[stSlotIdx StateSlot.OptCnt] <- 1
+    sym.Raw.[symSlot SymRegion.OptBase] <- int PrimType.OctetView
+    if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
+    sym.Raw.[symSlot SymRegion.OptBase] <- int PrimType.Int
+    sym.Core.Rec.FldCnt.[0] <- 3
+    if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
+    sym.Core.Rec.FldCnt.[0] <- 0
+    sym.Core.DuCase.PayCnt.[0] <- 2
+    if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
+    sym.Core.DuCase.PayCnt.[0] <- 0
+    sym.Core.Tup.Arity.[0] <- 2
+    if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
+    sym.Core.Tup.Arity.[0] <- 0
+    sym.Core.Res.OkTy.[0] <- int PrimType.Str
+    if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
+    sym.Core.Res.OkTy.[0] <- 0
+    sym.Raw.[symSlot SymRegion.DimBase + SYM_DIM_STRIDE] <- 2
+    if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
+    sym.Raw.[symSlot SymRegion.DimBase + SYM_DIM_STRIDE] <- 1
+    sym.Ext.Enum.CaseCnt.[0] <- 4
+    if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
+    sym.Ext.Enum.CaseCnt.[0] <- 0
+    sym.Raw.[mlirFlagIdx MlirFlagSlot.UseBoxOctetView] <- 1
+    if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
+    sym.Raw.[mlirFlagIdx MlirFlagSlot.UseBoxOctetView] <- 0
+    sym.Raw.[mlirFlagIdx MlirFlagSlot.UseEmptyI8Global] <- 1
+    if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
+    sym.Raw.[mlirFlagIdx MlirFlagSlot.UseEmptyI8Global] <- 0
+    sym.Raw.[mlirFlagIdx MlirFlagSlot.PhgNodeCnt] <- 9
+    if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
+    sym.Raw.[mlirFlagIdx MlirFlagSlot.PhgNodeCnt] <- 0
+    // Post-freeze working MLIR flags & MatchPlan/MatchLut must NOT trip the stated freeze digest.
+    sym.Work.State.[SYM_WORK_USE_BOX_OCTET] <- 1
+    sym.Work.State.[SYM_WORK_USE_EMPTY_I8] <- 1
+    sym.Work.State.[SYM_WORK_PHG_NODE_CNT] <- 9
+    sym.Work.State.[SYM_WORK_MATCH_PLAN_CNT] <- 2
+    sym.Work.State.[SYM_WORK_MATCH_LUT_CNT] <- 4
+    sym.Work.MatchPlan.Kind.[0] <- 3
+    sym.Work.MatchLut.[0] <- 42
+    if not (symUseBoxOctetView sym && symUseEmptyI8Global sym && symPhgNodeCnt sym = 9) then ok <- false
+    if not (phgVerifyFreezeDigest ast ex sym st actual) then ok <- false
+    // Stated MatchPlanCnt / MatchLutCnt in sym.Raw MUST trip the freeze digest if mutated.
+    sym.Raw.[symSlot SymRegion.MatchPlanCnt] <- 1
+    if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
+    sym.Raw.[symSlot SymRegion.MatchPlanCnt] <- 0
+    sym.Raw.[symSlot SymRegion.MatchLutCnt] <- 1
+    if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
+    sym.Raw.[symSlot SymRegion.MatchLutCnt] <- 0
+    // Suffix unfreeze + reset helper clears suffix working slots cleanly.
+    astUnfreezeForSuffix ast 0
+    symWorkResetForSuffix sym 0 0 0
+    if wk.State.[AST_WORK_FROZEN] <> 0 || wk.WidthTy.[0].Idx <> 0 || sym.Work.FnFlags.[0] <> 0 || symUseBoxOctetView sym then ok <- false
+    phgFreezeStated true ast ex sym st
+    ok && phgVerifyFreezeDigest ast ex sym st actual
+
+let formPopulateValidFooter (f: FormSoA) : unit =
+    require (f.Counts.Length = FC_COUNTS_LEN && f.TargetInfo.Length = FT_TARGET_LEN && f.FrontChecksMask.Length = 1 && f.FreezeDigest.Length = FREEZE_DIGEST_WORDS)
+    let mutable pk = 0
+    while pk < FORM_LATER_PART_KINDS do
+        invariant (0 <= pk && pk <= FORM_LATER_PART_KINDS)
+        decreases (FORM_LATER_PART_KINDS - pk)
+        if pk <> FLPART_INFERRED then
+            let _ = formAppendLaterPart f pk true 0 0 0
+            ()
+        pk <- pk + 1
+    let mutable fc = 0
+    while fc < FORM_FRONT_CHECKS_COUNT do
+        invariant (0 <= fc && fc <= FORM_FRONT_CHECKS_COUNT)
+        decreases (FORM_FRONT_CHECKS_COUNT - fc)
+        formRecordFrontCheck f fc
+        fc <- fc + 1
+    f.TargetInfo.[FT_REALS] <- 1
+    f.TargetInfo.[FT_WHOLES] <- 1
+    f.TargetInfo.[FT_OFFERS_ELEMS] <- 2147483647
+    f.TargetInfo.[FT_OFFERS_BYTES] <- 2147483647
+    f.TargetInfo.[FT_OFFERS_LIST_ELEMS] <- 2147483647
+    f.TargetInfo.[FT_STORAGE] <- 1
+    f.TargetInfo.[FT_WORD_SIZE] <- 64
+    f.Counts.[FC_WRITTEN_STATED] <- 1
+    f.Counts.[FC_INLINED_STATED] <- 1
+    f.Counts.[FC_INFERRED_STATED] <- 1
+
+let testChainAndEnd (f: FormSoA) (u: int) (row: int) (used: int) : unit =
+    require (f.Counts.Length = FC_COUNTS_LEN)
+    if row >= 1 && u >= 0 && u < f.UnitStartRow.Length && u < f.UnitEndRow.Length && u < f.UnitDigest3.Length then
+        let _ = formAppendChain f row used u FSTATED_FALSE (-1) 0
+        let _ = formEndUnit f u
+        ()
+
+let formMakeMinimalValid () : FormSoA =
+    ensure fun r -> r.Counts.Length = FC_COUNTS_LEN && r.TargetInfo.Length = FT_TARGET_LEN && r.FrontChecksMask.Length = 1 && r.FreezeDigest.Length = FREEZE_DIGEST_WORDS
+    let noArgs : int array = Array.zeroCreate 0
+    let f = formSoaCreate 32
+    let u0 = formBeginUnit f
+    let iTy = formInternType f FTY_NUM_INT 0 noArgs 0
+    let c1 = formInternConst f FCONST_INT 42 0 iTy
+    let r1 = formAppendNode f FCON_TCONST 0 iTy c1 0 0 1
+    testChainAndEnd f u0 r1 1
+    formPopulateValidFooter f
+    formFreeze f
+    f
+
+let formRule2AndSyntheticAnchor () : bool =
+    let noArgs : int array = Array.zeroCreate 0
+    let errRow : int array = Array.create 1 (-1)
+    let f = formMakeMinimalValid ()
+    let mutable ok = formVerifyStructure f errRow = FVER_OK
+    // Row 0 sentinel corruption -> FVER_BROKEN_ROW0_SENTINEL
+    f.Con.[0] <- FCON_TNAME
+    if formVerifyStructure f errRow <> FVER_BROKEN_ROW0_SENTINEL then ok <- false
+    f.Con.[0] <- FCON_NONE
+    // Con = 0 on row >= 1 -> FVER_BROKEN_ZERO_CON
+    f.Con.[1] <- FCON_NONE
+    if formVerifyStructure f errRow <> FVER_BROKEN_ZERO_CON then ok <- false
+    f.Con.[1] <- FCON_TCONST
+    // Synthesized node (From = -1) without SyntheticAnchor -> FVER_BROKEN_MISSING_SYNTHETIC_ANCHOR
+    let f2 = formSoaCreate 32
+    let u0 = formBeginUnit f2
+    let iTy = formInternType f2 FTY_NUM_INT 0 noArgs 0
+    let c1 = formInternConst f2 FCONST_INT 7 0 iTy
+    let r1 = formAppendNode f2 FCON_TCONST 0 iTy c1 0 0 (-1)
+    testChainAndEnd f2 u0 r1 1
+    formPopulateValidFooter f2
+    if formVerifyStructure f2 errRow <> FVER_BROKEN_MISSING_SYNTHETIC_ANCHOR then ok <- false
+    if r1 >= 1 then
+        let _ = formAppendSyntheticAnchor f2 r1 10 3
+        ()
+    if formVerifyStructure f2 errRow <> FVER_OK then ok <- false
+    // Rule 2 violation: child >= parent -> FVER_BROKEN_CHILD_ORDER
+    let f3 = formSoaCreate 32
+    let u3 = formBeginUnit f3
+    let t3 = formInternType f3 FTY_NUM_INT 0 noArgs 0
+    let c3 = formInternConst f3 FCONST_INT 1 0 t3
+    let rA = formAppendNode f3 FCON_TCONST 0 t3 c3 0 0 1
+    let ks = f3.Counts.[FC_KID]
+    let safeKs = if ks >= 0 then ks else 0
+    let _ = formAppendKid f3 rA 0
+    let rB = formAppendNode f3 FCON_TCOPY 0 t3 0 safeKs 1 2
+    testChainAndEnd f3 u3 rB 1
+    formPopulateValidFooter f3
+    if formVerifyStructure f3 errRow <> FVER_OK then ok <- false
+    f3.KidNode.[0] <- rB
+    if formVerifyStructure f3 errRow <> FVER_BROKEN_CHILD_ORDER then ok <- false
+    // Rule 2 single-parent (DAG) violation: same child rA referenced by two parents -> FVER_BROKEN_CHILD_ORDER
+    let f4 = formSoaCreate 32
+    let u4 = formBeginUnit f4
+    let t4 = formInternType f4 FTY_NUM_INT 0 noArgs 0
+    let c4 = formInternConst f4 FCONST_INT 9 0 t4
+    let rA4 = formAppendNode f4 FCON_TCONST 0 t4 c4 0 0 1
+    let ks4a = f4.Counts.[FC_KID]
+    let safeKs4a = if ks4a >= 0 then ks4a else 0
+    let _ = formAppendKid f4 rA4 0
+    let rP1 = formAppendNode f4 FCON_TCOPY 0 t4 0 safeKs4a 1 2
+    let ks4b = f4.Counts.[FC_KID]
+    let safeKs4b = if ks4b >= 0 then ks4b else 0
+    let _ = formAppendKid f4 rA4 0
+    let _ = formAppendKid f4 rP1 1
+    let rP2 = formAppendNode f4 FCON_TSEQ 0 t4 0 safeKs4b 2 3
+    testChainAndEnd f4 u4 rP2 1
+    formPopulateValidFooter f4
+    if formVerifyStructure f4 errRow <> FVER_BROKEN_CHILD_ORDER then ok <- false
+    ok
+
+let formPoint158Rejections () : bool =
+    let noArgs : int array = Array.zeroCreate 0
+    let errRow : int array = Array.create 1 (-1)
+    let mutable ok = true
+    // 1. P158: Used on `do` (TLetInAs with QWild pattern and ChainUsed = 1)
+    let f1 = formSoaCreate 32
+    let u1 = formBeginUnit f1
+    let uTy = formInternType f1 FTY_UNIT 0 noArgs 0
+    let cU = formInternConst f1 FCONST_UNIT 0 0 uTy
+    let qw = formAppendNode f1 FCON_QWILD 0 uTy 0 0 0 1
+    let rhs = formAppendNode f1 FCON_TCONST 0 uTy cU 0 0 2
+    let bdy = formAppendNode f1 FCON_TCONST 0 uTy cU 0 0 3
+    let ks = f1.Counts.[FC_KID]
+    let safeKs = if ks >= 0 then ks else 0
+    let _ = formAppendKid f1 qw 0
+    let _ = formAppendKid f1 rhs 1
+    let _ = formAppendKid f1 bdy 2
+    let letR = formAppendNode f1 FCON_TLET_IN_AS (formPackFlags FSTATED_FALSE FBOUND_USED) uTy 0 safeKs 3 4
+    testChainAndEnd f1 u1 letR 1
+    formPopulateValidFooter f1
+    if formVerifyStructure f1 errRow <> FVER_BROKEN_P158_USED_ON_DO then ok <- false
+    if letR >= 1 then f1.Flags.[letR] <- formPackFlags FSTATED_FALSE FBOUND_IN_MODULE
+    if formVerifyStructure f1 errRow <> FVER_OK then ok <- false
+    // 2. P158: Exported without P_Export
+    let f2 = formSoaCreate 32
+    let u2 = formBeginUnit f2
+    let uTy2 = formInternType f2 FTY_UNIT 0 noArgs 0
+    let cU2 = formInternConst f2 FCONST_UNIT 0 0 uTy2
+    let qv2 = formAppendNode f2 FCON_QVAR 0 uTy2 0 0 0 1
+    let rhs2 = formAppendNode f2 FCON_TCONST 0 uTy2 cU2 0 0 2
+    let bdy2 = formAppendNode f2 FCON_TCONST 0 uTy2 cU2 0 0 3
+    let ks2 = f2.Counts.[FC_KID]
+    let safeKs2 = if ks2 >= 0 then ks2 else 0
+    let _ = formAppendKid f2 qv2 0
+    let _ = formAppendKid f2 rhs2 1
+    let _ = formAppendKid f2 bdy2 2
+    let expR = formAppendNode f2 FCON_TLET_IN_AS (formPackFlags FSTATED_FALSE FBOUND_EXPORTED) uTy2 0 safeKs2 3 4
+    testChainAndEnd f2 u2 expR 1
+    formPopulateValidFooter f2
+    if formVerifyStructure f2 errRow <> FVER_BROKEN_P158_EXPORT_MISMATCH then ok <- false
+    // 3. P158: Dispose member vs disposed_by_ mismatch
+    let f3 = formMakeMinimalValid ()
+    f3.Counts.[FC_FROZEN] <- 0
+    let m3 = formAppendDeclMember f3 FSTATED_FALSE FMEM_DISPOSE 0 7 1
+    let _ = formAppendDecl f3 FDECL_FIELDS 0 3 0 FSTATED_FALSE FSTATED_FALSE FSTATED_FALSE FLAID_AS_CHOSEN FALIGN_NONE FEQORD_BY_PARTS FEQORD_BY_PARTS (-1) (-1) (-1) FSTATED_FALSE 0 0 (if m3 >= 0 then m3 else 0) 1 0 0 0 0
+    if formVerifyStructure f3 errRow <> FVER_BROKEN_P158_DISPOSE_MISMATCH then ok <- false
+    // 4. P158: Eq member vs ByParts mismatch
+    let f4 = formMakeMinimalValid ()
+    f4.Counts.[FC_FROZEN] <- 0
+    let m4 = formAppendDeclMember f4 FSTATED_TRUE FMEM_OP_EQUALS 0 1 1
+    let _ = formAppendDecl f4 FDECL_FIELDS 0 3 0 FSTATED_FALSE FSTATED_FALSE FSTATED_FALSE FLAID_AS_CHOSEN FALIGN_NONE FEQORD_BY_PARTS FEQORD_BY_PARTS (-1) (-1) (-1) FSTATED_FALSE 0 0 (if m4 >= 0 then m4 else 0) 1 0 0 0 0
+    if formVerifyStructure f4 errRow <> FVER_BROKEN_P158_EQ_ORD_MISMATCH then ok <- false
+    // 5. P158: NamedRows optional Unstated (and Columns with in_place_ = StatedFalse)
+    let f5 = formMakeMinimalValid ()
+    f5.Counts.[FC_FROZEN] <- 0
+    let _ = formAppendDecl f5 FDECL_NAME_MEASURE 0 3 0 FSTATED_FALSE FSTATED_FALSE FSTATED_FALSE FLAID_AS_CHOSEN FALIGN_NONE FEQORD_BY_PARTS FEQORD_BY_PARTS (-1) (-1) (-1) FSTATED_UNSTATED 0 0 0 0 0 0 0 0
+    if formVerifyStructure f5 errRow <> FVER_BROKEN_P158_NAMED_ROW_UNSTATED then ok <- false
+    let f6 = formMakeMinimalValid ()
+    f6.Counts.[FC_FROZEN] <- 0
+    let _ = formAppendDecl f6 FDECL_FIELDS 0 3 0 FSTATED_FALSE FSTATED_FALSE FSTATED_FALSE FLAID_COLUMNS FALIGN_NONE FEQORD_BY_PARTS FEQORD_BY_PARTS (-1) (-1) (-1) FSTATED_FALSE 0 0 0 0 0 0 0 0
+    if formVerifyStructure f6 errRow <> FVER_BROKEN_P158_NAMED_ROW_UNSTATED then ok <- false
+    // 6. P158: P_Inferred in LaterParts
+    let f7 = formMakeMinimalValid ()
+    f7.Counts.[FC_FROZEN] <- 0
+    let _ = formAppendLaterPart f7 FLPART_INFERRED true 0 0 0
+    if formVerifyStructure f7 errRow <> FVER_BROKEN_P158_INFERRED_IN_LATER_PARTS then ok <- false
+    // 7. P158 reverse-direction: spurious PExport when 0 Exported chain roots -> FVER_BROKEN_P158_EXPORT_MISMATCH
+    let f8 = formSoaCreate 32
+    let u8 = formBeginUnit f8
+    let t8 = formInternType f8 FTY_NUM_INT 0 noArgs 0
+    let c8 = formInternConst f8 FCONST_INT 1 0 t8
+    let r8 = formAppendNode f8 FCON_TCONST 0 t8 c8 0 0 1
+    testChainAndEnd f8 u8 r8 1
+    let mutable pk8 = 0
+    while pk8 < FORM_LATER_PART_KINDS do
+        if pk8 <> FLPART_INFERRED then
+            if pk8 = FLPART_EXPORT then
+                let _ = formAppendLaterPart f8 FLPART_EXPORT false r8 0 0
+                ()
+            else
+                let _ = formAppendLaterPart f8 pk8 true 0 0 0
+                ()
+        pk8 <- pk8 + 1
+    let mutable fc8 = 0
+    while fc8 < FORM_FRONT_CHECKS_COUNT do
+        formRecordFrontCheck f8 fc8
+        fc8 <- fc8 + 1
+    f8.TargetInfo.[FT_REALS] <- 1; f8.TargetInfo.[FT_WHOLES] <- 1
+    f8.TargetInfo.[FT_OFFERS_ELEMS] <- 1024; f8.TargetInfo.[FT_OFFERS_BYTES] <- 4096; f8.TargetInfo.[FT_OFFERS_LIST_ELEMS] <- 1024
+    f8.TargetInfo.[FT_STORAGE] <- 1; f8.TargetInfo.[FT_WORD_SIZE] <- 64
+    f8.Counts.[FC_WRITTEN_STATED] <- 1; f8.Counts.[FC_INLINED_STATED] <- 1; f8.Counts.[FC_INFERRED_STATED] <- 1
+    if formVerifyStructure f8 errRow <> FVER_BROKEN_P158_EXPORT_MISMATCH then ok <- false
+    // 8. P158 reverse-direction: DeclDisposedBy >= 0 with 0 Dispose members -> FVER_BROKEN_P158_DISPOSE_MISMATCH
+    let f9 = formMakeMinimalValid ()
+    f9.Counts.[FC_FROZEN] <- 0
+    let _ = formAppendDecl f9 FDECL_FIELDS 0 3 0 FSTATED_FALSE FSTATED_FALSE FSTATED_FALSE FLAID_AS_CHOSEN FALIGN_NONE FEQORD_BY_PARTS FEQORD_BY_PARTS (-1) (-1) 1 FSTATED_FALSE 0 0 0 0 0 0 0 0
+    if formVerifyStructure f9 errRow <> FVER_BROKEN_P158_DISPOSE_MISMATCH then ok <- false
+    // 9. P158 reverse-direction: FEQORD_BY_OWN_SOME with 0 `=` members -> FVER_BROKEN_P158_EQ_ORD_MISMATCH
+    let f10 = formMakeMinimalValid ()
+    f10.Counts.[FC_FROZEN] <- 0
+    let _ = formAppendDecl f10 FDECL_FIELDS 0 3 0 FSTATED_FALSE FSTATED_FALSE FSTATED_FALSE FLAID_AS_CHOSEN FALIGN_NONE FEQORD_BY_OWN_SOME FEQORD_BY_PARTS 1 (-1) (-1) FSTATED_FALSE 0 0 0 0 0 0 0 0
+    if formVerifyStructure f10 errRow <> FVER_BROKEN_P158_EQ_ORD_MISMATCH then ok <- false
+    // 10. Non-struct with explicit alignment -> FVER_BROKEN_P158_NAMED_ROW_UNSTATED
+    let f11 = formMakeMinimalValid ()
+    f11.Counts.[FC_FROZEN] <- 0
+    let _ = formAppendDecl f11 FDECL_FIELDS 0 3 0 FSTATED_FALSE FSTATED_FALSE FSTATED_FALSE FLAID_AS_CHOSEN FALIGN_CACHE_LINE FEQORD_BY_PARTS FEQORD_BY_PARTS (-1) (-1) (-1) FSTATED_FALSE 0 0 0 0 0 0 0 0
+    if formVerifyStructure f11 errRow <> FVER_BROKEN_P158_NAMED_ROW_UNSTATED then ok <- false
+    ok
+
+let formPoint159ZeroMarksAndLimits () : bool =
+    let noArgs : int array = Array.zeroCreate 0
+    let errRow : int array = Array.create 1 (-1)
+    let mutable ok = true
+    // 1. TAppAs arg with KidAt = 0 -> FVER_BROKEN_SILENT_ZERO_MARK
+    let f1 = formSoaCreate 32
+    let u1 = formBeginUnit f1
+    let iTy = formInternType f1 FTY_NUM_INT 0 noArgs 0
+    let c1 = formInternConst f1 FCONST_INT 1 0 iTy
+    let rFn = formAppendNode f1 FCON_TCONST 0 iTy c1 0 0 1
+    let rArg = formAppendNode f1 FCON_TCONST 0 iTy c1 0 0 2
+    let ks = f1.Counts.[FC_KID]
+    let safeKs = if ks >= 0 then ks else 0
+    let _ = formAppendKid f1 rFn 0
+    let _ = formAppendKid f1 rArg 0 // INVALID: 0-mark on TAppAs arg!
+    let rApp = formAppendNode f1 FCON_TAPP_AS 0 iTy 0 safeKs 2 3
+    testChainAndEnd f1 u1 rApp 1
+    formPopulateValidFooter f1
+    if formVerifyStructure f1 errRow <> FVER_BROKEN_SILENT_ZERO_MARK then ok <- false
+    f1.KidAt.[1] <- FSTATED_TRUE
+    if formVerifyStructure f1 errRow <> FVER_OK then ok <- false
+    // 2. TRecIn with bound = 0 -> FVER_BROKEN_SILENT_ZERO_MARK
+    let f2 = formSoaCreate 32
+    let u2 = formBeginUnit f2
+    let t2 = formInternType f2 FTY_NUM_INT 0 noArgs 0
+    let rRec = formAppendNode f2 FCON_TREC_IN (formPackFlags 0 0) t2 0 0 0 1
+    testChainAndEnd f2 u2 rRec 1
+    formPopulateValidFooter f2
+    if formVerifyStructure f2 errRow <> FVER_BROKEN_SILENT_ZERO_MARK then ok <- false
+    if rRec >= 1 then f2.Flags.[rRec] <- formPackFlags 0 FBOUND_IN_MODULE
+    if formVerifyStructure f2 errRow <> FVER_OK then ok <- false
+    // 3. TPrimAs with Num = 0 -> FVER_BROKEN_SILENT_ZERO_MARK
+    let f3 = formSoaCreate 32
+    let u3 = formBeginUnit f3
+    let t3 = formInternType f3 FTY_NUM_INT 0 noArgs 0
+    let rP = formAppendNode f3 FCON_TPRIM_AS 0 t3 0 0 0 1
+    testChainAndEnd f3 u3 rP 1
+    formPopulateValidFooter f3
+    if formVerifyStructure f3 errRow <> FVER_BROKEN_SILENT_ZERO_MARK then ok <- false
+    if rP >= 1 then f3.Num.[rP] <- 1
+    if formVerifyStructure f3 errRow <> FVER_OK then ok <- false
+    // 4. QViewAs with partial = 0 -> FVER_BROKEN_SILENT_ZERO_MARK
+    let f4 = formSoaCreate 32
+    let u4 = formBeginUnit f4
+    let t4 = formInternType f4 FTY_NUM_INT 0 noArgs 0
+    let rV = formAppendNode f4 FCON_QVIEW_AS (formPackFlags FSTATED_UNSTATED 0) t4 0 0 0 1
+    testChainAndEnd f4 u4 rV 1
+    formPopulateValidFooter f4
+    if formVerifyStructure f4 errRow <> FVER_BROKEN_SILENT_ZERO_MARK then ok <- false
+    if rV >= 1 then f4.Flags.[rV] <- formPackFlags FSTATED_TRUE 0
+    if formVerifyStructure f4 errRow <> FVER_OK then ok <- false
+    // 5. Point 160 FrontChecks < 23 -> FVER_BROKEN_FRONT_CHECKS_INCOMPLETE
+    let f5 = formMakeMinimalValid ()
+    f5.FrontChecksMask.[0] <- f5.FrontChecksMask.[0] &&& (~~~1)
+    if formVerifyStructure f5 errRow <> FVER_BROKEN_FRONT_CHECKS_INCOMPLETE then ok <- false
+    // 6. Outside ActNotSaid -> FVER_BROKEN_OUTSIDE_UNSTATED
+    let f6 = formMakeMinimalValid ()
+    f6.Counts.[FC_FROZEN] <- 0
+    let _ = formAppendOutside f6 0 0 1 (-1) 0 0 0 1 0 0 0 0 0 FSTATED_TRUE
+    if formVerifyStructure f6 errRow <> FVER_BROKEN_OUTSIDE_UNSTATED then ok <- false
+    // 7. -0.0 -> 0 canonicalization
+    if formCanonicalRealBits FORM_NEG_ZERO_BITS <> 0 then ok <- false
+    let f7 = formSoaCreate 16
+    let rTy = formInternType f7 FTY_NUM_REAL 0 noArgs 0
+    let cNeg = formInternConst f7 FCONST_REAL FORM_NEG_ZERO_BITS 0 rTy
+    let cPos = formInternConst f7 FCONST_REAL 0 0 rTy
+    if cNeg <> cPos || cNeg < 1 || f7.ConstVal0.[cNeg - 1] <> 0 then ok <- false
+    // 8. >45 type-parameter guard (`over_the_limit`)
+    if formTryLegacyTVarDataId 0 <> 1 || formTryLegacyTVarDataId 44 <> 89 || formTryLegacyTVarDataId 45 <> -1 then ok <- false
+    let f8 = formMakeMinimalValid ()
+    f8.Counts.[FC_FROZEN] <- 0
+    let _ = formAppendDef f8 1 0 46 FSTATED_TRUE 0 1
+    if formVerifyStructure f8 errRow <> FVER_NOT_YET_OVER_THE_LIMIT_TYPE_PARAMS then ok <- false
+    // 9. Review 126 §C.6: duplicate DefParamNum within one generic definition -> FVER_BROKEN_SILENT_ZERO_MARK
+    let f9 = formMakeMinimalValid ()
+    f9.Counts.[FC_FROZEN] <- 0
+    let dpStart = f9.Counts.[FC_DEF_PARAM]
+    let _ = formAppendDefParam f9 1 0
+    let _ = formAppendDefParam f9 2 0
+    let _ = formAppendDef f9 1 (if dpStart >= 0 then dpStart else 0) 2 FSTATED_TRUE 0 1
+    if formVerifyStructure f9 errRow <> FVER_BROKEN_SILENT_ZERO_MARK then ok <- false
+    // 10. TName with invalid/unbackpatched Num <= 0 -> FVER_BROKEN_SILENT_ZERO_MARK
+    let f10 = formSoaCreate 32
+    let u10 = formBeginUnit f10
+    let rBad = formAppendNode f10 FCON_TNAME 0 (-1) (-2) 0 0 1
+    testChainAndEnd f10 u10 rBad 1
+    formPopulateValidFooter f10
+    if formVerifyStructure f10 errRow <> FVER_BROKEN_SILENT_ZERO_MARK then ok <- false
+    ok
+
+let formPreludeCutbackHostMetaAndFreeze () : bool =
+    let noArgs : int array = Array.zeroCreate 0
+    let errRow : int array = Array.create 1 (-1)
+    let mutable ok = true
+    let f = formSoaCreate 64
+    // Unit 0 (Clef.Core prelude)
+    let u0 = formBeginUnit f
+    let iTy = formInternType f FTY_NUM_INT 0 noArgs 0
+    let c0 = formInternConst f FCONST_INT 100 0 iTy
+    let r0 = formAppendNode f FCON_TCONST 0 iTy c0 0 0 1
+    testChainAndEnd f u0 r0 1
+    let u0EndBefore = f.UnitEndRow.[0]
+    let d0Before = f.UnitDigest0.[0]
+    let d1Before = f.UnitDigest1.[0]
+    let d2Before = f.UnitDigest2.[0]
+    let d3Before = f.UnitDigest3.[0]
+    // Unit 1 (user edit v1)
+    let u1 = formBeginUnit f
+    let c1 = formInternConst f FCONST_INT 200 0 iTy
+    let r1 = formAppendNode f FCON_TCONST 0 iTy c1 0 0 2
+    testChainAndEnd f u1 r1 1
+    // Cutback to Unit 1 and replace with completely different Unit 1 (v2)
+    let cutRow =
+        if f.Counts.[FC_UNIT] > 1 && 1 < f.UnitStartRow.Length && 1 < f.UnitMetaStart.Length then
+            formCutbackToUnit f 1
+        else -1
+    if cutRow <> u0EndBefore then ok <- false
+    let u1b = formBeginUnit f
+    let c2 = formInternConst f FCONST_INT 999 0 iTy
+    let r2a = formAppendNode f FCON_TCONST 0 iTy c2 0 0 5
+    let r2b = formAppendNode f FCON_TCONST 0 iTy c2 0 0 6
+    if u1b >= 0 && u1b < f.UnitStartRow.Length && u1b < f.UnitEndRow.Length && u1b < f.UnitDigest3.Length && r2a >= 1 && r2b >= 1 then
+        let _ = formAppendChain f r2a 1 u1b FSTATED_FALSE (-1) 0
+        let _ = formAppendChain f r2b 1 u1b FSTATED_FALSE (-1) 0
+        let _ = formEndUnit f u1b
+        ()
+    // Unit 0 prefix row range and 256-bit digest MUST be byte- and index-identical!
+    if f.UnitEndRow.[0] <> u0EndBefore || f.UnitDigest0.[0] <> d0Before || f.UnitDigest1.[0] <> d1Before || f.UnitDigest2.[0] <> d2Before || f.UnitDigest3.[0] <> d3Before then
+        ok <- false
+    // BackendHostMeta preservation (JsExtern | JsAsync | JsExportDefault | JsHostClass | JsBridge + RecFlag.Struct | NoCopy)
+    let jsMask = (int FnFlag.JsExtern) ||| (int FnFlag.JsAsync) ||| (int FnFlag.JsExportDefault) ||| (int FnFlag.JsHostClass) ||| (int FnFlag.JsBridge)
+    let hm0 = formAppendHostMeta f FMETA_FN r2a 1 jsMask 0 0 0
+    let hm1 = formAppendHostMeta f FMETA_REC r2b 2 ((int RecFlag.Struct) ||| (int RecFlag.NoCopy)) 0 0 0
+    if hm0 < 0 || hm1 < 0 || f.MetaFlags.[hm0] <> jsMask || f.MetaFlags.[hm1] <> ((int RecFlag.Struct) ||| (int RecFlag.NoCopy)) then
+        ok <- false
+    formPopulateValidFooter f
+    formFreeze f
+    if formVerifyStructure f errRow <> FVER_OK then ok <- false
+    // 256-bit freeze digest tamper detection
+    let actual : int array = Array.zeroCreate FREEZE_DIGEST_WORDS
+    if not (formVerifyFreezeDigest f actual) then ok <- false
+    if hm0 >= 0 then f.MetaFlags.[hm0] <- 0
+    if formVerifyFreezeDigest f actual then ok <- false
+    if hm0 >= 0 then f.MetaFlags.[hm0] <- jsMask
+    if r2a >= 1 then f.Con.[r2a] <- FCON_QWILD
+    if formVerifyFreezeDigest f actual then ok <- false
+    if r2a >= 1 then f.Con.[r2a] <- FCON_TCONST
+    if not (formVerifyFreezeDigest f actual) then ok <- false
+    // Tampering with UnitChain digest or cutback boundary must be caught by freeze digest
+    let savedU0Dig = f.UnitDigest0.[0]
+    f.UnitDigest0.[0] <- savedU0Dig ^^^ 1
+    if formVerifyFreezeDigest f actual then ok <- false
+    f.UnitDigest0.[0] <- savedU0Dig
+    if not (formVerifyFreezeDigest f actual) then ok <- false
+    // Deterministic --dump-form output across two independent calls + fail-closed small-buffer overflow
+    let emptySrc : int array = Array.zeroCreate 8
+    let b1 : int array = Array.zeroCreate 16384
+    let b2 : int array = Array.zeroCreate 16384
+    let n1 = formDumpToBuffer f emptySrc b1
+    let n2 = formDumpToBuffer f emptySrc b2
+    if n1 <= 0 || n1 <> n2 then ok <- false
+    let tinyBuf : int array = Array.zeroCreate 32
+    if formDumpToBuffer f emptySrc tinyBuf <> -1 then ok <- false
+    let mutable bi = 0
+    while bi < n1 && bi < b1.Length && bi < b2.Length && ok do
+        if b1.[bi] <> b2.[bi] then ok <- false
+        bi <- bi + 1
+    // Post-freeze append to Inlined must set FC_OVERFLOW = 1 (fail-closed)
+    formAppendInlined f 1
+    if f.Counts.[FC_OVERFLOW] = 0 then ok <- false
+    ok
+
 [<EntryPoint>]
 let main (_argv: string array) : int =
     if not (writeEndpoints ()) then
@@ -159,6 +865,30 @@ let main (_argv: string array) : int =
     elif not (columnLimits ()) then
         Console.ewriteln "PHG column limit contract failed"
         5
+    elif not (decodeRevisionRoundTrip ()) then
+        Console.ewriteln "FPHGIDX4 decode revision contract failed"
+        6
+    elif not (forStepRoundTrip ()) then
+        Console.ewriteln "A3 for-step round-trip contract failed"
+        7
+    elif not (duFlagsCapAligned ()) then
+        Console.ewriteln "A9 DU flags cap alignment contract failed"
+        8
+    elif not (freezeBarrierTamper ()) then
+        Console.ewriteln "Freeze barrier tamper contract failed"
+        9
+    elif not (formRule2AndSyntheticAnchor ()) then
+        Console.ewriteln "Stage 1B Form Rule 2 & SyntheticAnchor contract failed"
+        10
+    elif not (formPoint158Rejections ()) then
+        Console.ewriteln "Stage 1B Form Point 158 rejections contract failed"
+        11
+    elif not (formPoint159ZeroMarksAndLimits ()) then
+        Console.ewriteln "Stage 1B Form Point 159 zero-marks & limits contract failed"
+        12
+    elif not (formPreludeCutbackHostMetaAndFreeze ()) then
+        Console.ewriteln "Stage 1B Form prelude cutback, BackendHostMeta & freeze contract failed"
+        13
     else
         Console.writeln "PHG contracts passed"
         0

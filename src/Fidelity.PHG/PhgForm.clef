@@ -1,0 +1,3003 @@
+module Fidelity.PHG.PhgForm
+
+open Fidelity.PHG.PhgTypes
+open Fidelity.PHG.PhgCompilerSlots
+open Fidelity.PHG.PhgSoaLayout
+open Fidelity.PHG.PhgByteHelpers
+open Fidelity.PHG.PhgScopeDelta
+
+// =========================================================================
+// Frozen Prelude-Stable Author-Fidelity `Form` SoA & Stated Side Tables
+//
+// Governing Specifications:
+// - `PHG-Contents.md` (Milestone-1 freeze @ 95d1819, Points 147, 149, 153, 158, 159, 160)
+// - `docs/plans/spec-1-form-emitted-widths.md` (§2 Prelude-Stable Form, §3 Schema Precision)
+// - `docs/plans/spec-4-backends-toolchain-wire-diagnostics.md` (§1 BackendHostMeta)
+//
+// Wire tags use `let literal` constants (zero `SYM_ENUM_CAP` pressure) and direct
+// zero-cost inline Clef contracts enforcing Rule 2 (`child < parent`), Rule 3
+// (row 0 sentinel unused), Point 158 consistency, Point 159 zero-silent-mark,
+// Point 160 `FrontChecks` (23/23), prelude prefix cutback monotonicity,
+// `-0.0 -> 0` canonicalization, `> 45` type-param guard (`over_the_limit`),
+// and 256-bit freeze digests over `Form` + all 14 stated side tables.
+// =========================================================================
+
+// -------------------------------------------------------------------------
+// 1. Canonical Wire Constants (Zero Enum Slots Consumed)
+// -------------------------------------------------------------------------
+
+// `Form.Con` constructors (`0` = unwritten sentinel -> `Broken`, Point 159).
+let literal FCON_NONE = 0
+let literal FCON_TNAME = 1
+let literal FCON_TCONST = 2
+let literal FCON_TFN = 3
+let literal FCON_TAPP_AS = 4
+let literal FCON_TMATCH = 5
+let literal FCON_TPRIM_AS = 6
+let literal FCON_TFIELD_AS = 7
+let literal FCON_TSEQ = 8
+let literal FCON_TASSIGN = 9
+let literal FCON_TSET_AS = 10
+let literal FCON_TLET_IN_AS = 11
+let literal FCON_TMANY_IN_AS = 12
+let literal FCON_TREC_IN = 13
+let literal FCON_TMUT_IN = 14
+let literal FCON_TMAKE_AS = 15
+let literal FCON_TCOPY = 16
+let literal FCON_TEMIT = 17
+let literal FCON_TLATER = 18
+let literal FCON_QWILD = 19
+let literal FCON_QVAR = 20
+let literal FCON_QCONST = 21
+let literal FCON_QCON = 22
+let literal FCON_QAS = 23
+let literal FCON_QOR = 24
+let literal FCON_QAND = 25
+let literal FCON_QVIEW_AS = 26
+let literal FCON_QLATER = 27
+let literal FCON_ARM = 28
+let literal FCON_FUN = 29
+
+// 2-bit stated boolean mark (Point 159: `0 = Unstated -> Broken`).
+let literal FSTATED_UNSTATED = 0
+let literal FSTATED_FALSE = 1
+let literal FSTATED_TRUE = 2
+
+// `bound` (`h` of `TLetInAs`, `TManyInAs`, `TRecIn`, `TMutIn`; bits 2..4 of `Flags`).
+let literal FBOUND_UNSAID = 0
+let literal FBOUND_HERE = 1
+let literal FBOUND_IN_MODULE = 2
+let literal FBOUND_LITERAL_LOCAL = 3
+let literal FBOUND_LITERAL_EXPORTED = 4
+let literal FBOUND_EXPORTED = 5
+let literal FBOUND_USED = 6
+
+// Structural type kinds in `Form.Types` (deduplicated; dedicated `TVar` tag per Spec 1 §3).
+let literal FTY_NONE = 0
+let literal FTY_NUM_INT = 1
+let literal FTY_NUM_REAL = 2
+let literal FTY_BOOL = 3
+let literal FTY_CHAR = 4
+let literal FTY_STR = 5
+let literal FTY_UNIT = 6
+let literal FTY_FUN = 7
+let literal FTY_TUPLE = 8
+let literal FTY_DATA = 9
+let literal FTY_VAR = 10
+
+// Constant literal kinds in `Form.Constants`.
+let literal FCONST_NONE = 0
+let literal FCONST_INT = 1
+let literal FCONST_REAL = 2
+let literal FCONST_BOOL = 3
+let literal FCONST_CHAR = 4
+let literal FCONST_STR = 5
+let literal FCONST_UNIT = 6
+
+// Constructor kinds in `Form.Constructors`.
+let literal FCTOR_NONE = 0
+let literal FCTOR_TUPLE = 1
+let literal FCTOR_RECORD = 2
+let literal FCTOR_CASE = 3
+
+// Clause case indices under reserved `KCase 90 k` (PHG-Contents.md Part 4, entries 27..32).
+let literal FCLAUSE_REQUIRE = 0
+let literal FCLAUSE_ENSURE = 1
+let literal FCLAUSE_PROVE = 2
+let literal FCLAUSE_INVARIANT = 3
+let literal FCLAUSE_DECREASES = 4
+let literal FCLAUSE_CHECK = 5
+
+// Declared type shapes in `Form.Declared` (PHG-Contents.md Part 5, entries 33..36).
+let literal FDECL_NONE = 0
+let literal FDECL_FIELDS = 1
+let literal FDECL_CASES = 2
+let literal FDECL_NUMBERS = 3
+let literal FDECL_ABBREVIATION = 4
+let literal FDECL_NAME_MEASURE = 5
+let literal FDECL_NAME_DIMENSION = 6
+let literal FDECL_NAME_AXIS = 7
+let literal FDECL_NAME_AXIS_OF = 8
+let literal FDECL_NAME_ROLE = 9
+let literal FDECL_NAME_BASIS = 10
+let literal FDECL_NAME_FRAME = 11
+let literal FDECL_NAME_ALGEBRA = 12
+
+// 1-based layout mark (`0 = Unstated -> Broken`).
+let literal FLAID_UNSTATED = 0
+let literal FLAID_AS_CHOSEN = 1
+let literal FLAID_EXPLICIT = 2
+let literal FLAID_BIT_PACKED = 3
+let literal FLAID_COLUMNS = 4
+let literal FLAID_AUTO = 5
+let literal FLAID_WIRE = 6
+let literal FLAID_ARRAYS_OF_FIELDS = 7
+
+// 1-based alignment mark (`0 = Unstated -> Broken`).
+let literal FALIGN_UNSTATED = 0
+let literal FALIGN_NONE = 1
+let literal FALIGN_NATURAL = 2
+let literal FALIGN_CACHE_LINE = 3
+let literal FALIGN_PAGE = 4
+
+// 1-based equality/ordering mark (`0 = Unstated -> Broken`).
+let literal FEQORD_UNSTATED = 0
+let literal FEQORD_BY_PARTS = 1
+let literal FEQORD_NOT_AT_ALL = 2
+let literal FEQORD_BY_OWN_NONE = 3
+let literal FEQORD_BY_OWN_SOME = 4
+
+// Member semantic tag for Point 158 cross-checks (`Dispose`, `=`, `CompareTo`, forbidden ops).
+let literal FMEM_OTHER = 0
+let literal FMEM_DISPOSE = 1
+let literal FMEM_OP_EQUALS = 2
+let literal FMEM_COMPARE_TO = 3
+let literal FMEM_FORBIDDEN_OP = 4
+
+// Place kinds in `Form.Places` (PHG-Contents.md Part 7 + Spec 1 §3 synthetic anchor).
+let literal FPLACE_NONE = 0
+let literal FPLACE_BY_ENTRY = 1
+let literal FPLACE_BY_OPERATION = 2
+let literal FPLACE_BY_MEMBER = 3
+let literal FPLACE_BY_ARM = 4
+let literal FPLACE_SYNTHETIC_ANCHOR = 5
+
+// Written type kinds in `Form.Written` (PHG-Contents.md entry 42).
+let literal FWRITTEN_NONE = 0
+let literal FWRITTEN_TO_BE_FOUND = 1
+let literal FWRITTEN_EXACTLY = 2
+let literal FWRITTEN_VARIABLE = 3
+let literal FWRITTEN_NUMBER = 4
+let literal FWRITTEN_LITERAL = 5
+let literal FWRITTEN_FUNCTION = 6
+let literal FWRITTEN_TUPLE = 7
+let literal FWRITTEN_NAMED = 8
+let literal FWRITTEN_ABBREVIATED = 9
+
+// Foreign act contract kinds in `Form.Outside` (`0 = Not_said -> Broken`).
+let literal FACT_NOT_SAID = 0
+let literal FACT_NO_CLAUSES = 1
+let literal FACT_CLAUSES_IN = 2
+
+// Foreign act `takes`/`gives` transfer kinds (`0 = Unstated -> Broken`).
+let literal FTRANSFER_UNSTATED = 0
+let literal FTRANSFER_NO_NUMBER = 1
+let literal FTRANSFER_WHOLE_RANGE = 2
+let literal FTRANSFER_ANY_WHOLE = 3
+let literal FTRANSFER_REAL_FORMAT = 4
+let literal FTRANSFER_PARTS_NOT_TOLD = 5
+
+// `TLater` and `QLater` form descriptors in `Form.LaterForms`.
+let literal FLATER_NONE = 0
+let literal FLATER_REC_VALUES = 1
+let literal FLATER_BORROW = 2
+let literal FLATER_THROUGH = 3
+let literal FLATER_WRITE_THROUGH = 4
+let literal FLATER_NARROW = 5
+let literal FLATER_WHILE = 6
+let literal FLATER_FOR_RANGE = 7
+let literal FLATER_FOR_STEPS = 8
+let literal FLATER_FOR_IN = 9
+let literal FLATER_ARRAY_OF = 10
+let literal FLATER_TOGETHER = 11
+let literal FLATER_BUILDER_USE = 12
+let literal FLATER_ERASED = 13
+let literal FLATER_PREDICATE = 14
+let literal FLATER_KEYED = 15
+let literal FLATER_OLD = 16
+let literal FLATER_ALL_RANGE = 17
+let literal FLATER_ALL_IN = 18
+let literal FLATER_ALL_STEPS = 19
+let literal FLATER_QUOTATION = 20
+let literal FLATER_CONVERT = 21
+let literal FLATER_ATOMIC = 22
+let literal FLATER_FENCE = 23
+let literal FLATER_ARENA = 24
+let literal FLATER_ACTOR = 25
+let literal FLATER_RECEIVE_SOME = 26
+let literal FLATER_TURN_FUEL = 27
+let literal FLATER_CONTINUATION = 28
+let literal FLATER_REACTIVE = 29
+let literal FLATER_INCREMENTAL = 30
+let literal FLATER_OBSERVABLE = 31
+let literal FLATER_FUNCTION_POINTER = 32
+let literal FLATER_MMIO = 33
+let literal FLATER_REACTOR_JOIN = 34
+let literal FLATER_LANE = 35
+let literal FLATER_DUAL = 36
+let literal FLATER_TENSOR = 37
+let literal FLATER_BLADES = 38
+let literal FLATER_FRAME = 39
+let literal FLATER_Q_ELEMENTS = 40
+let literal FLATER_Q_FIRST_REST = 41
+
+// All 28 `Later.part_kind` constructors (27 caller kinds + internal-only `FLPART_INFERRED = 1`).
+let literal FLPART_SEALED = 0
+let literal FLPART_INFERRED = 1
+let literal FLPART_SIGNATURE = 2
+let literal FLPART_LAW = 3
+let literal FLPART_TYPE = 4
+let literal FLPART_MEASURE = 5
+let literal FLPART_FRAME = 6
+let literal FLPART_CARRIED_LAW = 7
+let literal FLPART_NEVER_RETURNS = 8
+let literal FLPART_PARAMETER = 9
+let literal FLPART_CALLS = 10
+let literal FLPART_RELEASES = 11
+let literal FLPART_ASYNC = 12
+let literal FLPART_REGION = 13
+let literal FLPART_MAPPING = 14
+let literal FLPART_REGISTER = 15
+let literal FLPART_GRANT = 16
+let literal FLPART_PLAN = 17
+let literal FLPART_PREDICATE = 18
+let literal FLPART_BOUNDARY = 19
+let literal FLPART_GRADE_ZERO = 20
+let literal FLPART_DOMAIN = 21
+let literal FLPART_STARTS = 22
+let literal FLPART_BUDGET = 23
+let literal FLPART_TARGET = 24
+let literal FLPART_SECTION = 25
+let literal FLPART_EXPORT = 26
+let literal FLPART_DIMENSION = 27
+
+// All 23 `FrontChecks.front_check` constructors (Point 160 / Review 125 §H).
+let literal FFRONT_NAMES_ACROSS_FILES = 0
+let literal FFRONT_MODULE_BODIES = 1
+let literal FFRONT_ENTRY_POINTS = 2
+let literal FFRONT_NAMES_IN_DEFINITIONS = 3
+let literal FFRONT_ANONYMOUS_FIELDS = 4
+let literal FFRONT_ENUMERATION_TEXT = 5
+let literal FFRONT_OPERATORS_OF_THE_LANGUAGE = 6
+let literal FFRONT_CELL_OPERATORS = 7
+let literal FFRONT_ONE_OPERATOR_MEMBER = 8
+let literal FFRONT_EXTENSIONS = 9
+let literal FFRONT_COLLECTION_TEXT = 10
+let literal FFRONT_EXPRESSION_TEXT = 11
+let literal FFRONT_WHILE_IN_COMPUTATIONS = 12
+let literal FFRONT_UNTIED_MEASURES = 13
+let literal FFRONT_CLAUSE_POSITIONS = 14
+let literal FFRONT_NAMED_CLAUSES = 15
+let literal FFRONT_WORD_SIZE = 16
+let literal FFRONT_BEST_REPRESENTATION = 17
+let literal FFRONT_ATTRIBUTES = 18
+let literal FFRONT_BUILDER_OPERATIONS = 19
+let literal FFRONT_ACTIVE_PATTERN_TEXT = 20
+let literal FFRONT_PARAMETERS_DIFFER = 21
+let literal FFRONT_TEXT_READ = 22
+
+// `BackendHostMeta` row kind (Spec 4 §1: `JsirEmitter` 13 `FnFlag`s, 4 `RecFlag`s, JS interop).
+let literal FMETA_NONE = 0
+let literal FMETA_FN = 1
+let literal FMETA_REC = 2
+let literal FMETA_OUTSIDE = 3
+
+// Structural validator outcome codes (0 = OK; non-zero = fail-closed `Broken` / `NotYet`).
+let literal FVER_OK = 0
+let literal FVER_BROKEN_EMPTY_OR_UNFROZEN = 1
+let literal FVER_BROKEN_OVERFLOW = 2
+let literal FVER_BROKEN_ROW0_SENTINEL = 3
+let literal FVER_BROKEN_ZERO_CON = 4
+let literal FVER_BROKEN_CHILD_ORDER = 5
+let literal FVER_BROKEN_FROM_BOUNDS = 6
+let literal FVER_BROKEN_MISSING_SYNTHETIC_ANCHOR = 7
+let literal FVER_BROKEN_SILENT_ZERO_MARK = 8
+let literal FVER_BROKEN_UNIT_CHAIN_MONO = 9
+let literal FVER_BROKEN_CHAIN_ROOT_OR_USED = 10
+let literal FVER_BROKEN_P158_USED_ON_DO = 11
+let literal FVER_BROKEN_P158_EXPORT_MISMATCH = 12
+let literal FVER_BROKEN_P158_DISPOSE_MISMATCH = 13
+let literal FVER_BROKEN_P158_EQ_ORD_MISMATCH = 14
+let literal FVER_BROKEN_P158_NAMED_ROW_UNSTATED = 15
+let literal FVER_BROKEN_P158_INFERRED_IN_LATER_PARTS = 16
+let literal FVER_BROKEN_LATER_PARTS_INCOMPLETE = 17
+let literal FVER_BROKEN_FRONT_CHECKS_INCOMPLETE = 18
+let literal FVER_BROKEN_OUTSIDE_UNSTATED = 19
+let literal FVER_BROKEN_TARGET_UNSTATED = 20
+let literal FVER_BROKEN_HOST_META_INVALID = 21
+let literal FVER_NOT_YET_OVER_THE_LIMIT_TYPE_PARAMS = 22
+
+// -------------------------------------------------------------------------
+// 2. Constants, Bitfield Helpers, and Inline Proofs
+// -------------------------------------------------------------------------
+
+/// Legacy odd-`TData (2a + 1)` type-parameter ceiling (PHG-Contents.md entry 40; Spec 1 §3).
+let literal FORM_MAX_TVAR_LEGACY = 45
+let literal FORM_FRONT_CHECKS_COUNT = 23
+let literal FORM_FRONT_CHECKS_ALL_MASK = 8388607
+let literal FORM_FRONT_CHECKS_STATED_BIT = 8388608
+let literal FORM_LATER_PART_KINDS = 28
+let literal FORM_CLAUSE_TYPE_ID = 90
+let literal FORM_OUTSIDE_ACT_MIN = 209
+/// IEEE-754 negative zero bit pattern (`-0.0` = `0x8000000000000000`).
+let literal FORM_NEG_ZERO_BITS = -9223372036854775807 - 1
+
+/// `JsirEmitter`'s 13 `FnFlag`s preserved in `BackendHostMeta` (Spec 4 §1).
+let formJsirFnFlagsMask () : int =
+    (int FnFlag.Eager) ||| (int FnFlag.Erased) ||| (int FnFlag.Extern) |||
+    (int FnFlag.GenericTmpl) ||| (int FnFlag.GradeZero) ||| (int FnFlag.JsAsync) |||
+    (int FnFlag.JsBridge) ||| (int FnFlag.JsExportDefault) ||| (int FnFlag.JsExtern) |||
+    (int FnFlag.JsHostClass) ||| (int FnFlag.JsTier0) ||| (int FnFlag.Lambda) |||
+    (int FnFlag.Unreachable)
+
+/// `JsirEmitter`'s 4 `RecFlag`s preserved in `BackendHostMeta` (Spec 4 §1).
+let formJsirRecFlagsMask () : int =
+    (int RecFlag.Anon) ||| (int RecFlag.HasMutFld) ||| (int RecFlag.NoCopy) ||| (int RecFlag.Struct)
+
+/// Pack `Form.Flags`: bits 0..1 = 2-bit stated mark (`0..2`), bits 2..4 = `bound` (`0..6`).
+/// @spec-rule: rule.phase.design-time-fact-not-recomputed@0008
+let formPackFlags (statedMark: int) (bound: int) : int =
+    require (0 <= statedMark && statedMark <= 3 && 0 <= bound && bound <= 7)
+    ensure fun r -> 0 <= r && r <= 31 && r = bound * 4 + statedMark
+    bound * 4 + statedMark
+
+let formFlagsStated (flags: int) : int =
+    ensure fun r -> 0 <= r && r <= 3
+    flags &&& 3
+
+let formFlagsBound (flags: int) : int =
+    ensure fun r -> 0 <= r && r <= 7
+    (flags >>> 2) &&& 7
+
+let formStatedOfBool (b: bool) : int =
+    ensure fun r -> r = FSTATED_FALSE || r = FSTATED_TRUE
+    if b then FSTATED_TRUE else FSTATED_FALSE
+
+let formPackMakeOrder (writtenPos: int) (isEager: bool) : int =
+    require (0 <= writtenPos && writtenPos < 1048576)
+    ensure fun r -> r >= 0 && r >= writtenPos * 2 && r <= writtenPos * 2 + 1
+    let basePos = writtenPos * 2
+    if isEager then basePos + 1 else basePos
+
+/// Canonicalize IEEE-754 `-0.0` (`0x8000000000000000`) to `+0.0` (`0`) per Spine Set 95 & Spec 1 §3.
+let formCanonicalRealBits (bits: int) : int =
+    ensure fun r -> r <> FORM_NEG_ZERO_BITS
+    if bits = FORM_NEG_ZERO_BITS then 0 else bits
+
+/// Legacy odd-`TData` type-variable encoding guard: `a < 45` encodes as `2 * a + 1 <= 89`,
+/// never colliding with reserved clause type `90` or declared types `>= 100`.
+let formTryLegacyTVarDataId (a: int) : int =
+    require (a >= 0)
+    ensure fun r -> (a < FORM_MAX_TVAR_LEGACY && r = 2 * a + 1 && r < FORM_CLAUSE_TYPE_ID) || (a >= FORM_MAX_TVAR_LEGACY && r = -1)
+    if a < FORM_MAX_TVAR_LEGACY then 2 * a + 1 else -1
+
+prove form_flags_and_tvar_laws =
+    ensure (
+        formFlagsStated (formPackFlags FSTATED_TRUE FBOUND_IN_MODULE) = FSTATED_TRUE &&
+        formFlagsBound (formPackFlags FSTATED_TRUE FBOUND_IN_MODULE) = FBOUND_IN_MODULE &&
+        formFlagsBound (formPackFlags 0 FBOUND_EXPORTED) = FBOUND_EXPORTED &&
+        formCanonicalRealBits FORM_NEG_ZERO_BITS = 0 &&
+        formTryLegacyTVarDataId 0 = 1 &&
+        formTryLegacyTVarDataId 44 = 89 &&
+        formTryLegacyTVarDataId 45 = -1 &&
+        FORM_FRONT_CHECKS_ALL_MASK = 8388607 &&
+        FORM_MAX_TVAR_LEGACY = 45
+    )
+
+// -------------------------------------------------------------------------
+// 3. `FormSoA` Storage Layout (Form + All 14 Stated Side Tables)
+// -------------------------------------------------------------------------
+
+let literal FC_FORM = 0
+let literal FC_KID = 1
+let literal FC_CHAIN = 2
+let literal FC_UNIT = 3
+let literal FC_TYPE = 4
+let literal FC_TY_ARG = 5
+let literal FC_CONST = 6
+let literal FC_CTOR = 7
+let literal FC_DECL = 8
+let literal FC_DECL_PART = 9
+let literal FC_DECL_MEM = 10
+let literal FC_DEF = 11
+let literal FC_DEF_PARAM = 12
+let literal FC_PLACE = 13
+let literal FC_PLACE_TY = 14
+let literal FC_WRITTEN = 15
+let literal FC_OUTSIDE = 16
+let literal FC_OUT_OP = 17
+let literal FC_LATER_FORM = 18
+let literal FC_LATER_PART = 19
+let literal FC_WRITTEN_CONST = 20
+let literal FC_HOST_META = 21
+let literal FC_INLINED = 22
+let literal FC_INFERRED = 23
+let literal FC_ADDED_NOW = 24
+let literal FC_FROZEN = 25
+let literal FC_OVERFLOW = 26
+let literal FC_WRITTEN_STATED = 27
+let literal FC_INLINED_STATED = 28
+let literal FC_INFERRED_STATED = 29
+let literal FC_AST_CNT = 30
+let literal FC_COUNTS_LEN = 32
+
+let literal FT_REALS = 0
+let literal FT_WHOLES = 1
+let literal FT_OFFERS_ELEMS = 2
+let literal FT_OFFERS_BYTES = 3
+let literal FT_OFFERS_LIST_ELEMS = 4
+let literal FT_STORAGE = 5
+let literal FT_WORD_SIZE = 6
+let literal FT_OVER_LIMIT_CNT = 7
+let literal FT_TARGET_LEN = 8
+
+type FormSoA =
+    { Con: int array
+      Flags: int array
+      Ty: int array
+      Num: int array
+      First: int array
+      Count: int array
+      From: int array
+      KidNode: int array
+      KidAt: int array
+      ChainNode: int array
+      ChainUsed: int array
+      ChainUnitId: int array
+      ChainWrittenNow: int array
+      ChainOutsideOff: int array
+      ChainOutsideLen: int array
+      UnitStartRow: int array
+      UnitEndRow: int array
+      UnitChainStart: int array
+      UnitChainCnt: int array
+      UnitKidStart: int array
+      UnitTypeStart: int array
+      UnitTyArgStart: int array
+      UnitConstStart: int array
+      UnitCtorStart: int array
+      UnitDeclStart: int array
+      UnitDeclPartStart: int array
+      UnitDeclMemStart: int array
+      UnitDefStart: int array
+      UnitDefParamStart: int array
+      UnitPlaceStart: int array
+      UnitPlaceTyStart: int array
+      UnitWrittenStart: int array
+      UnitOutsideStart: int array
+      UnitOutOpStart: int array
+      UnitLaterFormStart: int array
+      UnitWConstStart: int array
+      UnitMetaStart: int array
+      UnitInlinedStart: int array
+      UnitInferredStart: int array
+      UnitAddedNowStart: int array
+      UnitDigest0: int array
+      UnitDigest1: int array
+      UnitDigest2: int array
+      UnitDigest3: int array
+      TyKind: int array
+      TyDataId: int array
+      TyArgStart: int array
+      TyArgCnt: int array
+      TyArgs: int array
+      ConstKind: int array
+      ConstVal0: int array
+      ConstVal1: int array
+      ConstTy: int array
+      CtorKind: int array
+      CtorTypeId: int array
+      CtorCaseIdx: int array
+      DeclShape: int array
+      DeclNameOff: int array
+      DeclNameLen: int array
+      DeclFileId: int array
+      DeclNoCopy: int array
+      DeclInPlace: int array
+      DeclQualified: int array
+      DeclLaid: int array
+      DeclAligned: int array
+      DeclEquality: int array
+      DeclOrder: int array
+      DeclEqMember: int array
+      DeclOrdMember: int array
+      DeclDisposedBy: int array
+      DeclNamedOptStated: int array
+      DeclPartStart: int array
+      DeclPartCnt: int array
+      DeclMemStart: int array
+      DeclMemCnt: int array
+      DeclMemStated: int array
+      DeclInvStart: int array
+      DeclInvCnt: int array
+      DeclInvStated: int array
+      DeclParamCnt: int array
+      DeclSourceId: int array
+      PartChanges: int array
+      PartVolatile: int array
+      PartTy: int array
+      PartOffset: int array
+      PartSize: int array
+      MemStatic: int array
+      MemKind: int array
+      MemNameOff: int array
+      MemNameLen: int array
+      MemBindRow: int array
+      DefNameRow: int array
+      DefParamStart: int array
+      DefParamCnt: int array
+      DefWrittenParamsStated: int array
+      DefTypeRow: int array
+      DefTextRoot: int array
+      DefOverTheLimit: int array
+      DefParamSort: int array
+      DefParamNum: int array
+      PlaceKind: int array
+      PlaceFormRow: int array
+      PlaceTarget: int array
+      PlaceAux: int array
+      PlaceTypeStart: int array
+      PlaceTypeCnt: int array
+      PlaceTypes: int array
+      WrittenFormRow: int array
+      WrittenArgPos: int array
+      WrittenKind: int array
+      WrittenTypeRow: int array
+      OutActNum: int array
+      OutValFile: int array
+      OutContractKind: int array
+      OutClauseFnRow: int array
+      OutReqCnt: int array
+      OutEnsCnt: int array
+      OutAnswerTy: int array
+      OutGivesKind: int array
+      OutGivesLo: int array
+      OutGivesHi: int array
+      OutOpStart: int array
+      OutOpCnt: int array
+      OutFnIdx: int array
+      OutValWrittenStated: int array
+      OutOpTy: int array
+      OutOpTakesKind: int array
+      OutOpTakesLo: int array
+      OutOpTakesHi: int array
+      LfKind: int array
+      LfSubKind: int array
+      LfAux0: int array
+      LfAux1: int array
+      LpKind: int array
+      LpIsNothing: int array
+      LpTarget: int array
+      LpAux0: int array
+      LpAux1: int array
+      WcFormRow: int array
+      WcExprRoot: int array
+      WcIsReal: int array
+      FrontChecksMask: int array
+      MetaKind: int array
+      MetaFormRow: int array
+      MetaSymId: int array
+      MetaFlags: int array
+      MetaHostNameOff: int array
+      MetaHostNameLen: int array
+      MetaAux: int array
+      InlinedRows: int array
+      InferredRows: int array
+      AddedNowRows: int array
+      FormOfAst: int array
+      TargetInfo: int array
+      FreezeDigest: int array
+      Counts: int array }
+    invariant (
+        Flags.Length = Con.Length && Ty.Length = Con.Length && Num.Length = Con.Length &&
+        First.Length = Con.Length && Count.Length = Con.Length && From.Length = Con.Length &&
+        KidAt.Length = KidNode.Length &&
+        ChainUsed.Length = ChainNode.Length && ChainUnitId.Length = ChainNode.Length &&
+        ChainWrittenNow.Length = ChainNode.Length && ChainOutsideOff.Length = ChainNode.Length &&
+        ChainOutsideLen.Length = ChainNode.Length &&
+        UnitEndRow.Length = UnitStartRow.Length && UnitChainStart.Length = UnitStartRow.Length &&
+        UnitChainCnt.Length = UnitStartRow.Length && UnitKidStart.Length = UnitStartRow.Length &&
+        UnitTypeStart.Length = UnitStartRow.Length && UnitTyArgStart.Length = UnitStartRow.Length &&
+        UnitConstStart.Length = UnitStartRow.Length && UnitCtorStart.Length = UnitStartRow.Length &&
+        UnitDeclStart.Length = UnitStartRow.Length && UnitDeclPartStart.Length = UnitStartRow.Length &&
+        UnitDeclMemStart.Length = UnitStartRow.Length && UnitDefStart.Length = UnitStartRow.Length &&
+        UnitDefParamStart.Length = UnitStartRow.Length && UnitPlaceStart.Length = UnitStartRow.Length &&
+        UnitPlaceTyStart.Length = UnitStartRow.Length && UnitWrittenStart.Length = UnitStartRow.Length &&
+        UnitOutsideStart.Length = UnitStartRow.Length && UnitOutOpStart.Length = UnitStartRow.Length &&
+        UnitLaterFormStart.Length = UnitStartRow.Length && UnitWConstStart.Length = UnitStartRow.Length &&
+        UnitMetaStart.Length = UnitStartRow.Length && UnitInlinedStart.Length = UnitStartRow.Length &&
+        UnitInferredStart.Length = UnitStartRow.Length && UnitAddedNowStart.Length = UnitStartRow.Length &&
+        UnitDigest0.Length = UnitStartRow.Length &&
+        UnitDigest1.Length = UnitStartRow.Length && UnitDigest2.Length = UnitStartRow.Length &&
+        UnitDigest3.Length = UnitStartRow.Length &&
+        TyDataId.Length = TyKind.Length && TyArgStart.Length = TyKind.Length && TyArgCnt.Length = TyKind.Length &&
+        ConstVal0.Length = ConstKind.Length && ConstVal1.Length = ConstKind.Length && ConstTy.Length = ConstKind.Length &&
+        CtorTypeId.Length = CtorKind.Length && CtorCaseIdx.Length = CtorKind.Length &&
+        DeclNameOff.Length = DeclShape.Length && DeclNameLen.Length = DeclShape.Length &&
+        DeclFileId.Length = DeclShape.Length && DeclNoCopy.Length = DeclShape.Length &&
+        DeclInPlace.Length = DeclShape.Length && DeclQualified.Length = DeclShape.Length &&
+        DeclLaid.Length = DeclShape.Length && DeclAligned.Length = DeclShape.Length &&
+        DeclEquality.Length = DeclShape.Length && DeclOrder.Length = DeclShape.Length &&
+        DeclEqMember.Length = DeclShape.Length && DeclOrdMember.Length = DeclShape.Length &&
+        DeclDisposedBy.Length = DeclShape.Length && DeclNamedOptStated.Length = DeclShape.Length &&
+        DeclPartStart.Length = DeclShape.Length && DeclPartCnt.Length = DeclShape.Length &&
+        DeclMemStart.Length = DeclShape.Length && DeclMemCnt.Length = DeclShape.Length &&
+        DeclMemStated.Length = DeclShape.Length && DeclInvStart.Length = DeclShape.Length &&
+        DeclInvCnt.Length = DeclShape.Length && DeclInvStated.Length = DeclShape.Length &&
+        DeclParamCnt.Length = DeclShape.Length && DeclSourceId.Length = DeclShape.Length &&
+        PartVolatile.Length = PartChanges.Length && PartTy.Length = PartChanges.Length &&
+        PartOffset.Length = PartChanges.Length && PartSize.Length = PartChanges.Length &&
+        MemKind.Length = MemStatic.Length && MemNameOff.Length = MemStatic.Length &&
+        MemNameLen.Length = MemStatic.Length && MemBindRow.Length = MemStatic.Length &&
+        DefParamStart.Length = DefNameRow.Length && DefParamCnt.Length = DefNameRow.Length &&
+        DefWrittenParamsStated.Length = DefNameRow.Length && DefTypeRow.Length = DefNameRow.Length &&
+        DefTextRoot.Length = DefNameRow.Length && DefOverTheLimit.Length = DefNameRow.Length &&
+        DefParamNum.Length = DefParamSort.Length &&
+        PlaceFormRow.Length = PlaceKind.Length && PlaceTarget.Length = PlaceKind.Length &&
+        PlaceAux.Length = PlaceKind.Length && PlaceTypeStart.Length = PlaceKind.Length &&
+        PlaceTypeCnt.Length = PlaceKind.Length &&
+        WrittenArgPos.Length = WrittenFormRow.Length && WrittenKind.Length = WrittenFormRow.Length &&
+        WrittenTypeRow.Length = WrittenFormRow.Length &&
+        OutValFile.Length = OutActNum.Length && OutContractKind.Length = OutActNum.Length &&
+        OutClauseFnRow.Length = OutActNum.Length && OutReqCnt.Length = OutActNum.Length &&
+        OutEnsCnt.Length = OutActNum.Length && OutAnswerTy.Length = OutActNum.Length &&
+        OutGivesKind.Length = OutActNum.Length && OutGivesLo.Length = OutActNum.Length &&
+        OutGivesHi.Length = OutActNum.Length && OutOpStart.Length = OutActNum.Length &&
+        OutOpCnt.Length = OutActNum.Length && OutFnIdx.Length = OutActNum.Length &&
+        OutValWrittenStated.Length = OutActNum.Length &&
+        OutOpTakesKind.Length = OutOpTy.Length && OutOpTakesLo.Length = OutOpTy.Length &&
+        OutOpTakesHi.Length = OutOpTy.Length &&
+        LfSubKind.Length = LfKind.Length && LfAux0.Length = LfKind.Length && LfAux1.Length = LfKind.Length &&
+        LpIsNothing.Length = LpKind.Length && LpTarget.Length = LpKind.Length &&
+        LpAux0.Length = LpKind.Length && LpAux1.Length = LpKind.Length &&
+        WcExprRoot.Length = WcFormRow.Length && WcIsReal.Length = WcFormRow.Length &&
+        MetaFormRow.Length = MetaKind.Length && MetaSymId.Length = MetaKind.Length &&
+        MetaFlags.Length = MetaKind.Length && MetaHostNameOff.Length = MetaKind.Length &&
+        MetaHostNameLen.Length = MetaKind.Length && MetaAux.Length = MetaKind.Length &&
+        FrontChecksMask.Length = 1 && TargetInfo.Length = FT_TARGET_LEN &&
+        FreezeDigest.Length = FREEZE_DIGEST_WORDS && Counts.Length = FC_COUNTS_LEN)
+
+let formClampCap (v: int) (minCap: int) (maxCap: int) : int =
+    require (minCap >= 1 && minCap <= maxCap)
+    ensure fun r -> minCap <= r && r <= maxCap
+    if v < minCap then minCap
+    elif v > maxCap then maxCap
+    else v
+
+/// Create a fresh `FormSoA` sized proportionally to `astCnt` with row 0 reserved as sentinel.
+/// @spec-rule: rule.saturation.identity@0239
+let formSoaCreate (astCnt: int) : FormSoA =
+    ensure fun r ->
+        r.Counts.Length = FC_COUNTS_LEN &&
+        r.TargetInfo.Length = FT_TARGET_LEN &&
+        r.FreezeDigest.Length = FREEZE_DIGEST_WORDS &&
+        r.FrontChecksMask.Length = 1 &&
+        r.Con.Length >= 64
+    let safeAst = if astCnt < 16 then 16 elif astCnt > 2000000 then 2000000 else astCnt
+    let formCap = formClampCap (safeAst * 3 + 512) 64 6000000
+    let kidCap = formClampCap (safeAst * 6 + 1024) 128 12000000
+    let chainCap = formClampCap (safeAst / 2 + 512) 64 1048576
+    let unitCap = 2048
+    let typeCap = formClampCap (safeAst / 2 + 512) 256 524288
+    let tyArgCap = formClampCap (safeAst + 1024) 512 1048576
+    let constCap = formClampCap (safeAst + 512) 128 1048576
+    let ctorCap = formClampCap (safeAst / 2 + 256) 128 524288
+    let declCap = formClampCap (safeAst / 8 + 512) 256 131072
+    let declPartCap = formClampCap (safeAst / 4 + 1024) 512 262144
+    let declMemCap = formClampCap (safeAst / 4 + 512) 256 131072
+    let defCap = formClampCap (safeAst / 4 + 1024) 256 262144
+    let defParamCap = formClampCap (safeAst / 2 + 2048) 512 524288
+    let placeCap = formClampCap (safeAst * 2 + 512) 256 2000000
+    let placeTyCap = formClampCap (safeAst / 2 + 512) 256 524288
+    let writtenCap = formClampCap (safeAst + 256) 256 1048576
+    let outCap = formClampCap (safeAst / 8 + 256) 256 131072
+    let outOpCap = formClampCap (safeAst / 4 + 512) 256 262144
+    let lfCap = formClampCap (safeAst / 2 + 256) 256 524288
+    let lpCap = formClampCap (safeAst / 4 + 256) 256 262144
+    let wcCap = formClampCap (safeAst / 2 + 128) 128 524288
+    let metaCap = formClampCap (safeAst / 4 + 512) 256 262144
+    let auxListCap = formClampCap (safeAst + 512) 256 1048576
+    let formOfCap = formClampCap (safeAst + 16) 16 2000016
+    let counts : int array = Array.zeroCreate FC_COUNTS_LEN
+    counts.[FC_FORM] <- 1
+    counts.[FC_AST_CNT] <- if astCnt < 0 then 0 else astCnt
+    let fromArr : int array = Array.create formCap (-1)
+    let tyArr : int array = Array.create formCap (-1)
+    let formOfArr : int array = Array.create formOfCap (-1)
+    let fcMask : int array = Array.zeroCreate 1
+    let tInfo : int array = Array.zeroCreate FT_TARGET_LEN
+    { Con = Array.zeroCreate formCap
+      Flags = Array.zeroCreate formCap
+      Ty = tyArr
+      Num = Array.zeroCreate formCap
+      First = Array.zeroCreate formCap
+      Count = Array.zeroCreate formCap
+      From = fromArr
+      KidNode = Array.create kidCap (-1)
+      KidAt = Array.zeroCreate kidCap
+      ChainNode = Array.zeroCreate chainCap
+      ChainUsed = Array.zeroCreate chainCap
+      ChainUnitId = Array.zeroCreate chainCap
+      ChainWrittenNow = Array.zeroCreate chainCap
+      ChainOutsideOff = Array.create chainCap (-1)
+      ChainOutsideLen = Array.zeroCreate chainCap
+      UnitStartRow = Array.zeroCreate unitCap
+      UnitEndRow = Array.zeroCreate unitCap
+      UnitChainStart = Array.zeroCreate unitCap
+      UnitChainCnt = Array.zeroCreate unitCap
+      UnitKidStart = Array.zeroCreate unitCap
+      UnitTypeStart = Array.zeroCreate unitCap
+      UnitTyArgStart = Array.zeroCreate unitCap
+      UnitConstStart = Array.zeroCreate unitCap
+      UnitCtorStart = Array.zeroCreate unitCap
+      UnitDeclStart = Array.zeroCreate unitCap
+      UnitDeclPartStart = Array.zeroCreate unitCap
+      UnitDeclMemStart = Array.zeroCreate unitCap
+      UnitDefStart = Array.zeroCreate unitCap
+      UnitDefParamStart = Array.zeroCreate unitCap
+      UnitPlaceStart = Array.zeroCreate unitCap
+      UnitPlaceTyStart = Array.zeroCreate unitCap
+      UnitWrittenStart = Array.zeroCreate unitCap
+      UnitOutsideStart = Array.zeroCreate unitCap
+      UnitOutOpStart = Array.zeroCreate unitCap
+      UnitLaterFormStart = Array.zeroCreate unitCap
+      UnitWConstStart = Array.zeroCreate unitCap
+      UnitMetaStart = Array.zeroCreate unitCap
+      UnitInlinedStart = Array.zeroCreate unitCap
+      UnitInferredStart = Array.zeroCreate unitCap
+      UnitAddedNowStart = Array.zeroCreate unitCap
+      UnitDigest0 = Array.zeroCreate unitCap
+      UnitDigest1 = Array.zeroCreate unitCap
+      UnitDigest2 = Array.zeroCreate unitCap
+      UnitDigest3 = Array.zeroCreate unitCap
+      TyKind = Array.zeroCreate typeCap
+      TyDataId = Array.zeroCreate typeCap
+      TyArgStart = Array.zeroCreate typeCap
+      TyArgCnt = Array.zeroCreate typeCap
+      TyArgs = Array.zeroCreate tyArgCap
+      ConstKind = Array.zeroCreate constCap
+      ConstVal0 = Array.zeroCreate constCap
+      ConstVal1 = Array.zeroCreate constCap
+      ConstTy = Array.create constCap (-1)
+      CtorKind = Array.zeroCreate ctorCap
+      CtorTypeId = Array.zeroCreate ctorCap
+      CtorCaseIdx = Array.zeroCreate ctorCap
+      DeclShape = Array.zeroCreate declCap
+      DeclNameOff = Array.zeroCreate declCap
+      DeclNameLen = Array.zeroCreate declCap
+      DeclFileId = Array.create declCap (-1)
+      DeclNoCopy = Array.zeroCreate declCap
+      DeclInPlace = Array.zeroCreate declCap
+      DeclQualified = Array.zeroCreate declCap
+      DeclLaid = Array.zeroCreate declCap
+      DeclAligned = Array.zeroCreate declCap
+      DeclEquality = Array.zeroCreate declCap
+      DeclOrder = Array.zeroCreate declCap
+      DeclEqMember = Array.create declCap (-1)
+      DeclOrdMember = Array.create declCap (-1)
+      DeclDisposedBy = Array.create declCap (-2)
+      DeclNamedOptStated = Array.zeroCreate declCap
+      DeclPartStart = Array.zeroCreate declCap
+      DeclPartCnt = Array.zeroCreate declCap
+      DeclMemStart = Array.zeroCreate declCap
+      DeclMemCnt = Array.zeroCreate declCap
+      DeclMemStated = Array.zeroCreate declCap
+      DeclInvStart = Array.zeroCreate declCap
+      DeclInvCnt = Array.zeroCreate declCap
+      DeclInvStated = Array.zeroCreate declCap
+      DeclParamCnt = Array.zeroCreate declCap
+      DeclSourceId = Array.create declCap (-1)
+      PartChanges = Array.zeroCreate declPartCap
+      PartVolatile = Array.zeroCreate declPartCap
+      PartTy = Array.create declPartCap (-1)
+      PartOffset = Array.zeroCreate declPartCap
+      PartSize = Array.zeroCreate declPartCap
+      MemStatic = Array.zeroCreate declMemCap
+      MemKind = Array.zeroCreate declMemCap
+      MemNameOff = Array.zeroCreate declMemCap
+      MemNameLen = Array.zeroCreate declMemCap
+      MemBindRow = Array.create declMemCap (-1)
+      DefNameRow = Array.zeroCreate defCap
+      DefParamStart = Array.zeroCreate defCap
+      DefParamCnt = Array.zeroCreate defCap
+      DefWrittenParamsStated = Array.zeroCreate defCap
+      DefTypeRow = Array.create defCap (-1)
+      DefTextRoot = Array.create defCap (-1)
+      DefOverTheLimit = Array.zeroCreate defCap
+      DefParamSort = Array.zeroCreate defParamCap
+      DefParamNum = Array.zeroCreate defParamCap
+      PlaceKind = Array.zeroCreate placeCap
+      PlaceFormRow = Array.zeroCreate placeCap
+      PlaceTarget = Array.zeroCreate placeCap
+      PlaceAux = Array.zeroCreate placeCap
+      PlaceTypeStart = Array.zeroCreate placeCap
+      PlaceTypeCnt = Array.zeroCreate placeCap
+      PlaceTypes = Array.zeroCreate placeTyCap
+      WrittenFormRow = Array.zeroCreate writtenCap
+      WrittenArgPos = Array.create writtenCap (-1)
+      WrittenKind = Array.zeroCreate writtenCap
+      WrittenTypeRow = Array.create writtenCap (-1)
+      OutActNum = Array.zeroCreate outCap
+      OutValFile = Array.create outCap (-1)
+      OutContractKind = Array.zeroCreate outCap
+      OutClauseFnRow = Array.create outCap (-1)
+      OutReqCnt = Array.zeroCreate outCap
+      OutEnsCnt = Array.zeroCreate outCap
+      OutAnswerTy = Array.create outCap (-1)
+      OutGivesKind = Array.zeroCreate outCap
+      OutGivesLo = Array.zeroCreate outCap
+      OutGivesHi = Array.zeroCreate outCap
+      OutOpStart = Array.zeroCreate outCap
+      OutOpCnt = Array.zeroCreate outCap
+      OutFnIdx = Array.create outCap (-1)
+      OutValWrittenStated = Array.zeroCreate outCap
+      OutOpTy = Array.create outOpCap (-1)
+      OutOpTakesKind = Array.zeroCreate outOpCap
+      OutOpTakesLo = Array.zeroCreate outOpCap
+      OutOpTakesHi = Array.zeroCreate outOpCap
+      LfKind = Array.zeroCreate lfCap
+      LfSubKind = Array.zeroCreate lfCap
+      LfAux0 = Array.zeroCreate lfCap
+      LfAux1 = Array.zeroCreate lfCap
+      LpKind = Array.zeroCreate lpCap
+      LpIsNothing = Array.zeroCreate lpCap
+      LpTarget = Array.zeroCreate lpCap
+      LpAux0 = Array.zeroCreate lpCap
+      LpAux1 = Array.zeroCreate lpCap
+      WcFormRow = Array.zeroCreate wcCap
+      WcExprRoot = Array.zeroCreate wcCap
+      WcIsReal = Array.zeroCreate wcCap
+      FrontChecksMask = fcMask
+      MetaKind = Array.zeroCreate metaCap
+      MetaFormRow = Array.create metaCap (-1)
+      MetaSymId = Array.create metaCap (-1)
+      MetaFlags = Array.zeroCreate metaCap
+      MetaHostNameOff = Array.zeroCreate metaCap
+      MetaHostNameLen = Array.zeroCreate metaCap
+      MetaAux = Array.zeroCreate metaCap
+      InlinedRows = Array.zeroCreate auxListCap
+      InferredRows = Array.zeroCreate auxListCap
+      AddedNowRows = Array.zeroCreate auxListCap
+      FormOfAst = formOfArr
+      TargetInfo = tInfo
+      FreezeDigest = Array.zeroCreate FREEZE_DIGEST_WORDS
+      Counts = counts }
+
+// -------------------------------------------------------------------------
+// 4. Contracted Append & Interning Helpers (Enforcing Rule 2 & Fail-Closed)
+// -------------------------------------------------------------------------
+
+let formAppendKid (f: FormSoA) (nodeRow: int) (atVal: int) : int =
+    require (f.Counts.Length = FC_COUNTS_LEN)
+    ensure fun r -> r >= -1 && r < f.KidNode.Length
+    let k = f.Counts.[FC_KID]
+    if f.Counts.[FC_FROZEN] <> 0 || k < 0 || k >= f.KidNode.Length || k >= f.KidAt.Length then
+        f.Counts.[FC_OVERFLOW] <- 1
+        -1
+    else
+        f.KidNode.[k] <- nodeRow
+        f.KidAt.[k] <- atVal
+        f.Counts.[FC_KID] <- k + 1
+        k
+
+/// Append one `Form` node in strict bottom-up order (`Rule 2: child < parent`).
+/// @spec-rule: rule.saturation.identity@0239
+let formAppendNode (f: FormSoA) (con: int) (flags: int) (tyRow: int) (num: int) (firstKid: int) (kidCnt: int) (fromAst: int) : int =
+    require (f.Counts.Length = FC_COUNTS_LEN && con > 0 && kidCnt >= 0 && firstKid >= 0)
+    ensure fun r -> r = -1 || (r >= 1 && r < f.Con.Length)
+    let row = f.Counts.[FC_FORM]
+    if f.Counts.[FC_FROZEN] <> 0 || row < 1 || row >= f.Con.Length ||
+       row >= f.Flags.Length || row >= f.Ty.Length || row >= f.Num.Length ||
+       row >= f.First.Length || row >= f.Count.Length || row >= f.From.Length then
+        f.Counts.[FC_OVERFLOW] <- 1
+        -1
+    else
+        let kCnt = f.Counts.[FC_KID]
+        let mutable orderOk = (kidCnt = 0) || (firstKid + kidCnt <= kCnt && firstKid + kidCnt <= f.KidNode.Length)
+        let mutable ki = 0
+        while ki < kidCnt && orderOk do
+            invariant (0 <= ki && ki <= kidCnt)
+            decreases (kidCnt - ki)
+            let cn = f.KidNode.[firstKid + ki]
+            if cn <> -1 && (cn < 1 || cn >= row) then
+                orderOk <- false
+            ki <- ki + 1
+        if not orderOk then
+            f.Counts.[FC_OVERFLOW] <- 1
+            -1
+        else
+            f.Con.[row] <- con
+            f.Flags.[row] <- flags
+            f.Ty.[row] <- tyRow
+            f.Num.[row] <- num
+            f.First.[row] <- if kidCnt = 0 then 0 else firstKid
+            f.Count.[row] <- kidCnt
+            f.From.[row] <- fromAst
+            f.Counts.[FC_FORM] <- row + 1
+            if fromAst >= 0 && fromAst < f.FormOfAst.Length then
+                f.FormOfAst.[fromAst] <- row
+            row
+
+let formAppendSyntheticAnchor (f: FormSoA) (formRow: int) (srcOff: int) (srcLen: int) : int =
+    require (f.Counts.Length = FC_COUNTS_LEN && formRow >= 1 && srcOff >= 0 && srcLen >= 0)
+    ensure fun r -> r >= -1 && r < f.PlaceKind.Length
+    let p = f.Counts.[FC_PLACE]
+    if f.Counts.[FC_FROZEN] <> 0 || p < 0 || p >= f.PlaceKind.Length || p >= f.PlaceFormRow.Length ||
+       p >= f.PlaceTarget.Length || p >= f.PlaceAux.Length || p >= f.PlaceTypeStart.Length || p >= f.PlaceTypeCnt.Length then
+        f.Counts.[FC_OVERFLOW] <- 1
+        -1
+    else
+        f.PlaceKind.[p] <- FPLACE_SYNTHETIC_ANCHOR
+        f.PlaceFormRow.[p] <- formRow
+        f.PlaceTarget.[p] <- srcOff
+        f.PlaceAux.[p] <- srcLen
+        f.PlaceTypeStart.[p] <- 0
+        f.PlaceTypeCnt.[p] <- 0
+        f.Counts.[FC_PLACE] <- p + 1
+        p
+
+let formAppendPlace (f: FormSoA) (kind: int) (formRow: int) (target: int) (aux: int) (tyStart: int) (tyCnt: int) : int =
+    require (f.Counts.Length = FC_COUNTS_LEN && kind > 0 && formRow >= 1 && tyCnt >= 0)
+    ensure fun r -> r >= -1 && r < f.PlaceKind.Length
+    let p = f.Counts.[FC_PLACE]
+    if f.Counts.[FC_FROZEN] <> 0 || p < 0 || p >= f.PlaceKind.Length || p >= f.PlaceFormRow.Length ||
+       p >= f.PlaceTarget.Length || p >= f.PlaceAux.Length || p >= f.PlaceTypeStart.Length || p >= f.PlaceTypeCnt.Length then
+        f.Counts.[FC_OVERFLOW] <- 1
+        -1
+    else
+        f.PlaceKind.[p] <- kind
+        f.PlaceFormRow.[p] <- formRow
+        f.PlaceTarget.[p] <- target
+        f.PlaceAux.[p] <- aux
+        f.PlaceTypeStart.[p] <- if tyCnt = 0 then 0 else tyStart
+        f.PlaceTypeCnt.[p] <- tyCnt
+        f.Counts.[FC_PLACE] <- p + 1
+        p
+
+let formAppendPlaceType (f: FormSoA) (tyRow: int) : int =
+    require (f.Counts.Length = FC_COUNTS_LEN)
+    ensure fun r -> r >= -1 && r < f.PlaceTypes.Length
+    let i = f.Counts.[FC_PLACE_TY]
+    if f.Counts.[FC_FROZEN] <> 0 || i < 0 || i >= f.PlaceTypes.Length then
+        f.Counts.[FC_OVERFLOW] <- 1
+        -1
+    else
+        f.PlaceTypes.[i] <- tyRow
+        f.Counts.[FC_PLACE_TY] <- i + 1
+        i
+
+let formInternType (f: FormSoA) (kind: int) (dataId: int) (args: int array) (argCnt: int) : int =
+    require (f.Counts.Length = FC_COUNTS_LEN && kind > 0 && argCnt >= 0 && argCnt <= args.Length)
+    ensure fun r -> r >= -1 && r < f.TyKind.Length
+    let curCnt = f.Counts.[FC_TYPE]
+    let lim = if curCnt < 0 then 0 elif curCnt <= f.TyKind.Length then curCnt else f.TyKind.Length
+    let mutable found = -1
+    let mutable i = 0
+    while i < lim && found < 0 do
+        invariant (0 <= i && i <= lim && -1 <= found && found < lim)
+        decreases (lim - i)
+        if f.TyKind.[i] = kind && f.TyDataId.[i] = dataId && f.TyArgCnt.[i] = argCnt then
+            let s = f.TyArgStart.[i]
+            let mutable eq = (argCnt = 0) || (s >= 0 && s + argCnt <= f.TyArgs.Length)
+            let mutable ai = 0
+            while ai < argCnt && eq do
+                invariant (0 <= ai && ai <= argCnt)
+                decreases (argCnt - ai)
+                if f.TyArgs.[s + ai] <> args.[ai] then eq <- false
+                ai <- ai + 1
+            if eq then found <- i
+        i <- i + 1
+    if found >= 0 && found < f.TyKind.Length then found
+    else
+        let t = f.Counts.[FC_TYPE]
+        let aStart = f.Counts.[FC_TY_ARG]
+        if f.Counts.[FC_FROZEN] <> 0 || t < 0 || t >= f.TyKind.Length || t >= f.TyDataId.Length ||
+           t >= f.TyArgStart.Length || t >= f.TyArgCnt.Length || aStart < 0 || aStart + argCnt > f.TyArgs.Length then
+            f.Counts.[FC_OVERFLOW] <- 1
+            -1
+        else
+            let mutable ai = 0
+            while ai < argCnt do
+                invariant (0 <= ai && ai <= argCnt)
+                decreases (argCnt - ai)
+                f.TyArgs.[aStart + ai] <- args.[ai]
+                ai <- ai + 1
+            f.TyKind.[t] <- kind
+            f.TyDataId.[t] <- dataId
+            f.TyArgStart.[t] <- if argCnt = 0 then 0 else aStart
+            f.TyArgCnt.[t] <- argCnt
+            f.Counts.[FC_TY_ARG] <- aStart + argCnt
+            f.Counts.[FC_TYPE] <- t + 1
+            t
+
+let formInternConst (f: FormSoA) (kind: int) (v0: int) (v1: int) (tyRow: int) : int =
+    require (f.Counts.Length = FC_COUNTS_LEN && kind > 0)
+    ensure fun r -> r >= 0 && r <= f.ConstKind.Length
+    let normV0 = if kind = FCONST_REAL then formCanonicalRealBits v0 else v0
+    let normV1 = if kind = FCONST_REAL && normV0 = 0 then 0 else v1
+    let curCnt = f.Counts.[FC_CONST]
+    let lim = if curCnt < 0 then 0 elif curCnt <= f.ConstKind.Length then curCnt else f.ConstKind.Length
+    let mutable found = -1
+    let mutable i = 0
+    while i < lim && found < 0 do
+        invariant (0 <= i && i <= lim && -1 <= found && found < lim)
+        decreases (lim - i)
+        if f.ConstKind.[i] = kind && f.ConstVal0.[i] = normV0 && f.ConstVal1.[i] = normV1 && f.ConstTy.[i] = tyRow then
+            found <- i
+        i <- i + 1
+    if found >= 0 && found < f.ConstKind.Length then found + 1
+    else
+        let c = f.Counts.[FC_CONST]
+        if f.Counts.[FC_FROZEN] <> 0 || c < 0 || c >= f.ConstKind.Length || c >= f.ConstVal0.Length ||
+           c >= f.ConstVal1.Length || c >= f.ConstTy.Length then
+            f.Counts.[FC_OVERFLOW] <- 1
+            0
+        else
+            f.ConstKind.[c] <- kind
+            f.ConstVal0.[c] <- normV0
+            f.ConstVal1.[c] <- normV1
+            f.ConstTy.[c] <- tyRow
+            f.Counts.[FC_CONST] <- c + 1
+            c + 1
+
+let formInternCtor (f: FormSoA) (kind: int) (typeId: int) (caseIdx: int) : int =
+    require (f.Counts.Length = FC_COUNTS_LEN && kind > 0)
+    ensure fun r -> r >= 0 && r <= f.CtorKind.Length
+    let curCnt = f.Counts.[FC_CTOR]
+    let lim = if curCnt < 0 then 0 elif curCnt <= f.CtorKind.Length then curCnt else f.CtorKind.Length
+    let mutable found = -1
+    let mutable i = 0
+    while i < lim && found < 0 do
+        invariant (0 <= i && i <= lim && -1 <= found && found < lim)
+        decreases (lim - i)
+        if f.CtorKind.[i] = kind && f.CtorTypeId.[i] = typeId && f.CtorCaseIdx.[i] = caseIdx then
+            found <- i
+        i <- i + 1
+    if found >= 0 && found < f.CtorKind.Length then found + 1
+    else
+        let c = f.Counts.[FC_CTOR]
+        if f.Counts.[FC_FROZEN] <> 0 || c < 0 || c >= f.CtorKind.Length || c >= f.CtorTypeId.Length || c >= f.CtorCaseIdx.Length then
+            f.Counts.[FC_OVERFLOW] <- 1
+            0
+        else
+            f.CtorKind.[c] <- kind
+            f.CtorTypeId.[c] <- typeId
+            f.CtorCaseIdx.[c] <- caseIdx
+            f.Counts.[FC_CTOR] <- c + 1
+            c + 1
+
+let formAppendLaterForm (f: FormSoA) (kind: int) (subKind: int) (aux0: int) (aux1: int) : int =
+    require (f.Counts.Length = FC_COUNTS_LEN && kind > 0)
+    ensure fun r -> r >= 0 && r <= f.LfKind.Length
+    let c = f.Counts.[FC_LATER_FORM]
+    if f.Counts.[FC_FROZEN] <> 0 || c < 0 || c >= f.LfKind.Length || c >= f.LfSubKind.Length ||
+       c >= f.LfAux0.Length || c >= f.LfAux1.Length then
+        f.Counts.[FC_OVERFLOW] <- 1
+        0
+    else
+        f.LfKind.[c] <- kind
+        f.LfSubKind.[c] <- subKind
+        f.LfAux0.[c] <- aux0
+        f.LfAux1.[c] <- aux1
+        f.Counts.[FC_LATER_FORM] <- c + 1
+        c + 1
+
+let formAppendLaterPart (f: FormSoA) (kind: int) (isNothing: bool) (target: int) (aux0: int) (aux1: int) : int =
+    require (f.Counts.Length = FC_COUNTS_LEN)
+    ensure fun r -> r >= -1 && r < f.LpKind.Length
+    let c = f.Counts.[FC_LATER_PART]
+    if f.Counts.[FC_FROZEN] <> 0 || c < 0 || c >= f.LpKind.Length || c >= f.LpIsNothing.Length ||
+       c >= f.LpTarget.Length || c >= f.LpAux0.Length || c >= f.LpAux1.Length then
+        f.Counts.[FC_OVERFLOW] <- 1
+        -1
+    else
+        f.LpKind.[c] <- kind
+        f.LpIsNothing.[c] <- if isNothing then 1 else 0
+        f.LpTarget.[c] <- target
+        f.LpAux0.[c] <- aux0
+        f.LpAux1.[c] <- aux1
+        f.Counts.[FC_LATER_PART] <- c + 1
+        c
+
+let formAppendWrittenConst (f: FormSoA) (formRow: int) (exprRoot: int) (isReal: bool) : int =
+    require (f.Counts.Length = FC_COUNTS_LEN && formRow >= 1 && exprRoot >= 1)
+    ensure fun r -> r >= -1 && r < f.WcFormRow.Length
+    let c = f.Counts.[FC_WRITTEN_CONST]
+    if f.Counts.[FC_FROZEN] <> 0 || c < 0 || c >= f.WcFormRow.Length || c >= f.WcExprRoot.Length || c >= f.WcIsReal.Length then
+        f.Counts.[FC_OVERFLOW] <- 1
+        -1
+    else
+        f.WcFormRow.[c] <- formRow
+        f.WcExprRoot.[c] <- exprRoot
+        f.WcIsReal.[c] <- if isReal then 1 else 0
+        f.Counts.[FC_WRITTEN_CONST] <- c + 1
+        c
+
+let formAppendWritten (f: FormSoA) (formRow: int) (argPos: int) (kind: int) (tyRow: int) : int =
+    require (f.Counts.Length = FC_COUNTS_LEN && formRow >= 1 && kind > 0)
+    ensure fun r -> r >= -1 && r < f.WrittenFormRow.Length
+    let c = f.Counts.[FC_WRITTEN]
+    if f.Counts.[FC_FROZEN] <> 0 || c < 0 || c >= f.WrittenFormRow.Length || c >= f.WrittenArgPos.Length ||
+       c >= f.WrittenKind.Length || c >= f.WrittenTypeRow.Length then
+        f.Counts.[FC_OVERFLOW] <- 1
+        -1
+    else
+        f.WrittenFormRow.[c] <- formRow
+        f.WrittenArgPos.[c] <- argPos
+        f.WrittenKind.[c] <- kind
+        f.WrittenTypeRow.[c] <- tyRow
+        f.Counts.[FC_WRITTEN] <- c + 1
+        c
+
+let formAppendChain (f: FormSoA) (formNode: int) (usedMark: int) (unitId: int) (writtenNowMark: int) (outNameOff: int) (outNameLen: int) : int =
+    require (f.Counts.Length = FC_COUNTS_LEN && formNode >= 1 && unitId >= 0)
+    ensure fun r -> r >= -1 && r < f.ChainNode.Length
+    let c = f.Counts.[FC_CHAIN]
+    if f.Counts.[FC_FROZEN] <> 0 || c < 0 || c >= f.ChainNode.Length || c >= f.ChainUsed.Length ||
+       c >= f.ChainUnitId.Length || c >= f.ChainWrittenNow.Length || c >= f.ChainOutsideOff.Length || c >= f.ChainOutsideLen.Length then
+        f.Counts.[FC_OVERFLOW] <- 1
+        -1
+    else
+        f.ChainNode.[c] <- formNode
+        f.ChainUsed.[c] <- usedMark
+        f.ChainUnitId.[c] <- unitId
+        f.ChainWrittenNow.[c] <- writtenNowMark
+        f.ChainOutsideOff.[c] <- outNameOff
+        f.ChainOutsideLen.[c] <- outNameLen
+        f.Counts.[FC_CHAIN] <- c + 1
+        c
+
+let formAppendDecl (f: FormSoA) (shape: int) (nameOff: int) (nameLen: int) (fileId: int)
+                   (noCopy: int) (inPlace: int) (qualified: int) (laid: int) (aligned: int)
+                   (eqKind: int) (ordKind: int) (eqMem: int) (ordMem: int) (disposedBy: int)
+                   (namedOptStated: int) (partStart: int) (partCnt: int) (memStart: int) (memCnt: int)
+                   (invStart: int) (invCnt: int) (paramCnt: int) (sourceId: int) : int =
+    require (f.Counts.Length = FC_COUNTS_LEN && shape > 0 && partCnt >= 0 && memCnt >= 0 && invCnt >= 0 && paramCnt >= 0)
+    ensure fun r -> r >= -1 && r < f.DeclShape.Length
+    let d = f.Counts.[FC_DECL]
+    if f.Counts.[FC_FROZEN] <> 0 || d < 0 || d >= f.DeclShape.Length || d >= f.DeclSourceId.Length then
+        f.Counts.[FC_OVERFLOW] <- 1
+        -1
+    else
+        f.DeclShape.[d] <- shape
+        f.DeclNameOff.[d] <- nameOff
+        f.DeclNameLen.[d] <- nameLen
+        f.DeclFileId.[d] <- fileId
+        f.DeclNoCopy.[d] <- noCopy
+        f.DeclInPlace.[d] <- inPlace
+        f.DeclQualified.[d] <- qualified
+        f.DeclLaid.[d] <- laid
+        f.DeclAligned.[d] <- aligned
+        f.DeclEquality.[d] <- eqKind
+        f.DeclOrder.[d] <- ordKind
+        f.DeclEqMember.[d] <- eqMem
+        f.DeclOrdMember.[d] <- ordMem
+        f.DeclDisposedBy.[d] <- disposedBy
+        f.DeclNamedOptStated.[d] <- namedOptStated
+        f.DeclPartStart.[d] <- partStart
+        f.DeclPartCnt.[d] <- partCnt
+        f.DeclMemStart.[d] <- memStart
+        f.DeclMemCnt.[d] <- memCnt
+        f.DeclMemStated.[d] <- FSTATED_TRUE
+        f.DeclInvStart.[d] <- invStart
+        f.DeclInvCnt.[d] <- invCnt
+        f.DeclInvStated.[d] <- FSTATED_TRUE
+        f.DeclParamCnt.[d] <- paramCnt
+        f.DeclSourceId.[d] <- sourceId
+        f.Counts.[FC_DECL] <- d + 1
+        if paramCnt > FORM_MAX_TVAR_LEGACY && f.TargetInfo.Length = FT_TARGET_LEN then
+            f.TargetInfo.[FT_OVER_LIMIT_CNT] <- f.TargetInfo.[FT_OVER_LIMIT_CNT] + 1
+        d
+
+let formAppendDeclPart (f: FormSoA) (changesMark: int) (volatileMark: int) (tyRow: int) (offBytes: int) (sizeBytes: int) : int =
+    require (f.Counts.Length = FC_COUNTS_LEN)
+    ensure fun r -> r >= -1 && r < f.PartChanges.Length
+    let p = f.Counts.[FC_DECL_PART]
+    if f.Counts.[FC_FROZEN] <> 0 || p < 0 || p >= f.PartChanges.Length || p >= f.PartVolatile.Length ||
+       p >= f.PartTy.Length || p >= f.PartOffset.Length || p >= f.PartSize.Length then
+        f.Counts.[FC_OVERFLOW] <- 1
+        -1
+    else
+        f.PartChanges.[p] <- changesMark
+        f.PartVolatile.[p] <- volatileMark
+        f.PartTy.[p] <- tyRow
+        f.PartOffset.[p] <- offBytes
+        f.PartSize.[p] <- sizeBytes
+        f.Counts.[FC_DECL_PART] <- p + 1
+        p
+
+let formAppendDeclMember (f: FormSoA) (staticMark: int) (memKind: int) (nameOff: int) (nameLen: int) (bindRow: int) : int =
+    require (f.Counts.Length = FC_COUNTS_LEN)
+    ensure fun r -> r >= -1 && r < f.MemStatic.Length
+    let m = f.Counts.[FC_DECL_MEM]
+    if f.Counts.[FC_FROZEN] <> 0 || m < 0 || m >= f.MemStatic.Length || m >= f.MemKind.Length ||
+       m >= f.MemNameOff.Length || m >= f.MemNameLen.Length || m >= f.MemBindRow.Length then
+        f.Counts.[FC_OVERFLOW] <- 1
+        -1
+    else
+        f.MemStatic.[m] <- staticMark
+        f.MemKind.[m] <- memKind
+        f.MemNameOff.[m] <- nameOff
+        f.MemNameLen.[m] <- nameLen
+        f.MemBindRow.[m] <- bindRow
+        f.Counts.[FC_DECL_MEM] <- m + 1
+        m
+
+let formAppendDef (f: FormSoA) (defNameRow: int) (paramStart: int) (paramCnt: int) (writtenParamsStated: int) (tyRow: int) (textRoot: int) : int =
+    require (f.Counts.Length = FC_COUNTS_LEN && defNameRow >= 1 && paramCnt >= 0)
+    ensure fun r -> r >= -1 && r < f.DefNameRow.Length
+    let d = f.Counts.[FC_DEF]
+    if f.Counts.[FC_FROZEN] <> 0 || d < 0 || d >= f.DefNameRow.Length || d >= f.DefOverTheLimit.Length then
+        f.Counts.[FC_OVERFLOW] <- 1
+        -1
+    else
+        let over = if paramCnt > FORM_MAX_TVAR_LEGACY then 1 else 0
+        f.DefNameRow.[d] <- defNameRow
+        f.DefParamStart.[d] <- paramStart
+        f.DefParamCnt.[d] <- paramCnt
+        f.DefWrittenParamsStated.[d] <- writtenParamsStated
+        f.DefTypeRow.[d] <- tyRow
+        f.DefTextRoot.[d] <- textRoot
+        f.DefOverTheLimit.[d] <- over
+        f.Counts.[FC_DEF] <- d + 1
+        if over <> 0 && f.TargetInfo.Length = FT_TARGET_LEN then
+            f.TargetInfo.[FT_OVER_LIMIT_CNT] <- f.TargetInfo.[FT_OVER_LIMIT_CNT] + 1
+        d
+
+let formAppendDefParam (f: FormSoA) (sortKind: int) (paramNum: int) : int =
+    require (f.Counts.Length = FC_COUNTS_LEN && sortKind > 0 && paramNum >= 0)
+    ensure fun r -> r >= -1 && r < f.DefParamSort.Length
+    let p = f.Counts.[FC_DEF_PARAM]
+    if f.Counts.[FC_FROZEN] <> 0 || p < 0 || p >= f.DefParamSort.Length || p >= f.DefParamNum.Length then
+        f.Counts.[FC_OVERFLOW] <- 1
+        -1
+    else
+        f.DefParamSort.[p] <- sortKind
+        f.DefParamNum.[p] <- paramNum
+        f.Counts.[FC_DEF_PARAM] <- p + 1
+        p
+
+let formAppendOutside (f: FormSoA) (actNum: int) (valFile: int) (contractKind: int) (clauseFnRow: int)
+                      (reqCnt: int) (ensCnt: int) (answerTy: int) (givesKind: int) (givesLo: int) (givesHi: int)
+                      (opStart: int) (opCnt: int) (fnIdx: int) (valWrittenStated: int) : int =
+    require (f.Counts.Length = FC_COUNTS_LEN && opCnt >= 0)
+    ensure fun r -> r >= -1 && r < f.OutActNum.Length
+    let o = f.Counts.[FC_OUTSIDE]
+    if f.Counts.[FC_FROZEN] <> 0 || o < 0 || o >= f.OutActNum.Length || o >= f.OutValWrittenStated.Length then
+        f.Counts.[FC_OVERFLOW] <- 1
+        -1
+    else
+        f.OutActNum.[o] <- actNum
+        f.OutValFile.[o] <- valFile
+        f.OutContractKind.[o] <- contractKind
+        f.OutClauseFnRow.[o] <- clauseFnRow
+        f.OutReqCnt.[o] <- reqCnt
+        f.OutEnsCnt.[o] <- ensCnt
+        f.OutAnswerTy.[o] <- answerTy
+        f.OutGivesKind.[o] <- givesKind
+        f.OutGivesLo.[o] <- givesLo
+        f.OutGivesHi.[o] <- givesHi
+        f.OutOpStart.[o] <- opStart
+        f.OutOpCnt.[o] <- opCnt
+        f.OutFnIdx.[o] <- fnIdx
+        f.OutValWrittenStated.[o] <- valWrittenStated
+        f.Counts.[FC_OUTSIDE] <- o + 1
+        o
+
+let formAppendOutsideOp (f: FormSoA) (tyRow: int) (takesKind: int) (takesLo: int) (takesHi: int) : int =
+    require (f.Counts.Length = FC_COUNTS_LEN)
+    ensure fun r -> r >= -1 && r < f.OutOpTy.Length
+    let i = f.Counts.[FC_OUT_OP]
+    if f.Counts.[FC_FROZEN] <> 0 || i < 0 || i >= f.OutOpTy.Length || i >= f.OutOpTakesKind.Length ||
+       i >= f.OutOpTakesLo.Length || i >= f.OutOpTakesHi.Length then
+        f.Counts.[FC_OVERFLOW] <- 1
+        -1
+    else
+        f.OutOpTy.[i] <- tyRow
+        f.OutOpTakesKind.[i] <- takesKind
+        f.OutOpTakesLo.[i] <- takesLo
+        f.OutOpTakesHi.[i] <- takesHi
+        f.Counts.[FC_OUT_OP] <- i + 1
+        i
+
+let formRecordFrontCheck (f: FormSoA) (chk: int) : unit =
+    require (f.Counts.Length = FC_COUNTS_LEN && f.FrontChecksMask.Length = 1)
+    if f.Counts.[FC_FROZEN] <> 0 then
+        f.Counts.[FC_OVERFLOW] <- 1
+    elif chk >= 0 && chk < FORM_FRONT_CHECKS_COUNT then
+        f.FrontChecksMask.[0] <- f.FrontChecksMask.[0] ||| (1 <<< chk) ||| FORM_FRONT_CHECKS_STATED_BIT
+
+let formAppendHostMeta (f: FormSoA) (kind: int) (formRow: int) (symId: int) (flags: int) (hostOff: int) (hostLen: int) (aux: int) : int =
+    require (f.Counts.Length = FC_COUNTS_LEN && kind > 0)
+    ensure fun r -> r >= -1 && r < f.MetaKind.Length
+    let m = f.Counts.[FC_HOST_META]
+    if f.Counts.[FC_FROZEN] <> 0 || m < 0 || m >= f.MetaKind.Length || m >= f.MetaAux.Length then
+        f.Counts.[FC_OVERFLOW] <- 1
+        -1
+    else
+        f.MetaKind.[m] <- kind
+        f.MetaFormRow.[m] <- formRow
+        f.MetaSymId.[m] <- symId
+        f.MetaFlags.[m] <- flags
+        f.MetaHostNameOff.[m] <- hostOff
+        f.MetaHostNameLen.[m] <- hostLen
+        f.MetaAux.[m] <- aux
+        f.Counts.[FC_HOST_META] <- m + 1
+        m
+
+let formAppendInlined (f: FormSoA) (formRow: int) : unit =
+    require (f.Counts.Length = FC_COUNTS_LEN && formRow >= 1)
+    let c = f.Counts.[FC_INLINED]
+    if f.Counts.[FC_FROZEN] <> 0 || c < 0 || c >= f.InlinedRows.Length then
+        f.Counts.[FC_OVERFLOW] <- 1
+    else
+        f.InlinedRows.[c] <- formRow
+        f.Counts.[FC_INLINED] <- c + 1
+
+let formAppendInferred (f: FormSoA) (formRow: int) : unit =
+    require (f.Counts.Length = FC_COUNTS_LEN && formRow >= 1)
+    let c = f.Counts.[FC_INFERRED]
+    if f.Counts.[FC_FROZEN] <> 0 || c < 0 || c >= f.InferredRows.Length then
+        f.Counts.[FC_OVERFLOW] <- 1
+    else
+        f.InferredRows.[c] <- formRow
+        f.Counts.[FC_INFERRED] <- c + 1
+
+let formAppendAddedNow (f: FormSoA) (formRow: int) : unit =
+    require (f.Counts.Length = FC_COUNTS_LEN && formRow >= 1)
+    let c = f.Counts.[FC_ADDED_NOW]
+    if f.Counts.[FC_FROZEN] <> 0 || c < 0 || c >= f.AddedNowRows.Length then
+        f.Counts.[FC_OVERFLOW] <- 1
+    else
+        f.AddedNowRows.[c] <- formRow
+        f.Counts.[FC_ADDED_NOW] <- c + 1
+
+// -------------------------------------------------------------------------
+// 5. 256-Bit Prefix & Full-Table Freeze Digests
+// -------------------------------------------------------------------------
+
+let formClampLim (n: int) (cap: int) : int =
+    ensure fun r -> 0 <= r && (cap < 0 || r <= cap)
+    if n <= 0 || cap <= 0 then 0
+    elif n <= cap then n
+    else cap
+
+/// @spec-rule: rule.saturation.identity@0239, rule.saturation.revision@0239
+let formComputePrefixDigest (f: FormSoA) (formEnd: int) (kidEnd: int) (chainEnd: int) (includeChainUsed: bool)
+                            (typeEnd: int) (tyArgEnd: int) (constEnd: int) (ctorEnd: int)
+                            (declEnd: int) (declPartEnd: int) (declMemEnd: int)
+                            (defEnd: int) (defParamEnd: int) (placeEnd: int) (placeTyEnd: int)
+                            (writtenEnd: int) (outEnd: int) (outOpEnd: int)
+                            (lfEnd: int) (wcEnd: int) (metaEnd: int) (outDigest: int array) : unit =
+    require (outDigest.Length >= FREEZE_DIGEST_WORDS)
+    outDigest.[0] <- -3750763034362895579
+    outDigest.[1] <- -7046029254386353131
+    outDigest.[2] <- 7640891576956012809
+    outDigest.[3] <- 1402946736689701973
+    let fLim = formClampLim formEnd f.Con.Length
+    phgFreezeMix outDigest 9101
+    phgFreezeMix outDigest fLim
+    let mutable i = 0
+    while i < fLim do
+        invariant (0 <= i && i <= fLim)
+        decreases (fLim - i)
+        phgFreezeMix outDigest f.Con.[i]
+        phgFreezeMix outDigest f.Flags.[i]
+        phgFreezeMix outDigest f.Ty.[i]
+        phgFreezeMix outDigest f.Num.[i]
+        phgFreezeMix outDigest f.First.[i]
+        phgFreezeMix outDigest f.Count.[i]
+        phgFreezeMix outDigest f.From.[i]
+        i <- i + 1
+    let kLim = formClampLim kidEnd f.KidNode.Length
+    phgFreezeMix outDigest 9102
+    phgFreezeMix outDigest kLim
+    i <- 0
+    while i < kLim do
+        invariant (0 <= i && i <= kLim)
+        decreases (kLim - i)
+        phgFreezeMix outDigest f.KidNode.[i]
+        phgFreezeMix outDigest f.KidAt.[i]
+        i <- i + 1
+    let chLim = formClampLim chainEnd f.ChainNode.Length
+    phgFreezeMix outDigest 9103
+    phgFreezeMix outDigest chLim
+    i <- 0
+    while i < chLim do
+        invariant (0 <= i && i <= chLim)
+        decreases (chLim - i)
+        phgFreezeMix outDigest f.ChainNode.[i]
+        if includeChainUsed then phgFreezeMix outDigest f.ChainUsed.[i]
+        phgFreezeMix outDigest f.ChainUnitId.[i]
+        phgFreezeMix outDigest f.ChainWrittenNow.[i]
+        phgFreezeMix outDigest f.ChainOutsideOff.[i]
+        phgFreezeMix outDigest f.ChainOutsideLen.[i]
+        i <- i + 1
+    let tLim = formClampLim typeEnd f.TyKind.Length
+    phgFreezeMix outDigest 9104
+    phgFreezeMix outDigest tLim
+    i <- 0
+    while i < tLim do
+        invariant (0 <= i && i <= tLim)
+        decreases (tLim - i)
+        phgFreezeMix outDigest f.TyKind.[i]
+        phgFreezeMix outDigest f.TyDataId.[i]
+        phgFreezeMix outDigest f.TyArgStart.[i]
+        phgFreezeMix outDigest f.TyArgCnt.[i]
+        i <- i + 1
+    let taLim = formClampLim tyArgEnd f.TyArgs.Length
+    phgFreezeMix outDigest taLim
+    i <- 0
+    while i < taLim do
+        invariant (0 <= i && i <= taLim)
+        decreases (taLim - i)
+        phgFreezeMix outDigest f.TyArgs.[i]
+        i <- i + 1
+    let cLim = formClampLim constEnd f.ConstKind.Length
+    phgFreezeMix outDigest 9105
+    phgFreezeMix outDigest cLim
+    i <- 0
+    while i < cLim do
+        invariant (0 <= i && i <= cLim)
+        decreases (cLim - i)
+        phgFreezeMix outDigest f.ConstKind.[i]
+        phgFreezeMix outDigest f.ConstVal0.[i]
+        phgFreezeMix outDigest f.ConstVal1.[i]
+        phgFreezeMix outDigest f.ConstTy.[i]
+        i <- i + 1
+    let ctLim = formClampLim ctorEnd f.CtorKind.Length
+    phgFreezeMix outDigest 9106
+    phgFreezeMix outDigest ctLim
+    i <- 0
+    while i < ctLim do
+        invariant (0 <= i && i <= ctLim)
+        decreases (ctLim - i)
+        phgFreezeMix outDigest f.CtorKind.[i]
+        phgFreezeMix outDigest f.CtorTypeId.[i]
+        phgFreezeMix outDigest f.CtorCaseIdx.[i]
+        i <- i + 1
+    let dLim = formClampLim declEnd f.DeclShape.Length
+    phgFreezeMix outDigest 9107
+    phgFreezeMix outDigest dLim
+    i <- 0
+    while i < dLim do
+        invariant (0 <= i && i <= dLim)
+        decreases (dLim - i)
+        phgFreezeMix outDigest f.DeclShape.[i]
+        phgFreezeMix outDigest f.DeclNameOff.[i]
+        phgFreezeMix outDigest f.DeclNameLen.[i]
+        phgFreezeMix outDigest f.DeclFileId.[i]
+        phgFreezeMix outDigest f.DeclNoCopy.[i]
+        phgFreezeMix outDigest f.DeclInPlace.[i]
+        phgFreezeMix outDigest f.DeclQualified.[i]
+        phgFreezeMix outDigest f.DeclLaid.[i]
+        phgFreezeMix outDigest f.DeclAligned.[i]
+        phgFreezeMix outDigest f.DeclEquality.[i]
+        phgFreezeMix outDigest f.DeclOrder.[i]
+        phgFreezeMix outDigest f.DeclEqMember.[i]
+        phgFreezeMix outDigest f.DeclOrdMember.[i]
+        phgFreezeMix outDigest f.DeclDisposedBy.[i]
+        phgFreezeMix outDigest f.DeclNamedOptStated.[i]
+        phgFreezeMix outDigest f.DeclPartStart.[i]
+        phgFreezeMix outDigest f.DeclPartCnt.[i]
+        phgFreezeMix outDigest f.DeclMemStart.[i]
+        phgFreezeMix outDigest f.DeclMemCnt.[i]
+        phgFreezeMix outDigest f.DeclMemStated.[i]
+        phgFreezeMix outDigest f.DeclInvStart.[i]
+        phgFreezeMix outDigest f.DeclInvCnt.[i]
+        phgFreezeMix outDigest f.DeclInvStated.[i]
+        phgFreezeMix outDigest f.DeclParamCnt.[i]
+        i <- i + 1
+    let dpLim = formClampLim declPartEnd f.PartChanges.Length
+    phgFreezeMix outDigest dpLim
+    i <- 0
+    while i < dpLim do
+        invariant (0 <= i && i <= dpLim)
+        decreases (dpLim - i)
+        phgFreezeMix outDigest f.PartChanges.[i]
+        phgFreezeMix outDigest f.PartVolatile.[i]
+        phgFreezeMix outDigest f.PartTy.[i]
+        phgFreezeMix outDigest f.PartOffset.[i]
+        phgFreezeMix outDigest f.PartSize.[i]
+        i <- i + 1
+    let dmLim = formClampLim declMemEnd f.MemStatic.Length
+    phgFreezeMix outDigest dmLim
+    i <- 0
+    while i < dmLim do
+        invariant (0 <= i && i <= dmLim)
+        decreases (dmLim - i)
+        phgFreezeMix outDigest f.MemStatic.[i]
+        phgFreezeMix outDigest f.MemKind.[i]
+        phgFreezeMix outDigest f.MemNameOff.[i]
+        phgFreezeMix outDigest f.MemNameLen.[i]
+        phgFreezeMix outDigest f.MemBindRow.[i]
+        i <- i + 1
+    let dfLim = formClampLim defEnd f.DefNameRow.Length
+    phgFreezeMix outDigest 9108
+    phgFreezeMix outDigest dfLim
+    i <- 0
+    while i < dfLim do
+        invariant (0 <= i && i <= dfLim)
+        decreases (dfLim - i)
+        phgFreezeMix outDigest f.DefNameRow.[i]
+        phgFreezeMix outDigest f.DefParamStart.[i]
+        phgFreezeMix outDigest f.DefParamCnt.[i]
+        phgFreezeMix outDigest f.DefWrittenParamsStated.[i]
+        phgFreezeMix outDigest f.DefTypeRow.[i]
+        phgFreezeMix outDigest f.DefTextRoot.[i]
+        phgFreezeMix outDigest f.DefOverTheLimit.[i]
+        i <- i + 1
+    let dfpLim = formClampLim defParamEnd f.DefParamSort.Length
+    phgFreezeMix outDigest dfpLim
+    i <- 0
+    while i < dfpLim do
+        invariant (0 <= i && i <= dfpLim)
+        decreases (dfpLim - i)
+        phgFreezeMix outDigest f.DefParamSort.[i]
+        phgFreezeMix outDigest f.DefParamNum.[i]
+        i <- i + 1
+    let pLim = formClampLim placeEnd f.PlaceKind.Length
+    phgFreezeMix outDigest 9109
+    phgFreezeMix outDigest pLim
+    i <- 0
+    while i < pLim do
+        invariant (0 <= i && i <= pLim)
+        decreases (pLim - i)
+        phgFreezeMix outDigest f.PlaceKind.[i]
+        phgFreezeMix outDigest f.PlaceFormRow.[i]
+        phgFreezeMix outDigest f.PlaceTarget.[i]
+        phgFreezeMix outDigest f.PlaceAux.[i]
+        phgFreezeMix outDigest f.PlaceTypeStart.[i]
+        phgFreezeMix outDigest f.PlaceTypeCnt.[i]
+        i <- i + 1
+    let ptLim = formClampLim placeTyEnd f.PlaceTypes.Length
+    phgFreezeMix outDigest ptLim
+    i <- 0
+    while i < ptLim do
+        invariant (0 <= i && i <= ptLim)
+        decreases (ptLim - i)
+        phgFreezeMix outDigest f.PlaceTypes.[i]
+        i <- i + 1
+    let wLim = formClampLim writtenEnd f.WrittenFormRow.Length
+    phgFreezeMix outDigest 9110
+    phgFreezeMix outDigest wLim
+    i <- 0
+    while i < wLim do
+        invariant (0 <= i && i <= wLim)
+        decreases (wLim - i)
+        phgFreezeMix outDigest f.WrittenFormRow.[i]
+        phgFreezeMix outDigest f.WrittenArgPos.[i]
+        phgFreezeMix outDigest f.WrittenKind.[i]
+        phgFreezeMix outDigest f.WrittenTypeRow.[i]
+        i <- i + 1
+    let oLim = formClampLim outEnd f.OutActNum.Length
+    phgFreezeMix outDigest 9111
+    phgFreezeMix outDigest oLim
+    i <- 0
+    while i < oLim do
+        invariant (0 <= i && i <= oLim)
+        decreases (oLim - i)
+        phgFreezeMix outDigest f.OutActNum.[i]
+        phgFreezeMix outDigest f.OutValFile.[i]
+        phgFreezeMix outDigest f.OutContractKind.[i]
+        phgFreezeMix outDigest f.OutClauseFnRow.[i]
+        phgFreezeMix outDigest f.OutReqCnt.[i]
+        phgFreezeMix outDigest f.OutEnsCnt.[i]
+        phgFreezeMix outDigest f.OutAnswerTy.[i]
+        phgFreezeMix outDigest f.OutGivesKind.[i]
+        phgFreezeMix outDigest f.OutGivesLo.[i]
+        phgFreezeMix outDigest f.OutGivesHi.[i]
+        phgFreezeMix outDigest f.OutOpStart.[i]
+        phgFreezeMix outDigest f.OutOpCnt.[i]
+        phgFreezeMix outDigest f.OutValWrittenStated.[i]
+        i <- i + 1
+    let ooLim = formClampLim outOpEnd f.OutOpTy.Length
+    phgFreezeMix outDigest ooLim
+    i <- 0
+    while i < ooLim do
+        invariant (0 <= i && i <= ooLim)
+        decreases (ooLim - i)
+        phgFreezeMix outDigest f.OutOpTy.[i]
+        phgFreezeMix outDigest f.OutOpTakesKind.[i]
+        phgFreezeMix outDigest f.OutOpTakesLo.[i]
+        phgFreezeMix outDigest f.OutOpTakesHi.[i]
+        i <- i + 1
+    let lfLim = formClampLim lfEnd f.LfKind.Length
+    phgFreezeMix outDigest 9112
+    phgFreezeMix outDigest lfLim
+    i <- 0
+    while i < lfLim do
+        invariant (0 <= i && i <= lfLim)
+        decreases (lfLim - i)
+        phgFreezeMix outDigest f.LfKind.[i]
+        phgFreezeMix outDigest f.LfSubKind.[i]
+        phgFreezeMix outDigest f.LfAux0.[i]
+        phgFreezeMix outDigest f.LfAux1.[i]
+        i <- i + 1
+    let wcLim = formClampLim wcEnd f.WcFormRow.Length
+    phgFreezeMix outDigest 9113
+    phgFreezeMix outDigest wcLim
+    i <- 0
+    while i < wcLim do
+        invariant (0 <= i && i <= wcLim)
+        decreases (wcLim - i)
+        phgFreezeMix outDigest f.WcFormRow.[i]
+        phgFreezeMix outDigest f.WcExprRoot.[i]
+        phgFreezeMix outDigest f.WcIsReal.[i]
+        i <- i + 1
+    let hmLim = formClampLim metaEnd f.MetaKind.Length
+    phgFreezeMix outDigest 9114
+    phgFreezeMix outDigest hmLim
+    i <- 0
+    while i < hmLim do
+        invariant (0 <= i && i <= hmLim)
+        decreases (hmLim - i)
+        phgFreezeMix outDigest f.MetaKind.[i]
+        phgFreezeMix outDigest f.MetaFormRow.[i]
+        phgFreezeMix outDigest f.MetaSymId.[i]
+        phgFreezeMix outDigest f.MetaFlags.[i]
+        phgFreezeMix outDigest f.MetaHostNameOff.[i]
+        phgFreezeMix outDigest f.MetaHostNameLen.[i]
+        phgFreezeMix outDigest f.MetaAux.[i]
+        i <- i + 1
+    phgFreezeFinalize outDigest
+
+/// @spec-rule: rule.saturation.identity@0239, rule.phase.design-time-fact-not-recomputed@0008
+let formComputeFreezeDigest (f: FormSoA) (outDigest: int array) : unit =
+    require (f.Counts.Length = FC_COUNTS_LEN && f.TargetInfo.Length = FT_TARGET_LEN && f.FrontChecksMask.Length = 1 && outDigest.Length >= FREEZE_DIGEST_WORDS)
+    formComputePrefixDigest f
+        f.Counts.[FC_FORM] f.Counts.[FC_KID] f.Counts.[FC_CHAIN] true
+        f.Counts.[FC_TYPE] f.Counts.[FC_TY_ARG] f.Counts.[FC_CONST] f.Counts.[FC_CTOR]
+        f.Counts.[FC_DECL] f.Counts.[FC_DECL_PART] f.Counts.[FC_DECL_MEM]
+        f.Counts.[FC_DEF] f.Counts.[FC_DEF_PARAM] f.Counts.[FC_PLACE] f.Counts.[FC_PLACE_TY]
+        f.Counts.[FC_WRITTEN] f.Counts.[FC_OUTSIDE] f.Counts.[FC_OUT_OP]
+        f.Counts.[FC_LATER_FORM] f.Counts.[FC_WRITTEN_CONST] f.Counts.[FC_HOST_META]
+        outDigest
+    let lpLim = formClampLim f.Counts.[FC_LATER_PART] f.LpKind.Length
+    phgFreezeMix outDigest 9201
+    phgFreezeMix outDigest lpLim
+    let mutable i = 0
+    while i < lpLim do
+        invariant (0 <= i && i <= lpLim)
+        decreases (lpLim - i)
+        phgFreezeMix outDigest f.LpKind.[i]
+        phgFreezeMix outDigest f.LpIsNothing.[i]
+        phgFreezeMix outDigest f.LpTarget.[i]
+        phgFreezeMix outDigest f.LpAux0.[i]
+        phgFreezeMix outDigest f.LpAux1.[i]
+        i <- i + 1
+    phgFreezeMix outDigest 9202
+    phgFreezeMix outDigest f.FrontChecksMask.[0]
+    let uLim = formClampLim f.Counts.[FC_UNIT] f.UnitStartRow.Length
+    phgFreezeMix outDigest 9203
+    phgFreezeMix outDigest uLim
+    i <- 0
+    while i < uLim do
+        invariant (0 <= i && i <= uLim)
+        decreases (uLim - i)
+        phgFreezeMix outDigest f.UnitStartRow.[i]
+        phgFreezeMix outDigest f.UnitEndRow.[i]
+        phgFreezeMix outDigest f.UnitChainStart.[i]
+        phgFreezeMix outDigest f.UnitChainCnt.[i]
+        phgFreezeMix outDigest f.UnitKidStart.[i]
+        phgFreezeMix outDigest f.UnitTypeStart.[i]
+        phgFreezeMix outDigest f.UnitTyArgStart.[i]
+        phgFreezeMix outDigest f.UnitConstStart.[i]
+        phgFreezeMix outDigest f.UnitCtorStart.[i]
+        phgFreezeMix outDigest f.UnitDeclStart.[i]
+        phgFreezeMix outDigest f.UnitDeclPartStart.[i]
+        phgFreezeMix outDigest f.UnitDeclMemStart.[i]
+        phgFreezeMix outDigest f.UnitDefStart.[i]
+        phgFreezeMix outDigest f.UnitDefParamStart.[i]
+        phgFreezeMix outDigest f.UnitPlaceStart.[i]
+        phgFreezeMix outDigest f.UnitPlaceTyStart.[i]
+        phgFreezeMix outDigest f.UnitWrittenStart.[i]
+        phgFreezeMix outDigest f.UnitOutsideStart.[i]
+        phgFreezeMix outDigest f.UnitOutOpStart.[i]
+        phgFreezeMix outDigest f.UnitLaterFormStart.[i]
+        phgFreezeMix outDigest f.UnitWConstStart.[i]
+        phgFreezeMix outDigest f.UnitMetaStart.[i]
+        phgFreezeMix outDigest f.UnitInlinedStart.[i]
+        phgFreezeMix outDigest f.UnitInferredStart.[i]
+        phgFreezeMix outDigest f.UnitAddedNowStart.[i]
+        phgFreezeMix outDigest f.UnitDigest0.[i]
+        phgFreezeMix outDigest f.UnitDigest1.[i]
+        phgFreezeMix outDigest f.UnitDigest2.[i]
+        phgFreezeMix outDigest f.UnitDigest3.[i]
+        i <- i + 1
+    phgFreezeMix outDigest 9204
+    i <- 0
+    while i < FT_TARGET_LEN do
+        invariant (0 <= i && i <= FT_TARGET_LEN)
+        decreases (FT_TARGET_LEN - i)
+        phgFreezeMix outDigest f.TargetInfo.[i]
+        i <- i + 1
+    let inlLim = formClampLim f.Counts.[FC_INLINED] f.InlinedRows.Length
+    phgFreezeMix outDigest 9205
+    phgFreezeMix outDigest f.Counts.[FC_INLINED_STATED]
+    phgFreezeMix outDigest inlLim
+    i <- 0
+    while i < inlLim do
+        invariant (0 <= i && i <= inlLim)
+        decreases (inlLim - i)
+        phgFreezeMix outDigest f.InlinedRows.[i]
+        i <- i + 1
+    let infLim = formClampLim f.Counts.[FC_INFERRED] f.InferredRows.Length
+    phgFreezeMix outDigest 9206
+    phgFreezeMix outDigest f.Counts.[FC_INFERRED_STATED]
+    phgFreezeMix outDigest infLim
+    i <- 0
+    while i < infLim do
+        invariant (0 <= i && i <= infLim)
+        decreases (infLim - i)
+        phgFreezeMix outDigest f.InferredRows.[i]
+        i <- i + 1
+    let anLim = formClampLim f.Counts.[FC_ADDED_NOW] f.AddedNowRows.Length
+    phgFreezeMix outDigest 9207
+    phgFreezeMix outDigest anLim
+    i <- 0
+    while i < anLim do
+        invariant (0 <= i && i <= anLim)
+        decreases (anLim - i)
+        phgFreezeMix outDigest f.AddedNowRows.[i]
+        i <- i + 1
+    phgFreezeMix outDigest f.Counts.[FC_WRITTEN_STATED]
+    phgFreezeFinalize outDigest
+
+// -------------------------------------------------------------------------
+// 6. Prelude-Stable Unit Boundaries & Cutback (`UnitChain`)
+// -------------------------------------------------------------------------
+
+/// @spec-rule: rule.saturation.revision@0239
+let formBeginUnit (f: FormSoA) : int =
+    require (f.Counts.Length = FC_COUNTS_LEN)
+    ensure fun r -> r >= -1 && r < f.UnitStartRow.Length
+    let u = f.Counts.[FC_UNIT]
+    if f.Counts.[FC_FROZEN] <> 0 || u < 0 || u >= f.UnitStartRow.Length || u >= f.UnitDigest3.Length then
+        f.Counts.[FC_OVERFLOW] <- 1
+        -1
+    else
+        let startRow = if u = 0 then 0 else f.Counts.[FC_FORM]
+        f.UnitStartRow.[u] <- startRow
+        f.UnitEndRow.[u] <- f.Counts.[FC_FORM]
+        f.UnitChainStart.[u] <- f.Counts.[FC_CHAIN]
+        f.UnitChainCnt.[u] <- 0
+        f.UnitKidStart.[u] <- f.Counts.[FC_KID]
+        f.UnitTypeStart.[u] <- f.Counts.[FC_TYPE]
+        f.UnitTyArgStart.[u] <- f.Counts.[FC_TY_ARG]
+        f.UnitConstStart.[u] <- f.Counts.[FC_CONST]
+        f.UnitCtorStart.[u] <- f.Counts.[FC_CTOR]
+        f.UnitDeclStart.[u] <- f.Counts.[FC_DECL]
+        f.UnitDeclPartStart.[u] <- f.Counts.[FC_DECL_PART]
+        f.UnitDeclMemStart.[u] <- f.Counts.[FC_DECL_MEM]
+        f.UnitDefStart.[u] <- f.Counts.[FC_DEF]
+        f.UnitDefParamStart.[u] <- f.Counts.[FC_DEF_PARAM]
+        f.UnitPlaceStart.[u] <- f.Counts.[FC_PLACE]
+        f.UnitPlaceTyStart.[u] <- f.Counts.[FC_PLACE_TY]
+        f.UnitWrittenStart.[u] <- f.Counts.[FC_WRITTEN]
+        f.UnitOutsideStart.[u] <- f.Counts.[FC_OUTSIDE]
+        f.UnitOutOpStart.[u] <- f.Counts.[FC_OUT_OP]
+        f.UnitLaterFormStart.[u] <- f.Counts.[FC_LATER_FORM]
+        f.UnitWConstStart.[u] <- f.Counts.[FC_WRITTEN_CONST]
+        f.UnitMetaStart.[u] <- f.Counts.[FC_HOST_META]
+        f.UnitInlinedStart.[u] <- f.Counts.[FC_INLINED]
+        f.UnitInferredStart.[u] <- f.Counts.[FC_INFERRED]
+        f.UnitAddedNowStart.[u] <- f.Counts.[FC_ADDED_NOW]
+        f.Counts.[FC_UNIT] <- u + 1
+        u
+
+/// @spec-rule: rule.saturation.revision@0239
+let formEndUnit (f: FormSoA) (u: int) : int =
+    require (f.Counts.Length = FC_COUNTS_LEN && u >= 0 && u < f.UnitStartRow.Length && u < f.UnitEndRow.Length && u < f.UnitDigest3.Length)
+    ensure fun r -> r >= 0
+    let curForm = f.Counts.[FC_FORM]
+    let uStart = f.UnitStartRow.[u]
+    let safeEnd = if curForm >= uStart then curForm else uStart
+    f.UnitEndRow.[u] <- safeEnd
+    let chDelta = f.Counts.[FC_CHAIN] - f.UnitChainStart.[u]
+    f.UnitChainCnt.[u] <- if chDelta >= 0 then chDelta else 0
+    let dig : int array = Array.zeroCreate FREEZE_DIGEST_WORDS
+    if u = 0 then
+        formComputePrefixDigest f
+            safeEnd f.Counts.[FC_KID] f.Counts.[FC_CHAIN] false
+            f.Counts.[FC_TYPE] f.Counts.[FC_TY_ARG] f.Counts.[FC_CONST] f.Counts.[FC_CTOR]
+            f.Counts.[FC_DECL] f.Counts.[FC_DECL_PART] f.Counts.[FC_DECL_MEM]
+            f.Counts.[FC_DEF] f.Counts.[FC_DEF_PARAM] f.Counts.[FC_PLACE] f.Counts.[FC_PLACE_TY]
+            f.Counts.[FC_WRITTEN] f.Counts.[FC_OUTSIDE] f.Counts.[FC_OUT_OP]
+            f.Counts.[FC_LATER_FORM] f.Counts.[FC_WRITTEN_CONST] f.Counts.[FC_HOST_META]
+            dig
+    else
+        dig.[0] <- -3750763034362895579
+        dig.[1] <- -7046029254386353131
+        dig.[2] <- 7640891576956012809
+        dig.[3] <- 1402946736689701973
+        phgFreezeMix dig 9301
+        phgFreezeMix dig u
+        phgFreezeMix dig uStart
+        phgFreezeMix dig safeEnd
+        let rStart = if uStart < 0 then 0 else uStart
+        let rEnd = formClampLim safeEnd f.Con.Length
+        let mutable r = rStart
+        while r < rEnd do
+            invariant (rStart <= r)
+            decreases (if rEnd > r then rEnd - r else 0)
+            phgFreezeMix dig f.Con.[r]
+            phgFreezeMix dig f.Flags.[r]
+            phgFreezeMix dig f.Ty.[r]
+            phgFreezeMix dig f.Num.[r]
+            phgFreezeMix dig f.First.[r]
+            phgFreezeMix dig f.Count.[r]
+            phgFreezeMix dig f.From.[r]
+            r <- r + 1
+        phgFreezeFinalize dig
+    f.UnitDigest0.[u] <- dig.[0]
+    f.UnitDigest1.[u] <- dig.[1]
+    f.UnitDigest2.[u] <- dig.[2]
+    f.UnitDigest3.[u] <- dig.[3]
+    let uStartFinal = f.UnitStartRow.[u]
+    let uEndFinal = if safeEnd >= uStartFinal && safeEnd >= 0 then safeEnd elif uStartFinal >= 0 then uStartFinal else 0
+    f.UnitEndRow.[u] <- uEndFinal
+    prove (uEndFinal >= 0 && (uStartFinal < 0 || uEndFinal >= uStartFinal))
+    uEndFinal
+
+/// @spec-rule: rule.saturation.revision@0239
+let formCutbackToUnit (f: FormSoA) (targetUnit: int) : int =
+    require (f.Counts.Length = FC_COUNTS_LEN && targetUnit >= 0 && targetUnit < f.Counts.[FC_UNIT] && targetUnit < f.UnitStartRow.Length)
+    ensure fun r -> r >= 1
+    let cutForm = if targetUnit = 0 then 1 else f.UnitStartRow.[targetUnit]
+    let safeForm = if cutForm >= 1 then cutForm else 1
+    let cnts = f.Counts
+    cnts.[FC_FORM] <- safeForm
+    cnts.[FC_KID] <- f.UnitKidStart.[targetUnit]
+    cnts.[FC_CHAIN] <- f.UnitChainStart.[targetUnit]
+    cnts.[FC_TYPE] <- f.UnitTypeStart.[targetUnit]
+    cnts.[FC_TY_ARG] <- f.UnitTyArgStart.[targetUnit]
+    cnts.[FC_CONST] <- f.UnitConstStart.[targetUnit]
+    cnts.[FC_CTOR] <- f.UnitCtorStart.[targetUnit]
+    cnts.[FC_DECL] <- f.UnitDeclStart.[targetUnit]
+    cnts.[FC_DECL_PART] <- f.UnitDeclPartStart.[targetUnit]
+    cnts.[FC_DECL_MEM] <- f.UnitDeclMemStart.[targetUnit]
+    cnts.[FC_DEF] <- f.UnitDefStart.[targetUnit]
+    cnts.[FC_DEF_PARAM] <- f.UnitDefParamStart.[targetUnit]
+    cnts.[FC_PLACE] <- f.UnitPlaceStart.[targetUnit]
+    cnts.[FC_PLACE_TY] <- f.UnitPlaceTyStart.[targetUnit]
+    cnts.[FC_WRITTEN] <- f.UnitWrittenStart.[targetUnit]
+    cnts.[FC_OUTSIDE] <- f.UnitOutsideStart.[targetUnit]
+    cnts.[FC_OUT_OP] <- f.UnitOutOpStart.[targetUnit]
+    cnts.[FC_LATER_FORM] <- f.UnitLaterFormStart.[targetUnit]
+    cnts.[FC_WRITTEN_CONST] <- f.UnitWConstStart.[targetUnit]
+    cnts.[FC_HOST_META] <- f.UnitMetaStart.[targetUnit]
+    cnts.[FC_INLINED] <- f.UnitInlinedStart.[targetUnit]
+    cnts.[FC_INFERRED] <- f.UnitInferredStart.[targetUnit]
+    cnts.[FC_ADDED_NOW] <- f.UnitAddedNowStart.[targetUnit]
+    cnts.[FC_LATER_PART] <- 0
+    cnts.[FC_FROZEN] <- 0
+    cnts.[FC_OVERFLOW] <- 0
+    cnts.[FC_UNIT] <- targetUnit
+    safeForm
+
+let formFreeze (f: FormSoA) : unit =
+    require (f.Counts.Length = FC_COUNTS_LEN && f.TargetInfo.Length = FT_TARGET_LEN && f.FrontChecksMask.Length = 1 && f.FreezeDigest.Length = FREEZE_DIGEST_WORDS)
+    ensure (f.Counts.[FC_FROZEN] = 1)
+    let tmp : int array = Array.zeroCreate FREEZE_DIGEST_WORDS
+    formComputeFreezeDigest f tmp
+    f.FreezeDigest.[0] <- tmp.[0]
+    f.FreezeDigest.[1] <- tmp.[1]
+    f.FreezeDigest.[2] <- tmp.[2]
+    f.FreezeDigest.[3] <- tmp.[3]
+    f.Counts.[FC_FROZEN] <- 1
+
+let formVerifyFreezeDigest (f: FormSoA) (actualOut: int array) : bool =
+    require (f.Counts.Length = FC_COUNTS_LEN && f.TargetInfo.Length = FT_TARGET_LEN && f.FrontChecksMask.Length = 1 && f.FreezeDigest.Length = FREEZE_DIGEST_WORDS && actualOut.Length >= FREEZE_DIGEST_WORDS)
+    if f.Counts.[FC_FROZEN] = 0 then false
+    else
+        formComputeFreezeDigest f actualOut
+        actualOut.[0] = f.FreezeDigest.[0] &&
+        actualOut.[1] = f.FreezeDigest.[1] &&
+        actualOut.[2] = f.FreezeDigest.[2] &&
+        actualOut.[3] = f.FreezeDigest.[3]
+
+// -------------------------------------------------------------------------
+// 7. Structural Validator (`--verify-form` — PHG-Contents.md Points 158/159/160)
+// -------------------------------------------------------------------------
+
+let formHasSyntheticAnchor (f: FormSoA) (formRow: int) : bool =
+    require (f.Counts.Length = FC_COUNTS_LEN)
+    let pLim = formClampLim f.Counts.[FC_PLACE] f.PlaceKind.Length
+    let mutable found = false
+    let mutable i = 0
+    while i < pLim && not found do
+        invariant (0 <= i && i <= pLim)
+        decreases (pLim - i)
+        if f.PlaceKind.[i] = FPLACE_SYNTHETIC_ANCHOR &&
+           f.PlaceFormRow.[i] = formRow &&
+           f.PlaceTarget.[i] >= 0 && f.PlaceAux.[i] >= 0 then
+            found <- true
+        i <- i + 1
+    found
+
+let formIsDoBinding (f: FormSoA) (row: int) : bool =
+    require (f.Counts.Length = FC_COUNTS_LEN)
+    if row < 1 || row >= f.Counts.[FC_FORM] || row >= f.Con.Length then false
+    elif f.Con.[row] <> FCON_TLET_IN_AS || f.Count.[row] < 1 then false
+    else
+        let patFirst = f.First.[row]
+        if patFirst < 0 || patFirst >= f.KidNode.Length then false
+        else
+            let patRow = f.KidNode.[patFirst]
+            if patRow < 1 || patRow >= f.Counts.[FC_FORM] || patRow >= f.Con.Length then false
+            else
+                let pc = f.Con.[patRow]
+                if pc = FCON_QWILD then true
+                elif pc = FCON_QCONST then
+                    let cIdx = f.Num.[patRow] - 1
+                    cIdx >= 0 && cIdx < f.Counts.[FC_CONST] && cIdx < f.ConstKind.Length && f.ConstKind.[cIdx] = FCONST_UNIT
+                else false
+
+/// Validate EVERY `PHG-Contents.md` @ `95d1819` structural invariant on `FormSoA`.
+/// Returns `FVER_OK` (`0`) iff all invariants hold; otherwise returns the specific `FVER_*` code.
+/// @spec-rule: rule.saturation.identity@0239, rule.phase.design-time-fact-not-recomputed@0008
+let formVerifyStructure (f: FormSoA) (errRowOut: int array) : int =
+    require (f.Counts.Length = FC_COUNTS_LEN && f.TargetInfo.Length = FT_TARGET_LEN && f.FrontChecksMask.Length = 1 && errRowOut.Length >= 1)
+    errRowOut.[0] <- -1
+    let formCnt = f.Counts.[FC_FORM]
+    let kidCnt = f.Counts.[FC_KID]
+    let chainCnt = f.Counts.[FC_CHAIN]
+    let unitCnt = f.Counts.[FC_UNIT]
+    let astCnt = f.Counts.[FC_AST_CNT]
+    if f.Counts.[FC_OVERFLOW] <> 0 then
+        FVER_BROKEN_OVERFLOW
+    elif formCnt < 1 || formCnt > f.Con.Length || unitCnt < 1 || unitCnt > f.UnitStartRow.Length then
+        FVER_BROKEN_EMPTY_OR_UNFROZEN
+    elif f.Con.[0] <> FCON_NONE then
+        errRowOut.[0] <- 0
+        FVER_BROKEN_ROW0_SENTINEL
+    else
+        let mutable code = FVER_OK
+        // 1. UnitChain monotonicity
+        let mutable u = 0
+        while u < unitCnt && code = FVER_OK do
+            invariant (0 <= u && u <= unitCnt)
+            decreases (unitCnt - u)
+            let us = f.UnitStartRow.[u]
+            let ue = f.UnitEndRow.[u]
+            if (u = 0 && us <> 0) || us < 0 || ue < us || ue > formCnt then
+                errRowOut.[0] <- u
+                code <- FVER_BROKEN_UNIT_CHAIN_MONO
+            elif u > 0 && us < f.UnitEndRow.[u - 1] then
+                errRowOut.[0] <- u
+                code <- FVER_BROKEN_UNIT_CHAIN_MONO
+            u <- u + 1
+
+        // 2. Chain monotonicity, `Used` validity, and Point 158 `Used` on `do`
+        let isChainRoot : bool array = Array.zeroCreate (if formCnt > 0 then formCnt else 1)
+        let chSafeCnt = formClampLim chainCnt f.ChainNode.Length
+        let mutable prevChNode = 0
+        let mutable prevChUnit = 0
+        let mutable exportedChainCnt = 0
+        let mutable ci = 0
+        while ci < chSafeCnt && code = FVER_OK do
+            invariant (0 <= ci && ci <= chSafeCnt)
+            decreases (chSafeCnt - ci)
+            let cn = f.ChainNode.[ci]
+            let cUsed = f.ChainUsed.[ci]
+            let cUnit = f.ChainUnitId.[ci]
+            let cNow = f.ChainWrittenNow.[ci]
+            if cn < 1 || cn >= formCnt || cn <= prevChNode || isChainRoot.[cn] then
+                errRowOut.[0] <- ci
+                code <- FVER_BROKEN_CHAIN_ROOT_OR_USED
+            elif cUsed <> 1 && cUsed <> 2 then
+                errRowOut.[0] <- ci
+                code <- FVER_BROKEN_SILENT_ZERO_MARK
+            elif cUnit < prevChUnit || cUnit >= unitCnt then
+                errRowOut.[0] <- ci
+                code <- FVER_BROKEN_UNIT_CHAIN_MONO
+            elif cUsed = 2 && cUnit > 0 then
+                errRowOut.[0] <- ci
+                code <- FVER_BROKEN_CHAIN_ROOT_OR_USED
+            elif cNow <> FSTATED_FALSE && cNow <> FSTATED_TRUE then
+                errRowOut.[0] <- ci
+                code <- FVER_BROKEN_SILENT_ZERO_MARK
+            else
+                isChainRoot.[cn] <- true
+                prevChNode <- cn
+                prevChUnit <- cUnit
+                let bnd = formFlagsBound f.Flags.[cn]
+                if bnd = FBOUND_USED && formIsDoBinding f cn then
+                    errRowOut.[0] <- cn
+                    code <- FVER_BROKEN_P158_USED_ON_DO
+                elif bnd = FBOUND_EXPORTED then
+                    exportedChainCnt <- exportedChainCnt + 1
+            ci <- ci + 1
+
+        // 3. Form rows: Con <> 0, Rule 2 `child < parent` + single-parent tree invariant, Form.From + SyntheticAnchor (O(N+P)), Point 159 zero-silent-mark
+        let hasAnchor : bool array = Array.zeroCreate (if formCnt > 0 then formCnt else 1)
+        let hasParent : bool array = Array.zeroCreate (if formCnt > 0 then formCnt else 1)
+        let pAnchLim = formClampLim f.Counts.[FC_PLACE] f.PlaceKind.Length
+        let mutable pai = 0
+        while pai < pAnchLim do
+            invariant (0 <= pai && pai <= pAnchLim)
+            decreases (pAnchLim - pai)
+            if f.PlaceKind.[pai] = FPLACE_SYNTHETIC_ANCHOR &&
+               f.PlaceTarget.[pai] >= 0 && f.PlaceAux.[pai] >= 0 then
+                let pRow = f.PlaceFormRow.[pai]
+                if pRow >= 0 && pRow < hasAnchor.Length then
+                    hasAnchor.[pRow] <- true
+            pai <- pai + 1
+        let mutable r = 1
+        while r < formCnt && code = FVER_OK do
+            invariant (1 <= r && r <= formCnt)
+            decreases (formCnt - r)
+            let c = f.Con.[r]
+            let fl = f.Flags.[r]
+            let num = f.Num.[r]
+            let first = f.First.[r]
+            let cnt = f.Count.[r]
+            let fromAst = f.From.[r]
+            let stMark = formFlagsStated fl
+            let bnd = formFlagsBound fl
+            if c <= FCON_NONE || c > FCON_FUN then
+                errRowOut.[0] <- r
+                code <- FVER_BROKEN_ZERO_CON
+            elif fromAst < -1 || (astCnt > 0 && fromAst >= astCnt) then
+                errRowOut.[0] <- r
+                code <- FVER_BROKEN_FROM_BOUNDS
+            elif fromAst = -1 && (r >= hasAnchor.Length || not hasAnchor.[r]) then
+                errRowOut.[0] <- r
+                code <- FVER_BROKEN_MISSING_SYNTHETIC_ANCHOR
+            elif cnt < 0 || (cnt > 0 && (first < 0 || first + cnt > kidCnt || first + cnt > f.KidNode.Length)) then
+                errRowOut.[0] <- r
+                code <- FVER_BROKEN_CHILD_ORDER
+            else
+                let mutable ki = 0
+                while ki < cnt && code = FVER_OK do
+                    invariant (0 <= ki && ki <= cnt)
+                    decreases (cnt - ki)
+                    let kn = f.KidNode.[first + ki]
+                    let kat = f.KidAt.[first + ki]
+                    if kn = -1 then
+                        let isArmGuard = (c = FCON_ARM && ki = 1)
+                        let isChainBody = isChainRoot.[r] && ki = cnt - 1
+                        if not isArmGuard && not isChainBody then
+                            errRowOut.[0] <- r
+                            code <- FVER_BROKEN_CHILD_ORDER
+                    elif kn < 1 || kn >= r || kn >= hasParent.Length || hasParent.[kn] then
+                        errRowOut.[0] <- r
+                        code <- FVER_BROKEN_CHILD_ORDER
+                    else
+                        hasParent.[kn] <- true
+                    if code = FVER_OK && c = FCON_TAPP_AS && ki >= 1 then
+                        if kat <> FSTATED_FALSE && kat <> FSTATED_TRUE then
+                            errRowOut.[0] <- r
+                            code <- FVER_BROKEN_SILENT_ZERO_MARK
+                    ki <- ki + 1
+                if code = FVER_OK then
+                    if c = FCON_TNAME || c = FCON_TASSIGN then
+                        if num <= 0 || num >= formCnt then
+                            errRowOut.[0] <- r
+                            code <- FVER_BROKEN_SILENT_ZERO_MARK
+                    elif c = FCON_TLET_IN_AS || c = FCON_TMANY_IN_AS then
+                        if (stMark <> FSTATED_FALSE && stMark <> FSTATED_TRUE) ||
+                           bnd < FBOUND_HERE || bnd > FBOUND_USED then
+                            errRowOut.[0] <- r
+                            code <- FVER_BROKEN_SILENT_ZERO_MARK
+                        elif bnd = FBOUND_USED && formIsDoBinding f r then
+                            errRowOut.[0] <- r
+                            code <- FVER_BROKEN_P158_USED_ON_DO
+                    elif c = FCON_TREC_IN || c = FCON_TMUT_IN then
+                        if bnd < FBOUND_HERE || bnd > FBOUND_USED then
+                            errRowOut.[0] <- r
+                            code <- FVER_BROKEN_SILENT_ZERO_MARK
+                    elif c = FCON_QVIEW_AS then
+                        if stMark <> FSTATED_FALSE && stMark <> FSTATED_TRUE then
+                            errRowOut.[0] <- r
+                            code <- FVER_BROKEN_SILENT_ZERO_MARK
+                    elif c = FCON_TMAKE_AS then
+                        if (fl &&& 1) = 0 || num <= 0 || num > f.Counts.[FC_CTOR] then
+                            errRowOut.[0] <- r
+                            code <- FVER_BROKEN_SILENT_ZERO_MARK
+                    elif c = FCON_TPRIM_AS || c = FCON_TFIELD_AS || c = FCON_TSET_AS then
+                        if num <= 0 then
+                            errRowOut.[0] <- r
+                            code <- FVER_BROKEN_SILENT_ZERO_MARK
+                    elif c = FCON_TCONST || c = FCON_QCONST then
+                        if num <= 0 || num > f.Counts.[FC_CONST] then
+                            errRowOut.[0] <- r
+                            code <- FVER_BROKEN_SILENT_ZERO_MARK
+                    elif c = FCON_QCON then
+                        if num <= 0 || num > f.Counts.[FC_CTOR] then
+                            errRowOut.[0] <- r
+                            code <- FVER_BROKEN_SILENT_ZERO_MARK
+                    elif c = FCON_TLATER || c = FCON_QLATER then
+                        if num <= 0 || num > f.Counts.[FC_LATER_FORM] then
+                            errRowOut.[0] <- r
+                            code <- FVER_BROKEN_SILENT_ZERO_MARK
+            r <- r + 1
+
+        // 4. `Declared` Point 158 & Point 159 consistency
+        let declLim = formClampLim f.Counts.[FC_DECL] f.DeclShape.Length
+        let mutable di = 0
+        while di < declLim && code = FVER_OK do
+            invariant (0 <= di && di <= declLim)
+            decreases (declLim - di)
+            let sh = f.DeclShape.[di]
+            if sh <= FDECL_NONE ||
+               f.DeclNoCopy.[di] = 0 || f.DeclInPlace.[di] = 0 || f.DeclQualified.[di] = 0 ||
+               f.DeclLaid.[di] = 0 || f.DeclAligned.[di] = 0 || f.DeclEquality.[di] = 0 || f.DeclOrder.[di] = 0 ||
+               f.DeclDisposedBy.[di] = -2 || f.DeclMemStated.[di] = 0 || f.DeclInvStated.[di] = 0 then
+                errRowOut.[0] <- di
+                code <- FVER_BROKEN_SILENT_ZERO_MARK
+            elif (f.DeclLaid.[di] <> FLAID_AS_CHOSEN || f.DeclAligned.[di] <> FALIGN_NONE) && f.DeclInPlace.[di] <> FSTATED_TRUE then
+                errRowOut.[0] <- di
+                code <- FVER_BROKEN_P158_NAMED_ROW_UNSTATED
+            elif (sh = FDECL_NAME_MEASURE || sh = FDECL_NAME_AXIS || sh = FDECL_NAME_BASIS || sh = FDECL_NAME_FRAME) &&
+                 f.DeclNamedOptStated.[di] = 0 then
+                errRowOut.[0] <- di
+                code <- FVER_BROKEN_P158_NAMED_ROW_UNSTATED
+            elif f.DeclParamCnt.[di] > FORM_MAX_TVAR_LEGACY then
+                errRowOut.[0] <- di
+                code <- FVER_NOT_YET_OVER_THE_LIMIT_TYPE_PARAMS
+            else
+                let ps = f.DeclPartStart.[di]
+                let pc = f.DeclPartCnt.[di]
+                if sh = FDECL_FIELDS then
+                    if pc < 0 || ps < 0 || ps + pc > f.Counts.[FC_DECL_PART] || ps + pc > f.PartChanges.Length then
+                        errRowOut.[0] <- di
+                        code <- FVER_BROKEN_OVERFLOW
+                    else
+                        let mutable pi = 0
+                        while pi < pc && code = FVER_OK do
+                            invariant (0 <= pi && pi <= pc)
+                            decreases (pc - pi)
+                            if f.PartChanges.[ps + pi] = 0 || f.PartVolatile.[ps + pi] = 0 then
+                                errRowOut.[0] <- di
+                                code <- FVER_BROKEN_SILENT_ZERO_MARK
+                            pi <- pi + 1
+                let ms = f.DeclMemStart.[di]
+                let mc = f.DeclMemCnt.[di]
+                if code = FVER_OK then
+                    if mc < 0 || ms < 0 || ms + mc > f.Counts.[FC_DECL_MEM] || ms + mc > f.MemKind.Length then
+                        errRowOut.[0] <- di
+                        code <- FVER_BROKEN_OVERFLOW
+                    else
+                        let mutable foundDisp = false
+                        let mutable foundEq = false
+                        let mutable foundOrd = false
+                        let mutable mi = 0
+                        while mi < mc && code = FVER_OK do
+                            invariant (0 <= mi && mi <= mc)
+                            decreases (mc - mi)
+                            let mk = f.MemKind.[ms + mi]
+                            let mb = f.MemBindRow.[ms + mi]
+                            if f.MemStatic.[ms + mi] = 0 then
+                                errRowOut.[0] <- di
+                                code <- FVER_BROKEN_SILENT_ZERO_MARK
+                            elif mk = FMEM_DISPOSE then
+                                foundDisp <- true
+                                if f.DeclDisposedBy.[di] < 0 || f.DeclDisposedBy.[di] <> mb then
+                                    errRowOut.[0] <- di
+                                    code <- FVER_BROKEN_P158_DISPOSE_MISMATCH
+                            elif mk = FMEM_OP_EQUALS then
+                                foundEq <- true
+                                if f.DeclEquality.[di] = FEQORD_BY_PARTS ||
+                                   (f.DeclEquality.[di] = FEQORD_BY_OWN_SOME && f.DeclEqMember.[di] <> mb) then
+                                    errRowOut.[0] <- di
+                                    code <- FVER_BROKEN_P158_EQ_ORD_MISMATCH
+                            elif mk = FMEM_COMPARE_TO then
+                                foundOrd <- true
+                                if f.DeclOrder.[di] = FEQORD_BY_PARTS ||
+                                   (f.DeclOrder.[di] = FEQORD_BY_OWN_SOME && f.DeclOrdMember.[di] <> mb) then
+                                    errRowOut.[0] <- di
+                                    code <- FVER_BROKEN_P158_EQ_ORD_MISMATCH
+                            mi <- mi + 1
+                        if code = FVER_OK && f.DeclDisposedBy.[di] >= 0 && not foundDisp then
+                            errRowOut.[0] <- di
+                            code <- FVER_BROKEN_P158_DISPOSE_MISMATCH
+                        if code = FVER_OK && f.DeclEquality.[di] = FEQORD_BY_OWN_SOME && not foundEq then
+                            errRowOut.[0] <- di
+                            code <- FVER_BROKEN_P158_EQ_ORD_MISMATCH
+                        if code = FVER_OK && f.DeclOrder.[di] = FEQORD_BY_OWN_SOME && not foundOrd then
+                            errRowOut.[0] <- di
+                            code <- FVER_BROKEN_P158_EQ_ORD_MISMATCH
+            di <- di + 1
+
+        // 5. `Definitions` `>45` type-parameter guard (`over_the_limit`) & parameter-number disjointness (Review 126 §C.6)
+        let defLim = formClampLim f.Counts.[FC_DEF] f.DefNameRow.Length
+        let mutable dfi = 0
+        while dfi < defLim && code = FVER_OK do
+            invariant (0 <= dfi && dfi <= defLim)
+            decreases (defLim - dfi)
+            let dps = f.DefParamStart.[dfi]
+            let dpc = f.DefParamCnt.[dfi]
+            if f.DefWrittenParamsStated.[dfi] = 0 then
+                errRowOut.[0] <- dfi
+                code <- FVER_BROKEN_SILENT_ZERO_MARK
+            elif f.DefOverTheLimit.[dfi] <> 0 || dpc > FORM_MAX_TVAR_LEGACY then
+                errRowOut.[0] <- dfi
+                code <- FVER_NOT_YET_OVER_THE_LIMIT_TYPE_PARAMS
+            elif dpc > 0 then
+                if dps < 0 || dps + dpc > f.Counts.[FC_DEF_PARAM] || dps + dpc > f.DefParamNum.Length then
+                    errRowOut.[0] <- dfi
+                    code <- FVER_BROKEN_OVERFLOW
+                else
+                    let mutable pi = 0
+                    while pi < dpc && code = FVER_OK do
+                        invariant (0 <= pi && pi <= dpc)
+                        decreases (dpc - pi)
+                        let pnA = f.DefParamNum.[dps + pi]
+                        if f.DefParamSort.[dps + pi] <= 0 || pnA < 0 then
+                            errRowOut.[0] <- dfi
+                            code <- FVER_BROKEN_SILENT_ZERO_MARK
+                        else
+                            let mutable pj = pi + 1
+                            while pj < dpc && code = FVER_OK do
+                                invariant (pi + 1 <= pj && pj <= dpc)
+                                decreases (dpc - pj)
+                                if f.DefParamNum.[dps + pj] = pnA then
+                                    errRowOut.[0] <- dfi
+                                    code <- FVER_BROKEN_SILENT_ZERO_MARK
+                                pj <- pj + 1
+                        pi <- pi + 1
+            dfi <- dfi + 1
+        if code = FVER_OK && f.TargetInfo.[FT_OVER_LIMIT_CNT] > 0 then
+            code <- FVER_NOT_YET_OVER_THE_LIMIT_TYPE_PARAMS
+
+        // 6. `Outside`
+        let outLim = formClampLim f.Counts.[FC_OUTSIDE] f.OutActNum.Length
+        let mutable oi = 0
+        while oi < outLim && code = FVER_OK do
+            invariant (0 <= oi && oi <= outLim)
+            decreases (outLim - oi)
+            if f.OutActNum.[oi] < FORM_OUTSIDE_ACT_MIN || f.OutValFile.[oi] < 0 ||
+               f.OutContractKind.[oi] = FACT_NOT_SAID ||
+               f.OutGivesKind.[oi] = FTRANSFER_UNSTATED ||
+               f.OutValWrittenStated.[oi] = 0 then
+                errRowOut.[0] <- oi
+                code <- FVER_BROKEN_OUTSIDE_UNSTATED
+            else
+                let ops = f.OutOpStart.[oi]
+                let opc = f.OutOpCnt.[oi]
+                if opc < 0 || ops < 0 || ops + opc > f.Counts.[FC_OUT_OP] || ops + opc > f.OutOpTakesKind.Length then
+                    errRowOut.[0] <- oi
+                    code <- FVER_BROKEN_OVERFLOW
+                else
+                    let mutable opi = 0
+                    while opi < opc && code = FVER_OK do
+                        invariant (0 <= opi && opi <= opc)
+                        decreases (opc - opi)
+                        if f.OutOpTakesKind.[ops + opi] = FTRANSFER_UNSTATED then
+                            errRowOut.[0] <- oi
+                            code <- FVER_BROKEN_OUTSIDE_UNSTATED
+                        opi <- opi + 1
+            oi <- oi + 1
+
+        // 7. `LaterParts` (27 caller kinds all covered, zero `P_Inferred`, Point 158 both-ways `PExport` parity)
+        if code = FVER_OK then
+            let hasPart : int array = Array.zeroCreate FORM_LATER_PART_KINDS
+            let hasNothing : int array = Array.zeroCreate FORM_LATER_PART_KINDS
+            let lpLim = formClampLim f.Counts.[FC_LATER_PART] f.LpKind.Length
+            let mutable pExportCnt = 0
+            let mutable lpi = 0
+            while lpi < lpLim && code = FVER_OK do
+                invariant (0 <= lpi && lpi <= lpLim)
+                decreases (lpLim - lpi)
+                let pk = f.LpKind.[lpi]
+                if pk = FLPART_INFERRED then
+                    errRowOut.[0] <- lpi
+                    code <- FVER_BROKEN_P158_INFERRED_IN_LATER_PARTS
+                elif pk < 0 || pk >= FORM_LATER_PART_KINDS then
+                    errRowOut.[0] <- lpi
+                    code <- FVER_BROKEN_LATER_PARTS_INCOMPLETE
+                elif f.LpIsNothing.[lpi] <> 0 then
+                    hasNothing.[pk] <- hasNothing.[pk] + 1
+                else
+                    hasPart.[pk] <- hasPart.[pk] + 1
+                    if pk = FLPART_EXPORT then pExportCnt <- pExportCnt + 1
+                lpi <- lpi + 1
+            let mutable pkIdx = 0
+            while pkIdx < FORM_LATER_PART_KINDS && code = FVER_OK do
+                invariant (0 <= pkIdx && pkIdx <= FORM_LATER_PART_KINDS)
+                decreases (FORM_LATER_PART_KINDS - pkIdx)
+                if pkIdx <> FLPART_INFERRED then
+                    let hp = hasPart.[pkIdx] > 0
+                    let hn = hasNothing.[pkIdx] > 0
+                    if (not hp && not hn) || (hp && hn) || hasNothing.[pkIdx] > 1 then
+                        errRowOut.[0] <- pkIdx
+                        code <- FVER_BROKEN_LATER_PARTS_INCOMPLETE
+                pkIdx <- pkIdx + 1
+            if code = FVER_OK && exportedChainCnt <> pExportCnt then
+                errRowOut.[0] <- exportedChainCnt
+                code <- FVER_BROKEN_P158_EXPORT_MISMATCH
+
+        // 8. `FrontChecks` (Point 160: 23/23)
+        if code = FVER_OK then
+            let mask = f.FrontChecksMask.[0]
+            if (mask &&& FORM_FRONT_CHECKS_STATED_BIT) = 0 || (mask &&& FORM_FRONT_CHECKS_ALL_MASK) <> FORM_FRONT_CHECKS_ALL_MASK then
+                errRowOut.[0] <- mask
+                code <- FVER_BROKEN_FRONT_CHECKS_INCOMPLETE
+
+        // 9. `TargetInfo`
+        if code = FVER_OK then
+            let reals = f.TargetInfo.[FT_REALS]
+            let wholes = f.TargetInfo.[FT_WHOLES]
+            let storage = f.TargetInfo.[FT_STORAGE]
+            if reals <= 0 || wholes <= 0 || storage <= 0 then
+                code <- FVER_BROKEN_TARGET_UNSTATED
+            elif wholes = 1 && (f.TargetInfo.[FT_OFFERS_ELEMS] <= 0 || f.TargetInfo.[FT_OFFERS_BYTES] <= 0 || f.TargetInfo.[FT_OFFERS_LIST_ELEMS] <= 0) then
+                code <- FVER_BROKEN_TARGET_UNSTATED
+
+        // 10. Stated list marks & `BackendHostMeta`
+        if code = FVER_OK && (f.Counts.[FC_WRITTEN_STATED] = 0 || f.Counts.[FC_INLINED_STATED] = 0 || f.Counts.[FC_INFERRED_STATED] = 0) then
+            code <- FVER_BROKEN_SILENT_ZERO_MARK
+        let hmLim = formClampLim f.Counts.[FC_HOST_META] f.MetaKind.Length
+        let mutable hmi = 0
+        while hmi < hmLim && code = FVER_OK do
+            invariant (0 <= hmi && hmi <= hmLim)
+            decreases (hmLim - hmi)
+            let mk = f.MetaKind.[hmi]
+            if mk <> FMETA_FN && mk <> FMETA_REC && mk <> FMETA_OUTSIDE then
+                errRowOut.[0] <- hmi
+                code <- FVER_BROKEN_HOST_META_INVALID
+            hmi <- hmi + 1
+        code
+
+let formVerifyCodeName (c: int) : string =
+    match c with
+    | 0 -> "OK"
+    | 1 -> "Broken(EmptyOrUnfrozen)"
+    | 2 -> "Broken(TableOverflow)"
+    | 3 -> "Broken(Row0Sentinel)"
+    | 4 -> "Broken(ZeroCon)"
+    | 5 -> "Broken(Rule2ChildOrder)"
+    | 6 -> "Broken(FromBounds)"
+    | 7 -> "Broken(MissingSyntheticAnchor)"
+    | 8 -> "Broken(Point159SilentZeroMark)"
+    | 9 -> "Broken(UnitChainMonotonicity)"
+    | 10 -> "Broken(ChainRootOrUsed)"
+    | 11 -> "Broken(Point158UsedOnDo)"
+    | 12 -> "Broken(Point158ExportMismatch)"
+    | 13 -> "Broken(Point158DisposeMismatch)"
+    | 14 -> "Broken(Point158EqOrdMismatch)"
+    | 15 -> "Broken(Point158NamedRowUnstated)"
+    | 16 -> "Broken(Point158InferredInLaterParts)"
+    | 17 -> "Broken(LaterPartsIncomplete)"
+    | 18 -> "Broken(Point160FrontChecksIncomplete)"
+    | 19 -> "Broken(OutsideUnstated)"
+    | 20 -> "Broken(TargetUnstated)"
+    | 21 -> "Broken(BackendHostMetaInvalid)"
+    | 22 -> "NotYet(ParameterSorts:over_the_limit)"
+    | _ -> "Broken(Unknown)"
+
+// -------------------------------------------------------------------------
+// 8. Deterministic `--dump-form` Exporter & Round-Trip Printer
+// -------------------------------------------------------------------------
+
+let formConName (c: int) : string =
+    match c with
+    | 1 -> "TName"
+    | 2 -> "TConst"
+    | 3 -> "TFn"
+    | 4 -> "TAppAs"
+    | 5 -> "TMatch"
+    | 6 -> "TPrimAs"
+    | 7 -> "TFieldAs"
+    | 8 -> "TSeq"
+    | 9 -> "TAssign"
+    | 10 -> "TSetAs"
+    | 11 -> "TLetInAs"
+    | 12 -> "TManyInAs"
+    | 13 -> "TRecIn"
+    | 14 -> "TMutIn"
+    | 15 -> "TMakeAs"
+    | 16 -> "TCopy"
+    | 17 -> "TEmit"
+    | 18 -> "TLater"
+    | 19 -> "QWild"
+    | 20 -> "QVar"
+    | 21 -> "QConst"
+    | 22 -> "QCon"
+    | 23 -> "QAs"
+    | 24 -> "QOr"
+    | 25 -> "QAnd"
+    | 26 -> "QViewAs"
+    | 27 -> "QLater"
+    | 28 -> "Arm"
+    | 29 -> "Fun"
+    | _ -> "None"
+
+let formStatedName (m: int) : string =
+    match m with
+    | 1 -> "StatedFalse"
+    | 2 -> "StatedTrue"
+    | _ -> "Unstated"
+
+let formBoundName (b: int) : string =
+    match b with
+    | 1 -> "Here"
+    | 2 -> "InModule"
+    | 3 -> "LiteralLocal"
+    | 4 -> "LiteralExported"
+    | 5 -> "Exported"
+    | 6 -> "Used"
+    | _ -> "Unsaid"
+
+let formLaterKindName (k: int) : string =
+    match k with
+    | 1 -> "LRecValues"
+    | 2 -> "LBorrow"
+    | 3 -> "LThrough"
+    | 4 -> "LWriteThrough"
+    | 5 -> "LNarrow"
+    | 6 -> "LWhile"
+    | 7 -> "LForRange"
+    | 8 -> "LForSteps"
+    | 9 -> "LForIn"
+    | 10 -> "LArrayOf"
+    | 11 -> "LTogether"
+    | 12 -> "LBuilderUse"
+    | 13 -> "LErased"
+    | 14 -> "LPredicate"
+    | 15 -> "LKeyed"
+    | 16 -> "LOld"
+    | 17 -> "LAllRange"
+    | 18 -> "LAllIn"
+    | 19 -> "LAllSteps"
+    | 20 -> "LQuotation"
+    | 21 -> "LConvert"
+    | 22 -> "LAtomic"
+    | 23 -> "LFence"
+    | 24 -> "LArena"
+    | 25 -> "LActor"
+    | 26 -> "LReceiveSome"
+    | 27 -> "LTurnFuel"
+    | 28 -> "LContinuation"
+    | 29 -> "LReactive"
+    | 30 -> "LIncremental"
+    | 31 -> "LObservable"
+    | 32 -> "LFunctionPointer"
+    | 33 -> "LMmio"
+    | 34 -> "LReactorJoin"
+    | 35 -> "LLane"
+    | 36 -> "LDual"
+    | 37 -> "LTensor"
+    | 38 -> "LBlades"
+    | 39 -> "LFrame"
+    | 40 -> "QElements"
+    | 41 -> "QFirstRest"
+    | _ -> "LNone"
+
+let formPlaceKindName (k: int) : string =
+    match k with
+    | 1 -> "ByEntry"
+    | 2 -> "ByOperation"
+    | 3 -> "ByMember"
+    | 4 -> "ByArm"
+    | 5 -> "SyntheticAnchor"
+    | _ -> "PlaceNone"
+
+let formConstKindName (k: int) : string =
+    match k with
+    | 1 -> "CInt"
+    | 2 -> "CReal"
+    | 3 -> "CBool"
+    | 4 -> "CChar"
+    | 5 -> "CStr"
+    | 6 -> "CUnit"
+    | _ -> "CNone"
+
+let formClauseKindName (k: int) : string =
+    match k with
+    | 0 -> "C_REQUIRE"
+    | 1 -> "C_ENSURE"
+    | 2 -> "C_PROVE"
+    | 3 -> "C_INVARIANT"
+    | 4 -> "C_DECREASES"
+    | 5 -> "C_CHECK"
+    | _ -> "C_OTHER"
+
+let formBufWriteStr (buf: int array) (pos: int array) (s: string) : unit =
+    require (pos.Length >= 1)
+    let p = pos.[0]
+    let n = s.Length
+    if n > 0 then
+        if p >= 0 && p + n <= buf.Length then
+            let mutable i = 0
+            while i < n do
+                invariant (0 <= i && i <= n)
+                decreases (n - i)
+                buf.[p + i] <- int s.[i]
+                i <- i + 1
+            pos.[0] <- p + n
+        elif pos.Length >= 2 then
+            pos.[1] <- 1
+
+let formBufWriteInt (buf: int array) (pos: int array) (v: int) : unit =
+    require (pos.Length >= 1)
+    formBufWriteStr buf pos (Format.int v)
+
+let formBufWriteSlice (buf: int array) (pos: int array) (src: int array) (off: int) (len: int) : unit =
+    require (pos.Length >= 1)
+    let p = pos.[0]
+    if len > 0 && off >= 0 && off + len <= src.Length then
+        if p >= 0 && p + len <= buf.Length then
+            let mutable i = 0
+            while i < len do
+                invariant (0 <= i && i <= len)
+                decreases (len - i)
+                buf.[p + i] <- src.[off + i] &&& 255
+                i <- i + 1
+            pos.[0] <- p + len
+        elif pos.Length >= 2 then
+            pos.[1] <- 1
+
+let formCountBits23 (mask: int) : int =
+    ensure fun r -> 0 <= r && r <= FORM_FRONT_CHECKS_COUNT
+    let mutable c = 0
+    let mutable i = 0
+    while i < FORM_FRONT_CHECKS_COUNT do
+        invariant (0 <= i && i <= FORM_FRONT_CHECKS_COUNT && 0 <= c && c <= i)
+        decreases (FORM_FRONT_CHECKS_COUNT - i)
+        if ((mask >>> i) &&& 1) <> 0 then c <- c + 1
+        i <- i + 1
+    c
+
+let formCountCoveredLaterParts (f: FormSoA) : int =
+    require (f.Counts.Length = FC_COUNTS_LEN)
+    ensure fun r -> 0 <= r && r <= 27
+    let seen : bool array = Array.zeroCreate FORM_LATER_PART_KINDS
+    let lpLim = formClampLim f.Counts.[FC_LATER_PART] f.LpKind.Length
+    let mutable i = 0
+    while i < lpLim do
+        invariant (0 <= i && i <= lpLim)
+        decreases (lpLim - i)
+        let pk = f.LpKind.[i]
+        if pk >= 0 && pk < FORM_LATER_PART_KINDS && pk <> FLPART_INFERRED then
+            seen.[pk] <- true
+        i <- i + 1
+    let mutable c = 0
+    let mutable k = 0
+    while k < FORM_LATER_PART_KINDS do
+        invariant (0 <= k && k <= FORM_LATER_PART_KINDS && 0 <= c && c <= 27)
+        decreases (FORM_LATER_PART_KINDS - k)
+        if k <> FLPART_INFERRED && seen.[k] then
+            if c < 27 then c <- c + 1
+        k <- k + 1
+    c
+
+let formEmitHostMetaFlags (buf: int array) (pos: int array) (kind: int) (fl: int) : unit =
+    require (pos.Length >= 1)
+    if kind = FMETA_FN || kind = FMETA_OUTSIDE then
+        let mutable any = false
+        let emitF (flag: FnFlag) (name: string) =
+            if hasFnFlag fl flag then
+                if any then formBufWriteStr buf pos "|"
+                formBufWriteStr buf pos name
+                any <- true
+        emitF FnFlag.Eager "Eager"
+        emitF FnFlag.Erased "Erased"
+        emitF FnFlag.Extern "Extern"
+        emitF FnFlag.GenericTmpl "GenericTmpl"
+        emitF FnFlag.GradeZero "GradeZero"
+        emitF FnFlag.JsAsync "JsAsync"
+        emitF FnFlag.JsBridge "JsBridge"
+        emitF FnFlag.JsExportDefault "JsExportDefault"
+        emitF FnFlag.JsExtern "JsExtern"
+        emitF FnFlag.JsHostClass "JsHostClass"
+        emitF FnFlag.JsTier0 "JsTier0"
+        emitF FnFlag.Lambda "Lambda"
+        emitF FnFlag.Unreachable "Unreachable"
+        if not any then formBufWriteStr buf pos "None"
+    else
+        let mutable any = false
+        let emitR (flag: RecFlag) (name: string) =
+            if (fl &&& (int flag)) <> 0 then
+                if any then formBufWriteStr buf pos "|"
+                formBufWriteStr buf pos name
+                any <- true
+        emitR RecFlag.Anon "Anon"
+        emitR RecFlag.HasMutFld "HasMutFld"
+        emitR RecFlag.NoCopy "NoCopy"
+        emitR RecFlag.Struct "Struct"
+        if not any then formBufWriteStr buf pos "None"
+
+let rec formPrintNodeInline (f: FormSoA) (row: int) (buf: int array) (pos: int array) (budget: int) : unit =
+    require (f.Counts.Length = FC_COUNTS_LEN && pos.Length >= 1 && budget >= 0)
+    decreases budget
+    if budget <= 0 || row < 1 || row >= f.Counts.[FC_FORM] || row >= f.Con.Length then
+        formBufWriteStr buf pos "_"
+    else
+        let c = f.Con.[row]
+        let fl = f.Flags.[row]
+        let num = f.Num.[row]
+        let first = f.First.[row]
+        let cnt = f.Count.[row]
+        if c = FCON_TNAME then
+            formBufWriteStr buf pos "v"
+            formBufWriteInt buf pos num
+        elif c = FCON_TCONST || c = FCON_QCONST then
+            let ci = num - 1
+            if ci >= 0 && ci < f.Counts.[FC_CONST] && ci < f.ConstKind.Length then
+                let ck = f.ConstKind.[ci]
+                if ck = FCONST_INT then formBufWriteInt buf pos f.ConstVal0.[ci]
+                elif ck = FCONST_REAL then
+                    formBufWriteStr buf pos "real("
+                    formBufWriteInt buf pos f.ConstVal0.[ci]
+                    formBufWriteStr buf pos ")"
+                elif ck = FCONST_BOOL then
+                    formBufWriteStr buf pos (if f.ConstVal0.[ci] <> 0 then "true" else "false")
+                elif ck = FCONST_UNIT then formBufWriteStr buf pos "()"
+                elif ck = FCONST_CHAR then
+                    formBufWriteStr buf pos "char("
+                    formBufWriteInt buf pos f.ConstVal0.[ci]
+                    formBufWriteStr buf pos ")"
+                else formBufWriteStr buf pos "\"str\""
+            else formBufWriteStr buf pos "const?"
+        elif c = FCON_QWILD then
+            formBufWriteStr buf pos "_"
+        elif c = FCON_QVAR then
+            formBufWriteStr buf pos "v"
+            formBufWriteInt buf pos (if num > 0 then num else row)
+        elif c = FCON_TCOPY && cnt >= 1 && first < f.KidNode.Length then
+            formBufWriteStr buf pos "{ "
+            formPrintNodeInline f f.KidNode.[first] buf pos (budget - 1)
+            formBufWriteStr buf pos " }"
+        elif c = FCON_TFIELD_AS && cnt >= 1 && first < f.KidNode.Length then
+            formPrintNodeInline f f.KidNode.[first] buf pos (budget - 1)
+            formBufWriteStr buf pos ".f"
+            formBufWriteInt buf pos (num - 1)
+        elif c = FCON_TPRIM_AS then
+            formBufWriteStr buf pos "prim#"
+            formBufWriteInt buf pos (num - 1)
+            formBufWriteStr buf pos "("
+            let kLim = if cnt > 0 then cnt else 0
+            let mutable ki = 0
+            while ki < kLim && first >= 0 && first + ki < f.KidNode.Length do
+                invariant (0 <= ki && ki <= kLim)
+                decreases (kLim - ki)
+                if ki > 0 then formBufWriteStr buf pos ", "
+                formPrintNodeInline f f.KidNode.[first + ki] buf pos (budget - 1)
+                ki <- ki + 1
+            formBufWriteStr buf pos ")"
+        elif c = FCON_TFN && cnt >= 2 && first + 1 < f.KidNode.Length then
+            formBufWriteStr buf pos "(fun "
+            formPrintNodeInline f f.KidNode.[first] buf pos (budget - 1)
+            formBufWriteStr buf pos " -> "
+            formPrintNodeInline f f.KidNode.[first + 1] buf pos (budget - 1)
+            formBufWriteStr buf pos ")"
+        elif c = FCON_TLET_IN_AS && cnt >= 2 && first + 1 < f.KidNode.Length then
+            formBufWriteStr buf pos "let "
+            if formFlagsStated fl = FSTATED_TRUE then formBufWriteStr buf pos "eager "
+            formPrintNodeInline f f.KidNode.[first] buf pos (budget - 1)
+            formBufWriteStr buf pos " = "
+            formPrintNodeInline f f.KidNode.[first + 1] buf pos (budget - 1)
+        elif c = FCON_TREC_IN then
+            formBufWriteStr buf pos "let rec["
+            formBufWriteStr buf pos (formBoundName (formFlagsBound fl))
+            formBufWriteStr buf pos "]("
+            formBufWriteInt buf pos cnt
+            formBufWriteStr buf pos ")"
+        elif c = FCON_TLATER || c = FCON_QLATER then
+            let li = num - 1
+            let lName = if li >= 0 && li < f.Counts.[FC_LATER_FORM] && li < f.LfKind.Length then formLaterKindName f.LfKind.[li] else "LNone"
+            formBufWriteStr buf pos lName
+            formBufWriteStr buf pos "("
+            formBufWriteInt buf pos cnt
+            formBufWriteStr buf pos ")"
+        else
+            formBufWriteStr buf pos (formConName c)
+            formBufWriteStr buf pos "#"
+            formBufWriteInt buf pos row
+
+/// @spec-rule: rule.saturation.identity@0239, rule.saturation.revision@0239
+let formDumpToBuffer (f: FormSoA) (src: int array) (outBuf: int array) : int =
+    require (f.Counts.Length = FC_COUNTS_LEN && f.TargetInfo.Length = FT_TARGET_LEN && f.FrontChecksMask.Length = 1 && f.FreezeDigest.Length = FREEZE_DIGEST_WORDS)
+    ensure fun r -> r = -1 || (0 <= r && r <= outBuf.Length)
+    let pos : int array = Array.zeroCreate 2
+    let formCnt = f.Counts.[FC_FORM]
+    let unitCnt = f.Counts.[FC_UNIT]
+    let fcBits = formCountBits23 f.FrontChecksMask.[0]
+    let lpCovered = formCountCoveredLaterParts f
+    let fDig : int array = Array.zeroCreate FREEZE_DIGEST_WORDS
+    formComputeFreezeDigest f fDig
+    formBufWriteStr outBuf pos "FORM-DUMP v1\n"
+    formBufWriteStr outBuf pos "Summary: rows="; formBufWriteInt outBuf pos formCnt
+    formBufWriteStr outBuf pos " kids="; formBufWriteInt outBuf pos f.Counts.[FC_KID]
+    formBufWriteStr outBuf pos " chain="; formBufWriteInt outBuf pos f.Counts.[FC_CHAIN]
+    formBufWriteStr outBuf pos " units="; formBufWriteInt outBuf pos unitCnt
+    formBufWriteStr outBuf pos " types="; formBufWriteInt outBuf pos f.Counts.[FC_TYPE]
+    formBufWriteStr outBuf pos " consts="; formBufWriteInt outBuf pos f.Counts.[FC_CONST]
+    formBufWriteStr outBuf pos " ctors="; formBufWriteInt outBuf pos f.Counts.[FC_CTOR]
+    formBufWriteStr outBuf pos " decls="; formBufWriteInt outBuf pos f.Counts.[FC_DECL]
+    formBufWriteStr outBuf pos " defs="; formBufWriteInt outBuf pos f.Counts.[FC_DEF]
+    formBufWriteStr outBuf pos " places="; formBufWriteInt outBuf pos f.Counts.[FC_PLACE]
+    formBufWriteStr outBuf pos " written="; formBufWriteInt outBuf pos f.Counts.[FC_WRITTEN]
+    formBufWriteStr outBuf pos " outside="; formBufWriteInt outBuf pos f.Counts.[FC_OUTSIDE]
+    formBufWriteStr outBuf pos " laterForms="; formBufWriteInt outBuf pos f.Counts.[FC_LATER_FORM]
+    formBufWriteStr outBuf pos " writtenConsts="; formBufWriteInt outBuf pos f.Counts.[FC_WRITTEN_CONST]
+    formBufWriteStr outBuf pos " hostMeta="; formBufWriteInt outBuf pos f.Counts.[FC_HOST_META]
+    formBufWriteStr outBuf pos " sha="; formBufWriteStr outBuf pos (phgFreezeDigestHex fDig)
+    formBufWriteStr outBuf pos "\n"
+    formBufWriteStr outBuf pos "FrontChecks: "; formBufWriteInt outBuf pos fcBits; formBufWriteStr outBuf pos "/23\n"
+    formBufWriteStr outBuf pos "LaterParts: "; formBufWriteInt outBuf pos lpCovered; formBufWriteStr outBuf pos "/27 (rows="; formBufWriteInt outBuf pos f.Counts.[FC_LATER_PART]; formBufWriteStr outBuf pos ")\n"
+
+    let uLim = formClampLim unitCnt f.UnitStartRow.Length
+    let mutable u = 0
+    while u < uLim do
+        invariant (0 <= u && u <= uLim)
+        decreases (uLim - u)
+        let us = f.UnitStartRow.[u]
+        let ue = f.UnitEndRow.[u]
+        let uDig : int array = Array.zeroCreate FREEZE_DIGEST_WORDS
+        uDig.[0] <- f.UnitDigest0.[u]
+        uDig.[1] <- f.UnitDigest1.[u]
+        uDig.[2] <- f.UnitDigest2.[u]
+        uDig.[3] <- f.UnitDigest3.[u]
+        formBufWriteStr outBuf pos "[UNIT "; formBufWriteInt outBuf pos u; formBufWriteStr outBuf pos "] rows=["; formBufWriteInt outBuf pos us; formBufWriteStr outBuf pos ".."; formBufWriteInt outBuf pos ue; formBufWriteStr outBuf pos ") sha="; formBufWriteStr outBuf pos (phgFreezeDigestHex uDig); formBufWriteStr outBuf pos "\n"
+        let rStart = if us < 1 then 1 else us
+        let rEnd = formClampLim ue f.Con.Length
+        let mutable r = rStart
+        while r < rEnd do
+            invariant (rStart <= r)
+            decreases (if rEnd > r then rEnd - r else 0)
+            let c = f.Con.[r]
+            let fl = f.Flags.[r]
+            let num = f.Num.[r]
+            let first = f.First.[r]
+            let cnt = f.Count.[r]
+            formBufWriteStr outBuf pos "  r"; formBufWriteInt outBuf pos r
+            formBufWriteStr outBuf pos ": "; formBufWriteStr outBuf pos (formConName c)
+            formBufWriteStr outBuf pos " ty="; formBufWriteInt outBuf pos f.Ty.[r]
+            formBufWriteStr outBuf pos " num="; formBufWriteInt outBuf pos num
+            formBufWriteStr outBuf pos " from="; formBufWriteInt outBuf pos f.From.[r]
+            if c = FCON_TLET_IN_AS || c = FCON_TMANY_IN_AS then
+                formBufWriteStr outBuf pos " now="; formBufWriteStr outBuf pos (formStatedName (formFlagsStated fl))
+                formBufWriteStr outBuf pos " bound="; formBufWriteStr outBuf pos (formBoundName (formFlagsBound fl))
+            elif c = FCON_TREC_IN || c = FCON_TMUT_IN then
+                formBufWriteStr outBuf pos " bound="; formBufWriteStr outBuf pos (formBoundName (formFlagsBound fl))
+            elif c = FCON_QVIEW_AS then
+                formBufWriteStr outBuf pos " partial="; formBufWriteStr outBuf pos (formStatedName (formFlagsStated fl))
+            elif c = FCON_TMAKE_AS then
+                let ci = num - 1
+                if ci >= 0 && ci < f.Counts.[FC_CTOR] && ci < f.CtorTypeId.Length then
+                    if f.CtorKind.[ci] = FCTOR_CASE && f.CtorTypeId.[ci] = FORM_CLAUSE_TYPE_ID then
+                        formBufWriteStr outBuf pos " clause="; formBufWriteStr outBuf pos (formClauseKindName f.CtorCaseIdx.[ci])
+            elif c = FCON_TFIELD_AS then
+                if cnt >= 1 && first >= 0 && first < f.KidNode.Length then
+                    let k0 = f.KidNode.[first]
+                    if k0 >= 1 && k0 < f.Con.Length && f.Con.[k0] = FCON_TNAME && f.From.[k0] = -1 then
+                        formBufWriteStr outBuf pos " [copy-read]"
+            elif c = FCON_TLATER || c = FCON_QLATER then
+                let li = num - 1
+                if li >= 0 && li < f.Counts.[FC_LATER_FORM] && li < f.LfKind.Length then
+                    formBufWriteStr outBuf pos " later="; formBufWriteStr outBuf pos (formLaterKindName f.LfKind.[li])
+            elif c = FCON_TCONST || c = FCON_QCONST then
+                let ci = num - 1
+                if ci >= 0 && ci < f.Counts.[FC_CONST] && ci < f.ConstKind.Length then
+                    formBufWriteStr outBuf pos " "; formBufWriteStr outBuf pos (formConstKindName f.ConstKind.[ci])
+                    if f.ConstKind.[ci] = FCONST_REAL then
+                        formBufWriteStr outBuf pos "(bits="; formBufWriteInt outBuf pos f.ConstVal0.[ci]; formBufWriteStr outBuf pos ")"
+                    elif f.ConstKind.[ci] = FCONST_INT then
+                        formBufWriteStr outBuf pos "("; formBufWriteInt outBuf pos f.ConstVal0.[ci]; formBufWriteStr outBuf pos ")"
+            if cnt > 0 then
+                formBufWriteStr outBuf pos " kids=["
+                let mutable ki = 0
+                while ki < cnt && first + ki < f.KidNode.Length do
+                    invariant (0 <= ki && ki <= cnt)
+                    decreases (cnt - ki)
+                    if ki > 0 then formBufWriteStr outBuf pos ","
+                    formBufWriteInt outBuf pos f.KidNode.[first + ki]
+                    if f.KidAt.[first + ki] <> 0 then
+                        formBufWriteStr outBuf pos "@"
+                        formBufWriteInt outBuf pos f.KidAt.[first + ki]
+                    ki <- ki + 1
+                formBufWriteStr outBuf pos "]"
+            formBufWriteStr outBuf pos "\n"
+            r <- r + 1
+        let cs = f.UnitChainStart.[u]
+        let cc = f.UnitChainCnt.[u]
+        if cc >= 0 && cs >= 0 && cs + cc <= f.Counts.[FC_CHAIN] && cs + cc <= f.ChainNode.Length then
+            let mutable chi = 0
+            while chi < cc do
+                invariant (0 <= chi && chi <= cc)
+                decreases (cc - chi)
+                let idx = cs + chi
+                let cn = f.ChainNode.[idx]
+                formBufWriteStr outBuf pos "  chain#"; formBufWriteInt outBuf pos idx
+                formBufWriteStr outBuf pos " node=r"; formBufWriteInt outBuf pos cn
+                formBufWriteStr outBuf pos " now="; formBufWriteStr outBuf pos (formStatedName f.ChainWrittenNow.[idx])
+                formBufWriteStr outBuf pos " print=`"
+                formPrintNodeInline f cn outBuf pos 12
+                formBufWriteStr outBuf pos "`\n"
+                chi <- chi + 1
+        formBufWriteStr outBuf pos "[/UNIT "; formBufWriteInt outBuf pos u; formBufWriteStr outBuf pos "]\n"
+        u <- u + 1
+
+    formBufWriteStr outBuf pos "Places:\n"
+    let pLim = formClampLim f.Counts.[FC_PLACE] f.PlaceKind.Length
+    let mutable pi = 0
+    while pi < pLim do
+        invariant (0 <= pi && pi <= pLim)
+        decreases (pLim - pi)
+        formBufWriteStr outBuf pos "  p"; formBufWriteInt outBuf pos pi
+        formBufWriteStr outBuf pos ": "; formBufWriteStr outBuf pos (formPlaceKindName f.PlaceKind.[pi])
+        formBufWriteStr outBuf pos " row=r"; formBufWriteInt outBuf pos f.PlaceFormRow.[pi]
+        formBufWriteStr outBuf pos " target="; formBufWriteInt outBuf pos f.PlaceTarget.[pi]
+        formBufWriteStr outBuf pos " aux="; formBufWriteInt outBuf pos f.PlaceAux.[pi]
+        formBufWriteStr outBuf pos "\n"
+        pi <- pi + 1
+
+    formBufWriteStr outBuf pos "WrittenConstants:\n"
+    let wcLim = formClampLim f.Counts.[FC_WRITTEN_CONST] f.WcFormRow.Length
+    let mutable wci = 0
+    while wci < wcLim do
+        invariant (0 <= wci && wci <= wcLim)
+        decreases (wcLim - wci)
+        formBufWriteStr outBuf pos "  wc"; formBufWriteInt outBuf pos wci
+        formBufWriteStr outBuf pos ": row=r"; formBufWriteInt outBuf pos f.WcFormRow.[wci]
+        formBufWriteStr outBuf pos " expr=r"; formBufWriteInt outBuf pos f.WcExprRoot.[wci]
+        formBufWriteStr outBuf pos " real="; formBufWriteInt outBuf pos f.WcIsReal.[wci]
+        formBufWriteStr outBuf pos "\n"
+        wci <- wci + 1
+
+    formBufWriteStr outBuf pos "BackendHostMeta:\n"
+    let hmLim = formClampLim f.Counts.[FC_HOST_META] f.MetaKind.Length
+    let mutable hmi = 0
+    while hmi < hmLim do
+        invariant (0 <= hmi && hmi <= hmLim)
+        decreases (hmLim - hmi)
+        let mk = f.MetaKind.[hmi]
+        formBufWriteStr outBuf pos "  hm"; formBufWriteInt outBuf pos hmi
+        formBufWriteStr outBuf pos ": kind="; formBufWriteInt outBuf pos mk
+        formBufWriteStr outBuf pos " sym="; formBufWriteInt outBuf pos f.MetaSymId.[hmi]
+        formBufWriteStr outBuf pos " row=r"; formBufWriteInt outBuf pos f.MetaFormRow.[hmi]
+        if f.MetaHostNameLen.[hmi] > 0 then
+            formBufWriteStr outBuf pos " name="
+            formBufWriteSlice outBuf pos src f.MetaHostNameOff.[hmi] f.MetaHostNameLen.[hmi]
+        formBufWriteStr outBuf pos " flags="
+        formEmitHostMetaFlags outBuf pos mk f.MetaFlags.[hmi]
+        formBufWriteStr outBuf pos "\n"
+        hmi <- hmi + 1
+
+    formBufWriteStr outBuf pos "Types:\n"
+    let tyLim = formClampLim f.Counts.[FC_TYPE] f.TyKind.Length
+    let mutable tyi = 0
+    while tyi < tyLim do
+        invariant (0 <= tyi && tyi <= tyLim)
+        decreases (tyLim - tyi)
+        formBufWriteStr outBuf pos "  t"; formBufWriteInt outBuf pos tyi
+        formBufWriteStr outBuf pos ": k="; formBufWriteInt outBuf pos f.TyKind.[tyi]
+        formBufWriteStr outBuf pos " data="; formBufWriteInt outBuf pos f.TyDataId.[tyi]
+        formBufWriteStr outBuf pos " args="; formBufWriteInt outBuf pos f.TyArgStart.[tyi]
+        formBufWriteStr outBuf pos "+"; formBufWriteInt outBuf pos f.TyArgCnt.[tyi]
+        formBufWriteStr outBuf pos "\n"
+        tyi <- tyi + 1
+
+    formBufWriteStr outBuf pos "Constructors:\n"
+    let ctLim = formClampLim f.Counts.[FC_CTOR] f.CtorKind.Length
+    let mutable cti = 0
+    while cti < ctLim do
+        invariant (0 <= cti && cti <= ctLim)
+        decreases (ctLim - cti)
+        formBufWriteStr outBuf pos "  ct"; formBufWriteInt outBuf pos cti
+        formBufWriteStr outBuf pos ": k="; formBufWriteInt outBuf pos f.CtorKind.[cti]
+        formBufWriteStr outBuf pos " tid="; formBufWriteInt outBuf pos f.CtorTypeId.[cti]
+        formBufWriteStr outBuf pos " case="; formBufWriteInt outBuf pos f.CtorCaseIdx.[cti]
+        formBufWriteStr outBuf pos "\n"
+        cti <- cti + 1
+
+    formBufWriteStr outBuf pos "Declared:\n"
+    let dcLim = formClampLim f.Counts.[FC_DECL] f.DeclShape.Length
+    let mutable dci = 0
+    while dci < dcLim do
+        invariant (0 <= dci && dci <= dcLim)
+        decreases (dcLim - dci)
+        formBufWriteStr outBuf pos "  d"; formBufWriteInt outBuf pos dci
+        formBufWriteStr outBuf pos ": sh="; formBufWriteInt outBuf pos f.DeclShape.[dci]
+        formBufWriteStr outBuf pos " off="; formBufWriteInt outBuf pos f.DeclNameOff.[dci]
+        formBufWriteStr outBuf pos " len="; formBufWriteInt outBuf pos f.DeclNameLen.[dci]
+        formBufWriteStr outBuf pos " parts="; formBufWriteInt outBuf pos f.DeclPartStart.[dci]
+        formBufWriteStr outBuf pos "+"; formBufWriteInt outBuf pos f.DeclPartCnt.[dci]
+        formBufWriteStr outBuf pos " src="; formBufWriteInt outBuf pos f.DeclSourceId.[dci]
+        formBufWriteStr outBuf pos " fl="; formBufWriteInt outBuf pos f.DeclNoCopy.[dci]
+        formBufWriteStr outBuf pos ","; formBufWriteInt outBuf pos f.DeclInPlace.[dci]
+        formBufWriteStr outBuf pos ","; formBufWriteInt outBuf pos f.DeclQualified.[dci]
+        formBufWriteStr outBuf pos ","; formBufWriteInt outBuf pos f.DeclEquality.[dci]
+        formBufWriteStr outBuf pos ","; formBufWriteInt outBuf pos f.DeclOrder.[dci]
+        formBufWriteStr outBuf pos " laid="; formBufWriteInt outBuf pos f.DeclLaid.[dci]
+        formBufWriteStr outBuf pos " align="; formBufWriteInt outBuf pos f.DeclAligned.[dci]
+        formBufWriteStr outBuf pos "\n"
+        dci <- dci + 1
+
+    formBufWriteStr outBuf pos "DeclParts:\n"
+    let dpLim = formClampLim f.Counts.[FC_DECL_PART] f.PartChanges.Length
+    let mutable dpi = 0
+    while dpi < dpLim do
+        invariant (0 <= dpi && dpi <= dpLim)
+        decreases (dpLim - dpi)
+        formBufWriteStr outBuf pos "  dp"; formBufWriteInt outBuf pos dpi
+        formBufWriteStr outBuf pos ": ch="; formBufWriteInt outBuf pos f.PartChanges.[dpi]
+        formBufWriteStr outBuf pos " v="; formBufWriteInt outBuf pos f.PartVolatile.[dpi]
+        formBufWriteStr outBuf pos " ty="; formBufWriteInt outBuf pos f.PartTy.[dpi]
+        formBufWriteStr outBuf pos "\n"
+        dpi <- dpi + 1
+
+    formBufWriteStr outBuf pos "TyArgs:\n"
+    let taLim = formClampLim f.Counts.[FC_TY_ARG] f.TyArgs.Length
+    let mutable tai = 0
+    while tai < taLim do
+        invariant (0 <= tai && tai <= taLim)
+        decreases (taLim - tai)
+        formBufWriteStr outBuf pos "  ta"; formBufWriteInt outBuf pos tai
+        formBufWriteStr outBuf pos "="; formBufWriteInt outBuf pos f.TyArgs.[tai]
+        formBufWriteStr outBuf pos "\n"
+        tai <- tai + 1
+
+    formBufWriteStr outBuf pos "Constants:\n"
+    let coLim = formClampLim f.Counts.[FC_CONST] f.ConstKind.Length
+    let mutable coi = 0
+    while coi < coLim do
+        invariant (0 <= coi && coi <= coLim)
+        decreases (coLim - coi)
+        formBufWriteStr outBuf pos "  c"; formBufWriteInt outBuf pos coi
+        formBufWriteStr outBuf pos ": k="; formBufWriteInt outBuf pos f.ConstKind.[coi]
+        formBufWriteStr outBuf pos " v0="; formBufWriteInt outBuf pos f.ConstVal0.[coi]
+        formBufWriteStr outBuf pos " v1="; formBufWriteInt outBuf pos f.ConstVal1.[coi]
+        formBufWriteStr outBuf pos " ty="; formBufWriteInt outBuf pos f.ConstTy.[coi]
+        formBufWriteStr outBuf pos "\n"
+        coi <- coi + 1
+
+    formBufWriteStr outBuf pos "Definitions:\n"
+    let dfLim = formClampLim f.Counts.[FC_DEF] f.DefNameRow.Length
+    let mutable dfi = 0
+    while dfi < dfLim do
+        invariant (0 <= dfi && dfi <= dfLim)
+        decreases (dfLim - dfi)
+        formBufWriteStr outBuf pos "  df"; formBufWriteInt outBuf pos dfi
+        formBufWriteStr outBuf pos ": nr="; formBufWriteInt outBuf pos f.DefNameRow.[dfi]
+        formBufWriteStr outBuf pos " ty="; formBufWriteInt outBuf pos f.DefTypeRow.[dfi]
+        formBufWriteStr outBuf pos " root="; formBufWriteInt outBuf pos f.DefTextRoot.[dfi]
+        formBufWriteStr outBuf pos "\n"
+        dfi <- dfi + 1
+
+    formBufWriteStr outBuf pos "Outside:\n"
+    let ouLim = formClampLim f.Counts.[FC_OUTSIDE] f.OutActNum.Length
+    let mutable oui = 0
+    while oui < ouLim do
+        invariant (0 <= oui && oui <= ouLim)
+        decreases (ouLim - oui)
+        formBufWriteStr outBuf pos "  o"; formBufWriteInt outBuf pos oui
+        formBufWriteStr outBuf pos ": act="; formBufWriteInt outBuf pos f.OutActNum.[oui]
+        formBufWriteStr outBuf pos " ans="; formBufWriteInt outBuf pos f.OutAnswerTy.[oui]
+        formBufWriteStr outBuf pos " ops="; formBufWriteInt outBuf pos f.OutOpStart.[oui]
+        formBufWriteStr outBuf pos "+"; formBufWriteInt outBuf pos f.OutOpCnt.[oui]
+        formBufWriteStr outBuf pos "\n"
+        oui <- oui + 1
+
+    formBufWriteStr outBuf pos "LaterForms:\n"
+    let lfLim = formClampLim f.Counts.[FC_LATER_FORM] f.LfKind.Length
+    let mutable lfi = 0
+    while lfi < lfLim do
+        invariant (0 <= lfi && lfi <= lfLim)
+        decreases (lfLim - lfi)
+        formBufWriteStr outBuf pos "  lf"; formBufWriteInt outBuf pos lfi
+        formBufWriteStr outBuf pos ": k="; formBufWriteInt outBuf pos f.LfKind.[lfi]
+        formBufWriteStr outBuf pos " s="; formBufWriteInt outBuf pos f.LfSubKind.[lfi]
+        formBufWriteStr outBuf pos " a0="; formBufWriteInt outBuf pos f.LfAux0.[lfi]
+        formBufWriteStr outBuf pos " a1="; formBufWriteInt outBuf pos f.LfAux1.[lfi]
+        formBufWriteStr outBuf pos "\n"
+        lfi <- lfi + 1
+
+    if pos.[1] <> 0 then -1
+    else
+        let written = pos.[0]
+        if written < 0 then 0 elif written <= outBuf.Length then written else -1

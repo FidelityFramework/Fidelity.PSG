@@ -121,7 +121,7 @@ let phgCommitIndexBound (ast: AstSoA) (hdr: int array) (obs: PhgObsSoA) (journal
     if valid && site >= 0 && site < ast.Kind.Length && index >= 0 && index < ast.Kind.Length &&
        (ast.Kind.[site] = NodeKind.Index || ast.Kind.[site] = NodeKind.AssignIdx) &&
        ast.F2.[site].Idx = index && row >= 0 && row < obs.Site.Length && obs.Aux.[row].Idx = index &&
-       obs.Status.[row] = ObligationStatus.Pending && not ast.BoundsConflict.[site] &&
+       obs.Status.[row] = ObligationStatus.Pending && (site >= ast.Work.[0].BoundsConflict.Length || not ast.Work.[0].BoundsConflict.[site]) &&
        phgUniqueObligation hdr obs (site + 1) ObligationKind.ArrBounds = row then
         phgSetObligationStatus hdr obs row (site + 1) ObligationKind.ArrBounds ObligationStatus.Static
         phgRecord journal rule site index extent bound
