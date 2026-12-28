@@ -405,16 +405,30 @@ let isUnboxedStructCandidateRec (sym: SymStore) (ri: int) : bool =
         not (isSoaRec sym ri) &&
         sym.Core.Rec.FldCnt.[ri] >= 1
 
-/// True iff record `ri` is an immutable single-field `: struct` record whose sole field is a 1-word scalar value
-/// (represented unboxed as a single `i64` word, zero heap/box allocation).
+/// Recursive helper: true iff record `ri` is an immutable single-field `: struct` record whose sole field
+/// resolves (through at most 16 nested single-field unboxed `: struct` wrappers) to a 1-word scalar value.
 /// @spec-rule: rule.type.representation-fixed@0023, rule.ntu.coeffects-preserved@0232
-let isSingleScalarWordStructRec (sym: SymStore) (ri: int) : bool =
-    if not (isUnboxedStructCandidateRec sym ri) then false
+let rec isSingleScalarWordStructRecDepth (sym: SymStore) (ri: int) (depth: int) : bool =
+    require (0 <= depth && depth <= 16)
+    decreases (16 - depth)
+    if depth >= 16 || ri < 0 || ri >= sym.Core.Rec.FldCnt.Length || ri >= sym.Core.Rec.FldStart.Length then false
+    elif not (isUnboxedStructCandidateRec sym ri) then false
     elif sym.Core.Rec.FldCnt.[ri] <> 1 then false
     else
         let fStart = sym.Core.Rec.FldStart.[ri]
         if fStart < 0 || fStart >= SYM_REC_FLD_CAP then false
-        else isUnboxedBaseScalarWordTy sym (symEffRecFldTy sym fStart)
+        else
+            let fTy = phgRepTy sym (symEffRecFldTy sym fStart)
+            if isUnboxedBaseScalarWordTy sym fTy then true
+            elif fTy >= (int TypeRange.RecBase) && fTy < (int TypeRange.DuBase) then
+                isSingleScalarWordStructRecDepth sym (fTy - (int TypeRange.RecBase)) (depth + 1)
+            else false
+
+/// True iff record `ri` is an immutable single-field `: struct` record whose sole field is a 1-word scalar value
+/// (including nested or generic single-word `: struct` wrappers; represented unboxed as a single `i64` word, zero heap/box allocation).
+/// @spec-rule: rule.type.representation-fixed@0023, rule.ntu.coeffects-preserved@0232
+let isSingleScalarWordStructRec (sym: SymStore) (ri: int) : bool =
+    isSingleScalarWordStructRecDepth sym ri 0
 
 let isSingleScalarWordStructTy (sym: SymStore) (t: int) : bool =
     let r = phgRepTy sym t
@@ -487,7 +501,9 @@ let rec unboxedWordCountRec (sym: SymStore) (t: int) (depth: int) : int =
                             else ok <- false
                         else ok <- false
                         fi <- fi + 1
-                    if ok && tot >= 1 then tot else 0
+                    // Invariant: any 1-word struct is already handled by `isUnboxedScalarWordTy`;
+                    // requiring `tot >= 2` guarantees `unboxedWordCount = 1 <=> isSingleScalarWordStructRec` at every depth.
+                    if ok && tot >= 2 then tot else 0
                 else 0
         elif r >= (int TypeRange.ResBase) && r < (int TypeRange.FnBase) then
             let ri = r - (int TypeRange.ResBase)
@@ -649,6 +665,47 @@ let containerStrideBytes (sym: SymStore) (ty: int) : int =
     elif b = 16 then 2
     elif b = 32 then 4
     else 8
+
+/// True iff `ty` is represented as `memref<?xi64>` in Alex (heap-allocated or stack-promoted `i64`-slot buffer).
+/// Single source of truth shared between PHG no-heap verification and Alex MLIR emission.
+/// @spec-rule: rule.type.representation-fixed@0023, rule.ntu.coeffects-preserved@0232
+let phgIsI64MemRefTy (sym: SymStore) (ty: int) : bool =
+    let rty = phgRepTy sym ty
+    if isTagOnlyDuTy sym rty || isAnyViewTy rty || isBitPackedTy sym rty || isBoundedSingleIntStructTy sym rty || isSingleScalarWordStructTy sym rty || isUnboxedValueStructTy sym rty || isNicheOptCHandleTy sym rty || isUnboxedScalarDuTy sym rty || isUnboxedResTy sym rty || isUnboxedOptTy sym rty then false
+    elif rty >= (int TypeRange.ArrBase) && rty <= (int TypeRangeMax.ArrMax) then containerStorageBits sym rty = 64
+    else rty = (int PrimType.IntArr) || rty = (int PrimType.StrArr) || isBuiltinListTy rty || rty = (int PrimType.Arena) || (rty >= (int TypeRange.RecBase) && rty < (int TypeRange.TvarBase))
+
+/// True iff packing a value of type `et` into an `i64` container/capture/record slot (`emitPackToI64` / `emitZeroBoxedI64`)
+/// requires a heap boxing allocation or `@__phg_box_*` runtime call.
+/// @spec-rule: rule.memory.no-dynamic-on-heap-free@0222, rule.region.target-reachability@0167
+let phgIsBoxedElemRepTy (sym: SymStore) (et: int) : bool =
+    let rty = phgRepTy sym et
+    isAnyViewTy rty || rty = (int PrimType.Str) || isAnyArrTyPhg rty || phgIsI64MemRefTy sym rty || unboxedVecWidth sym rty > 0
+
+/// True iff elements of contiguous array/view `arrTy` are stored as boxed `i64` handles requiring `emitPackToI64` / `emitZeroBoxedI64`.
+/// @spec-rule: rule.memory.no-dynamic-on-heap-free@0222, rule.region.target-reachability@0167
+let phgIsBoxedContainerElem (sym: SymStore) (arrTy: int) : bool =
+    if arrTy = (int PrimType.StrArr) then true
+    elif (isGenericArrTy arrTy || isAnyViewTy arrTy) && containerStorageBits sym arrTy = 64 then
+        phgIsBoxedElemRepTy sym (contiguousElemTy sym arrTy)
+    else false
+
+/// True iff record `ri` has at least one field whose packing into an `i64` record slot requires heap boxing.
+let phgRecHasBoxedField (sym: SymStore) (ri: int) : bool =
+    if ri < 0 || ri >= sym.Core.Rec.FldCnt.Length || ri >= sym.Core.Rec.FldStart.Length then false
+    else
+        let fStart = sym.Core.Rec.FldStart.[ri]
+        let fCnt = sym.Core.Rec.FldCnt.[ri]
+        if fStart < 0 || fCnt <= 0 || fStart + fCnt > SYM_REC_FLD_CAP then false
+        else
+            let mutable hit = false
+            let mutable fi = 0
+            while fi < fCnt && not hit do
+                invariant (0 <= fi && fi <= fCnt)
+                decreases (fCnt - fi)
+                if phgIsBoxedElemRepTy sym (symEffRecFldTy sym (fStart + fi)) then hit <- true
+                fi <- fi + 1
+            hit
 
 /// Read arbitrary-arity tuple element type `idx` (`0..3` inline in `SymTupSoA`, `>= 4` from `SYM_CS_MONO_ARG_BASE` via `ExOff`).
 let phgTupElemTy (sym: SymStore) (tupId: int) (idx: int) : int =
