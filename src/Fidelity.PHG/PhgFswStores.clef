@@ -1,0 +1,1119 @@
+module Fidelity.PHG.PhgFswStores
+
+open Fidelity.PHG.PhgTypes
+open Fidelity.PHG.PhgForm
+open Fidelity.PHG.PhgCertEmitted
+
+// =========================================================================
+// Gate 3 (Spec 5 Stage B & C): Pure-Clef Narrow Split Pre/Post-Mono Linear
+// Stores (`FormPreMonoSoA`, `MonoSummarySoA`, `DemandHoudiniSoA`)
+//
+// Governing Specifications:
+// - `docs/plans/spec-5-fsw3b-clef-soa-implementation.md` (Stage B & C)
+// - `Kernel-Algorithm.md` (Stages 1-3, Maranget exhaustiveness, VersionCheck.form_ok)
+// - `PHG001-PHG003`: 100% pure Clef, narrow ByteTag/Flags16/NodeIndex arrays,
+//   strictly pure storage (zero runtime VM handles or FFI imports).
+// =========================================================================
+
+// -------------------------------------------------------------------------
+// 1. Pre-Monomorphization Store (`FormPreMonoSoA`)
+//    Forward scan (`r = 1 .. n-1`): `KernelGuard` N! flags, Maranget
+//      O(arms * cols) match exhaustiveness, CSR call-graph counts.
+//    Reverse scan (`r = n-1 .. 1`, `reverse_postorder_scope_exact`):
+//      `DomParent` and `OwnerFn` with zero recursion.
+//    Iterative Tarjan SCC: bottom-up call-graph SCCs (`0 .. sccCnt - 1`).
+// -------------------------------------------------------------------------
+
+// 11 `KernelGuard` `N!` guard bits + Stage 1b `NotYet` flags (packed in `Flags16`).
+let literal NGUARD_NO_COPY = 1
+let literal NGUARD_CONVERT = 2
+let literal NGUARD_KEYED = 4
+let literal NGUARD_OWN_EQ = 8
+let literal NGUARD_OWN_ORD = 16
+let literal NGUARD_ROUNDING = 32
+let literal NGUARD_POWER_MEAS = 64
+let literal NGUARD_YIELD = 128
+let literal NGUARD_ERASED_PRED = 256
+let literal NGUARD_OLD = 512
+let literal NGUARD_SIGNATURE = 1024
+let literal NGUARD_LATER_FORM = 2048
+let literal NGUARD_EXPORTED = 4096
+let literal NGUARD_USED = 8192
+let literal NGUARD_NO_HEAP = 16384
+let literal NGUARD_REAL_ARITH = 32768
+
+// Match exhaustiveness classifications (`MatchExhaustive: ByteTag`).
+let literal FMATCH_NA = 0
+let literal FMATCH_COMPLETE = 1
+let literal FMATCH_INCOMPLETE = 2
+let literal FMATCH_ACTIVE_PAT = 3
+
+// `FormPreMonoSoA.Counts` slots.
+let literal FPM_NODE_CNT = 0
+let literal FPM_FN_CNT = 1
+let literal FPM_EDGE_CNT = 2
+let literal FPM_SCC_CNT = 3
+let literal FPM_NBANG_CNT = 4
+let literal FPM_INCOMPLETE_MATCH_CNT = 5
+let literal FPM_REC_SCC_CNT = 6
+let literal FPM_OVERFLOW = 7
+let literal FPM_LEN = 8
+
+type FormPreMonoSoA =
+    { GuardFlags: Flags16 array
+      MatchExhaustive: ByteTag array
+      DomParent: NodeIndex array
+      OwnerFn: NodeIndex array
+      FormToFnNode: NodeIndex array
+      FnNodeToForm: NodeIndex array
+      CallRowOff: NodeIndex array
+      CallColDst: NodeIndex array
+      SccId: NodeIndex array
+      SccOrder: NodeIndex array
+      SccOff: NodeIndex array
+      SccIsRec: ByteTag array
+      Counts: int array }
+    invariant (
+        MatchExhaustive.Length = GuardFlags.Length &&
+        DomParent.Length = GuardFlags.Length &&
+        OwnerFn.Length = GuardFlags.Length &&
+        FormToFnNode.Length = GuardFlags.Length &&
+        Counts.Length = FPM_LEN)
+
+let formPreMonoIsDeclNBang (f: FormSoA) (declIdx: int) : int =
+    let dc = f.Decl
+    if f.Counts.Length < FC_COUNTS_LEN || declIdx < 0 || declIdx >= f.Counts.[FC_DECL] || declIdx >= dc.Shape.Length then 0
+    else
+        let mutable fl = 0
+        if dc.NoCopy.[declIdx].Val = FSTATED_TRUE then fl <- fl ||| NGUARD_NO_COPY
+        if dc.Equality.[declIdx].Val = FEQORD_BY_OWN_NONE || dc.Equality.[declIdx].Val = FEQORD_BY_OWN_SOME then
+            fl <- fl ||| NGUARD_OWN_EQ
+        if dc.Order.[declIdx].Val = FEQORD_BY_OWN_NONE || dc.Order.[declIdx].Val = FEQORD_BY_OWN_SOME then
+            fl <- fl ||| NGUARD_OWN_ORD
+        fl
+
+let formPreMonoNodeGuardFlags (f: FormSoA) (r: int) : int =
+    let cr = f.Core
+    let lf = f.LaterForm
+    if f.Counts.Length < FC_COUNTS_LEN || r < 1 || r >= f.Counts.[FC_FORM] || r >= cr.Con.Length then 0
+    else
+        let con = cr.Con.[r].Val
+        let bnd = formFlagsBound cr.Flags.[r].Val
+        let mutable fl = 0
+        if bnd = FBOUND_EXPORTED || bnd = FBOUND_LITERAL_EXPORTED then
+            fl <- fl ||| NGUARD_EXPORTED
+        elif bnd = FBOUND_USED then
+            fl <- fl ||| NGUARD_USED
+        if con = FCON_TLATER || con = FCON_QLATER then
+            fl <- fl ||| NGUARD_LATER_FORM
+            let li = cr.Num.[r].Idx - 1
+            if li >= 0 && li < f.Counts.[FC_LATER_FORM] && li < lf.Kind.Length then
+                let lk = lf.Kind.[li].Val
+                if lk = FLATER_CONVERT then fl <- fl ||| NGUARD_CONVERT
+                elif lk = FLATER_KEYED then fl <- fl ||| NGUARD_KEYED
+                elif lk = FLATER_ERASED || lk = FLATER_PREDICATE then fl <- fl ||| NGUARD_ERASED_PRED
+                elif lk = FLATER_OLD then fl <- fl ||| NGUARD_OLD
+                elif lk = FLATER_ARRAY_OF || lk = FLATER_FOR_IN then fl <- fl ||| NGUARD_YIELD
+        elif con = FCON_TPRIM_AS then
+            let op = cr.Num.[r].Idx - 1
+            if op = 172 || op = 173 then fl <- fl ||| NGUARD_ROUNDING
+            elif op = 168 || op = 169 then fl <- fl ||| NGUARD_POWER_MEAS
+            elif op = 120 || op = 150 || op = 151 || op = 152 || op = 153 || op = 154 then
+                fl <- fl ||| NGUARD_REAL_ARITH
+        fl
+
+/// Look up total number of constructors/cases for a union or supplied sum type `typeId`.
+/// Returns `> 0` for closed sum types (`0=list` -> 2, `1=option` -> 2, `2=result` -> 2, declared `FDECL_CASES` -> `PartCnt`),
+/// or `0` for non-sum/open types.
+let formPreMonoSumCaseCount (f: FormSoA) (typeId: int) : int =
+    ensure fun r -> r >= 0
+    if typeId = 0 || typeId = 1 || typeId = 2 then 2
+    else
+        let dc = f.Decl
+        let dLim = formClampLim f.Counts.[FC_DECL] dc.Shape.Length
+        let di = if typeId >= 100 then typeId - 100 else -1
+        if di >= 0 && di < dLim && dc.Shape.[di].Val = FDECL_CASES then
+            let pc = dc.PartCnt.[di].Idx
+            if pc > 0 then pc else 0
+        else
+            // Also check `SourceId` match when `Form.Constructors` stores raw `tyRow` or `Decl` index
+            let tt = f.TypeTbl
+            if typeId >= 0 && typeId < f.Counts.[FC_TYPE] && typeId < tt.Kind.Length && tt.Kind.[typeId].Val = FTY_DATA then
+                let did = tt.DataId.[typeId].Idx
+                if did = 0 || did = 1 || did = 2 then 2
+                elif did >= 100 && did - 100 < dLim && dc.Shape.[did - 100].Val = FDECL_CASES then
+                    let pc = dc.PartCnt.[did - 100].Idx
+                    if pc > 0 then pc else 0
+                else 0
+            else 0
+
+/// True iff pattern row `patRow` matches every value of its type (irrefutable catch-all).
+let rec formPreMonoPatTotal (f: FormSoA) (patRow: int) (depth: int) : bool =
+    require (depth >= 0)
+    decreases depth
+    let cr = f.Core
+    let kd = f.Kid
+    let co = f.ConstTbl
+    let ct = f.CtorTbl
+    if depth <= 0 || patRow < 1 || patRow >= f.Counts.[FC_FORM] || patRow >= cr.Con.Length then false
+    else
+        let c = cr.Con.[patRow].Val
+        if c = FCON_QWILD || c = FCON_QVAR then true
+        elif c = FCON_QCONST then
+            let ci = cr.Num.[patRow].Idx - 1
+            ci >= 0 && ci < f.Counts.[FC_CONST] && ci < co.Kind.Length && co.Kind.[ci].Val = FCONST_UNIT
+        elif c = FCON_QAS then
+            let fs = cr.First.[patRow].Idx
+            cr.Count.[patRow].Idx >= 1 && fs >= 0 && fs < kd.Node.Length &&
+            formPreMonoPatTotal f kd.Node.[fs].Idx (depth - 1)
+        elif c = FCON_QOR then
+            let fs = cr.First.[patRow].Idx
+            cr.Count.[patRow].Idx >= 2 && fs >= 0 && fs + 1 < kd.Node.Length &&
+            (formPreMonoPatTotal f kd.Node.[fs].Idx (depth - 1) || formPreMonoPatTotal f kd.Node.[fs + 1].Idx (depth - 1))
+        elif c = FCON_QAND then
+            let fs = cr.First.[patRow].Idx
+            cr.Count.[patRow].Idx >= 2 && fs >= 0 && fs + 1 < kd.Node.Length &&
+            formPreMonoPatTotal f kd.Node.[fs].Idx (depth - 1) && formPreMonoPatTotal f kd.Node.[fs + 1].Idx (depth - 1)
+        elif c = FCON_QVIEW_AS then
+            let isPartial = formFlagsStated cr.Flags.[patRow].Val = FSTATED_TRUE
+            let fs = cr.First.[patRow].Idx
+            not isPartial && cr.Count.[patRow].Idx >= 2 && fs >= 0 && fs + 1 < kd.Node.Length &&
+            formPreMonoPatTotal f kd.Node.[fs + 1].Idx (depth - 1)
+        elif c = FCON_QCON then
+            let cti = cr.Num.[patRow].Idx - 1
+            if cti < 0 || cti >= f.Counts.[FC_CTOR] || cti >= ct.Kind.Length then false
+            else
+                let ck = ct.Kind.[cti].Val
+                if ck = FCTOR_TUPLE || ck = FCTOR_RECORD || (ck = FCTOR_CASE && formPreMonoSumCaseCount f ct.TypeId.[cti].Idx = 1) then
+                    let fs = cr.First.[patRow].Idx
+                    let cnt = cr.Count.[patRow].Idx
+                    if cnt < 0 || (cnt > 0 && (fs < 0 || fs + cnt > kd.Node.Length)) then false
+                    else
+                        let mutable allT = true
+                        let mutable ki = 0
+                        while ki < cnt && allT do
+                            invariant (0 <= ki && ki <= cnt)
+                            decreases (cnt - ki)
+                            if not (formPreMonoPatTotal f kd.Node.[fs + ki].Idx (depth - 1)) then allT <- false
+                            ki <- ki + 1
+                        allT
+                else false
+        else false
+
+/// Collect bool coverage bits (bit 0 = false, bit 1 = true) from pattern `patRow` (splitting `QOR`).
+let rec formPreMonoBoolCovMask (f: FormSoA) (patRow: int) (depth: int) : int =
+    require (depth >= 0)
+    ensure fun r -> 0 <= r && r <= 3
+    decreases depth
+    let cr = f.Core
+    let kd = f.Kid
+    let co = f.ConstTbl
+    if depth <= 0 || patRow < 1 || patRow >= f.Counts.[FC_FORM] || patRow >= cr.Con.Length then 0
+    else
+        let d4 = if depth > 4 then 4 else depth
+        if formPreMonoPatTotal f patRow d4 then 3
+        else
+            let c = cr.Con.[patRow].Val
+            if c = FCON_QCONST then
+                let ci = cr.Num.[patRow].Idx - 1
+                if ci >= 0 && ci < f.Counts.[FC_CONST] && ci < co.Kind.Length && co.Kind.[ci].Val = FCONST_BOOL then
+                    if co.Val0.[ci] <> 0 then 2 else 1
+                else 0
+            elif c = FCON_QAS then
+                let fs = cr.First.[patRow].Idx
+                if cr.Count.[patRow].Idx >= 1 && fs >= 0 && fs < kd.Node.Length then
+                    formPreMonoBoolCovMask f kd.Node.[fs].Idx (depth - 1)
+                else 0
+            elif c = FCON_QOR then
+                let fs = cr.First.[patRow].Idx
+                if cr.Count.[patRow].Idx >= 2 && fs >= 0 && fs + 1 < kd.Node.Length then
+                    ((formPreMonoBoolCovMask f kd.Node.[fs].Idx (depth - 1)) |||
+                     (formPreMonoBoolCovMask f kd.Node.[fs + 1].Idx (depth - 1))) &&& 3
+                else 0
+            else 0
+
+/// Find the closed sum type ID (and total case count) from a pattern tree (peeking through `QOr`/`QAs`).
+let rec formPreMonoFindSumType (f: FormSoA) (patRow: int) (depth: int) : int =
+    require (depth >= 0)
+    decreases depth
+    let cr = f.Core
+    let kd = f.Kid
+    let ct = f.CtorTbl
+    let formLim = if f.Counts.Length >= FC_COUNTS_LEN then formClampLim f.Counts.[FC_FORM] cr.Con.Length else 0
+    let ctorLim = if f.Counts.Length >= FC_COUNTS_LEN then f.Counts.[FC_CTOR] else 0
+    if depth <= 0 || patRow < 1 || patRow >= formLim then -1
+    else
+        let pc = cr.Con.[patRow].Val
+        if pc = FCON_QCON then
+            let cti = cr.Num.[patRow].Idx - 1
+            if cti >= 0 && cti < ctorLim && cti < ct.Kind.Length && ct.Kind.[cti].Val = FCTOR_CASE then
+                ct.TypeId.[cti].Idx
+            else -1
+        elif pc = FCON_QAS then
+            let fs = cr.First.[patRow].Idx
+            if cr.Count.[patRow].Idx >= 1 && fs >= 0 && fs < kd.Node.Length then
+                formPreMonoFindSumType f kd.Node.[fs].Idx (depth - 1)
+            else -1
+        elif pc = FCON_QOR then
+            let fs = cr.First.[patRow].Idx
+            if cr.Count.[patRow].Idx >= 2 && fs >= 0 && fs + 1 < kd.Node.Length then
+                let t0 = formPreMonoFindSumType f kd.Node.[fs].Idx (depth - 1)
+                if t0 >= 0 then t0 else formPreMonoFindSumType f kd.Node.[fs + 1].Idx (depth - 1)
+            else -1
+        else -1
+
+/// Mark sum constructor coverage in `covMask.[0 .. caseTot - 1]` (bit 0..1 = bool sub-arg coverage, bit 2 = full case covered)
+/// recursing cleanly through `FCON_QOR` and `FCON_QAS`, supporting arbitrary `caseTot` (>62 cases!) and nested 1-arg bool constructors.
+let rec formPreMonoMarkSumPat (f: FormSoA) (patRow: int) (sumTypeId: int) (covMask: ByteTag array) (caseTot: int) (depth: int) : unit =
+    require (depth >= 0 && caseTot >= 0 && caseTot <= covMask.Length)
+    decreases depth
+    let cr = f.Core
+    let kd = f.Kid
+    let ct = f.CtorTbl
+    let formLim = if f.Counts.Length >= FC_COUNTS_LEN then formClampLim f.Counts.[FC_FORM] cr.Con.Length else 0
+    let ctorLim = if f.Counts.Length >= FC_COUNTS_LEN then f.Counts.[FC_CTOR] else 0
+    if depth <= 0 || patRow < 1 || patRow >= formLim || caseTot <= 0 then ()
+    else
+        let pc = cr.Con.[patRow].Val
+        if pc = FCON_QAS then
+            let fs = cr.First.[patRow].Idx
+            if cr.Count.[patRow].Idx >= 1 && fs >= 0 && fs < kd.Node.Length then
+                formPreMonoMarkSumPat f kd.Node.[fs].Idx sumTypeId covMask caseTot (depth - 1)
+        elif pc = FCON_QOR then
+            let fs = cr.First.[patRow].Idx
+            if cr.Count.[patRow].Idx >= 2 && fs >= 0 && fs + 1 < kd.Node.Length then
+                formPreMonoMarkSumPat f kd.Node.[fs].Idx sumTypeId covMask caseTot (depth - 1)
+                formPreMonoMarkSumPat f kd.Node.[fs + 1].Idx sumTypeId covMask caseTot (depth - 1)
+        elif pc = FCON_QCON then
+            let cti = cr.Num.[patRow].Idx - 1
+            if cti >= 0 && cti < ctorLim && cti < ct.Kind.Length &&
+               ct.Kind.[cti].Val = FCTOR_CASE && ct.TypeId.[cti].Idx = sumTypeId then
+                let cidx = ct.CaseIdx.[cti].Idx
+                if cidx >= 0 && cidx < caseTot then
+                    let pf = cr.First.[patRow].Idx
+                    let pcnt = cr.Count.[patRow].Idx
+                    let mutable subAllTotal = pcnt >= 0 && (pcnt = 0 || (pf >= 0 && pf + pcnt <= kd.Node.Length))
+                    if subAllTotal && pcnt > 0 then
+                        let mutable si = 0
+                        while si < pcnt && subAllTotal do
+                            invariant (0 <= si && si <= pcnt)
+                            decreases (pcnt - si)
+                            if not (formPreMonoPatTotal f kd.Node.[pf + si].Idx 6) then subAllTotal <- false
+                            si <- si + 1
+                    if subAllTotal then
+                        covMask.[cidx] <- byteTag 7
+                    elif pcnt = 1 && pf >= 0 && pf < kd.Node.Length then
+                        let bm = formPreMonoBoolCovMask f kd.Node.[pf].Idx 6
+                        let merged = (covMask.[cidx].Val ||| bm) &&& 7
+                        covMask.[cidx] <- byteTag (if (merged &&& 3) = 3 then 7 else merged)
+
+/// Maranget O(arms * cols) match exhaustiveness checker over frozen `FormSoA` (`FCON_TMATCH`).
+/// Supports catch-all, bool, 2-col bool tuples, `QOr`/`QAs`, nested 1-arg bool constructors (`Some true | Some false | None`),
+/// and arbitrarily large closed sum types (`> 62` cases via `ByteTag array`).
+/// Returns `FMATCH_COMPLETE`, `FMATCH_INCOMPLETE`, or `FMATCH_ACTIVE_PAT`.
+let formPreMonoCheckMatchMaranget (f: FormSoA) (matchRow: int) : int =
+    ensure fun r -> r >= FMATCH_NA && r <= FMATCH_ACTIVE_PAT
+    let cr = f.Core
+    let kd = f.Kid
+    let ct = f.CtorTbl
+    let formLim = if f.Counts.Length >= FC_COUNTS_LEN then formClampLim f.Counts.[FC_FORM] cr.Con.Length else 0
+    let ctorLim = if f.Counts.Length >= FC_COUNTS_LEN then f.Counts.[FC_CTOR] else 0
+    if matchRow < 1 || matchRow >= formLim || cr.Con.[matchRow].Val <> FCON_TMATCH then FMATCH_NA
+    else
+        let mFirst = cr.First.[matchRow].Idx
+        let mCnt = cr.Count.[matchRow].Idx
+        if mCnt < 2 || mFirst < 0 || mFirst + mCnt > kd.Node.Length then FMATCH_INCOMPLETE
+        else
+            let armCnt = mCnt - 1
+            let mutable hasCatchAll = false
+            let mutable hasActivePat = false
+            let mutable boolMask = 0
+            let mutable sumTypeId = -1
+            let mutable sumCaseTotal = 0
+            let mutable tupBoolCol0False = 0
+            let mutable tupBoolCol0True = 0
+            // Pass 1: discover catch-all, bool, 2-col bool tuple, active pattern, or closed sum type
+            let mutable ai = 0
+            while ai < armCnt && not hasCatchAll do
+                invariant (0 <= ai && ai <= armCnt)
+                decreases (armCnt - ai)
+                let armRow = kd.Node.[mFirst + 1 + ai].Idx
+                if armRow >= 1 && armRow < formLim && cr.Con.[armRow].Val = FCON_ARM && cr.Count.[armRow].Idx >= 3 then
+                    let af = cr.First.[armRow].Idx
+                    if af >= 0 && af + 2 < kd.Node.Length then
+                        let patRow = kd.Node.[af].Idx
+                        let guardRow = kd.Node.[af + 1].Idx
+                        if guardRow = -1 && patRow >= 1 && patRow < formLim then
+                            let pc = cr.Con.[patRow].Val
+                            if formPreMonoPatTotal f patRow 8 then
+                                hasCatchAll <- true
+                            elif pc = FCON_QLATER || pc = FCON_QVIEW_AS then
+                                hasActivePat <- true
+                            else
+                                let bm = formPreMonoBoolCovMask f patRow 8
+                                boolMask <- boolMask ||| bm
+                                if sumTypeId < 0 then
+                                    let tid = formPreMonoFindSumType f patRow 6
+                                    if tid >= 0 then
+                                        sumTypeId <- tid
+                                        sumCaseTotal <- formPreMonoSumCaseCount f tid
+                                if pc = FCON_QCON && cr.Count.[patRow].Idx = 2 then
+                                    let cti = cr.Num.[patRow].Idx - 1
+                                    if cti >= 0 && cti < ctorLim && cti < ct.Kind.Length && ct.Kind.[cti].Val = FCTOR_TUPLE then
+                                        let pf = cr.First.[patRow].Idx
+                                        if pf >= 0 && pf + 1 < kd.Node.Length then
+                                            let m0 = formPreMonoBoolCovMask f kd.Node.[pf].Idx 6
+                                            let m1 = formPreMonoBoolCovMask f kd.Node.[pf + 1].Idx 6
+                                            if (m0 &&& 1) <> 0 then tupBoolCol0False <- tupBoolCol0False ||| m1
+                                            if (m0 &&& 2) <> 0 then tupBoolCol0True <- tupBoolCol0True ||| m1
+                ai <- ai + 1
+            if hasCatchAll || boolMask = 3 || (tupBoolCol0False = 3 && tupBoolCol0True = 3) then
+                FMATCH_COMPLETE
+            elif sumTypeId >= 0 && sumCaseTotal > 0 && sumCaseTotal <= 65536 then
+                let covMask : ByteTag array = Array.zeroCreate sumCaseTotal
+                ai <- 0
+                while ai < armCnt do
+                    invariant (0 <= ai && ai <= armCnt)
+                    decreases (armCnt - ai)
+                    let armRow = kd.Node.[mFirst + 1 + ai].Idx
+                    if armRow >= 1 && armRow < formLim && cr.Con.[armRow].Val = FCON_ARM && cr.Count.[armRow].Idx >= 3 then
+                        let af = cr.First.[armRow].Idx
+                        if af >= 0 && af + 2 < kd.Node.Length then
+                            let patRow = kd.Node.[af].Idx
+                            let guardRow = kd.Node.[af + 1].Idx
+                            if guardRow = -1 && patRow >= 1 && patRow < formLim then
+                                formPreMonoMarkSumPat f patRow sumTypeId covMask sumCaseTotal 8
+                    ai <- ai + 1
+                let mutable allCases = true
+                let mutable ci = 0
+                while ci < sumCaseTotal && allCases do
+                    invariant (0 <= ci && ci <= sumCaseTotal)
+                    decreases (sumCaseTotal - ci)
+                    if covMask.[ci].Val < 4 then allCases <- false
+                    ci <- ci + 1
+                if allCases then FMATCH_COMPLETE
+                elif hasActivePat then FMATCH_ACTIVE_PAT
+                else FMATCH_INCOMPLETE
+            elif hasActivePat then FMATCH_ACTIVE_PAT
+            else FMATCH_INCOMPLETE
+
+/// Iterative $O(V + E)$ Tarjan SCC algorithm over CSR call graph `(rowOff, colDst)`.
+/// Zero recursion! Produces bottom-up SCC IDs (`0 .. sccCnt - 1`) in `sccIdOut`,
+/// grouped node order in `sccOrderOut`, CSR SCC slices in `sccOffOut`, and
+/// `sccIsRecOut.[sid] = 1` iff SCC has `size > 1` or a self-edge.
+/// Returns `sccCnt`.
+let formPreMonoComputeTarjanScc
+    (fnCnt: int) (rowOff: NodeIndex array) (colDst: NodeIndex array)
+    (sccIdOut: NodeIndex array) (sccOrderOut: NodeIndex array)
+    (sccOffOut: NodeIndex array) (sccIsRecOut: ByteTag array) : int =
+    require (
+        0 <= fnCnt && fnCnt <= 4194304 &&
+        rowOff.Length >= fnCnt + 1 &&
+        colDst.Length <= 33554432 &&
+        sccIdOut.Length >= fnCnt &&
+        sccOrderOut.Length >= fnCnt &&
+        sccOffOut.Length >= fnCnt + 1 &&
+        sccIsRecOut.Length >= fnCnt)
+    ensure fun r -> 0 <= r && r <= fnCnt
+    if fnCnt = 0 then
+        sccOffOut.[0] <- nodeIndex 0
+        0
+    else
+        let disc : int array = Array.create fnCnt (-1)
+        let low : int array = Array.create fnCnt 0
+        let onStk : ByteTag array = Array.zeroCreate fnCnt
+        let tarjanStk : int array = Array.zeroCreate fnCnt
+        let dfsNode : int array = Array.zeroCreate fnCnt
+        let dfsEdge : int array = Array.zeroCreate fnCnt
+        let edgeLim = colDst.Length
+        let mutable nextDisc = 0
+        let mutable tTop = 0
+        let mutable sccCnt = 0
+        let mutable orderPos = 0
+        sccOffOut.[0] <- nodeIndex 0
+        let mutable root = 0
+        while root < fnCnt do
+            invariant (0 <= root && root <= fnCnt && 0 <= sccCnt && sccCnt <= fnCnt && 0 <= orderPos && orderPos <= fnCnt && 0 <= tTop && tTop <= fnCnt)
+            decreases (fnCnt - root)
+            if disc.[root] < 0 then
+                let mutable dTop = 0
+                disc.[root] <- nextDisc
+                low.[root] <- nextDisc
+                nextDisc <- nextDisc + 1
+                if tTop < fnCnt then
+                    tarjanStk.[tTop] <- root
+                    tTop <- tTop + 1
+                    onStk.[root] <- byteTag 1
+                dfsNode.[0] <- root
+                dfsEdge.[0] <- rowOff.[root].Idx
+                dTop <- 1
+                let maxSteps = fnCnt * 2 + edgeLim + 4
+                let mutable steps = 0
+                while dTop > 0 && steps < maxSteps do
+                    invariant (0 <= dTop && dTop <= fnCnt && 0 <= steps && steps <= maxSteps && 0 <= sccCnt && sccCnt <= fnCnt && 0 <= orderPos && orderPos <= fnCnt && 0 <= tTop && tTop <= fnCnt)
+                    decreases (maxSteps - steps)
+                    steps <- steps + 1
+                    let u = dfsNode.[dTop - 1]
+                    let eIdx = dfsEdge.[dTop - 1]
+                    let eEnd = if u >= 0 && u < fnCnt then rowOff.[u + 1].Idx else 0
+                    if eIdx >= 0 && eIdx < eEnd && eIdx < edgeLim then
+                        dfsEdge.[dTop - 1] <- eIdx + 1
+                        let v = colDst.[eIdx].Idx
+                        if v >= 0 && v < fnCnt then
+                            if disc.[v] < 0 then
+                                disc.[v] <- nextDisc
+                                low.[v] <- nextDisc
+                                nextDisc <- nextDisc + 1
+                                if tTop < fnCnt then
+                                    tarjanStk.[tTop] <- v
+                                    tTop <- tTop + 1
+                                    onStk.[v] <- byteTag 1
+                                if dTop < fnCnt then
+                                    dfsNode.[dTop] <- v
+                                    dfsEdge.[dTop] <- rowOff.[v].Idx
+                                    dTop <- dTop + 1
+                            elif onStk.[v].Val <> 0 then
+                                if u >= 0 && u < fnCnt && disc.[v] < low.[u] then low.[u] <- disc.[v]
+                    else
+                        dTop <- dTop - 1
+                        if dTop > 0 then
+                            let par = dfsNode.[dTop - 1]
+                            if par >= 0 && par < fnCnt && u >= 0 && u < fnCnt && low.[u] < low.[par] then
+                                low.[par] <- low.[u]
+                        if u >= 0 && u < fnCnt && low.[u] = disc.[u] && sccCnt < fnCnt then
+                            let sid = sccCnt
+                            let startOrd = orderPos
+                            let mutable popped = false
+                            let mutable popLim = tTop
+                            while not popped && tTop > 0 && popLim > 0 do
+                                invariant (0 <= tTop && tTop <= fnCnt && 0 <= popLim && 0 <= orderPos && orderPos <= fnCnt)
+                                decreases popLim
+                                popLim <- popLim - 1
+                                tTop <- tTop - 1
+                                let w = tarjanStk.[tTop]
+                                if w >= 0 && w < fnCnt then
+                                    onStk.[w] <- byteTag 0
+                                    sccIdOut.[w] <- nodeIndex sid
+                                    if orderPos < fnCnt then
+                                        sccOrderOut.[orderPos] <- nodeIndex w
+                                        orderPos <- orderPos + 1
+                                if w = u then popped <- true
+                            let sz = orderPos - startOrd
+                            let mutable isRec = sz > 1
+                            if not isRec && sz = 1 && startOrd < fnCnt then
+                                let sole = sccOrderOut.[startOrd].Idx
+                                if sole >= 0 && sole < fnCnt then
+                                    let se0 = rowOff.[sole].Idx
+                                    let se1 = rowOff.[sole + 1].Idx
+                                    let seLim = if se1 <= edgeLim then se1 else edgeLim
+                                    if se0 >= 0 && se0 < seLim then
+                                        let mutable sei = se0
+                                        while sei < seLim && not isRec do
+                                            invariant (se0 <= sei && sei <= seLim)
+                                            decreases (seLim - sei)
+                                            if colDst.[sei].Idx = sole then isRec <- true
+                                            sei <- sei + 1
+                            sccIsRecOut.[sid] <- byteTag (if isRec then 1 else 0)
+                            sccCnt <- sccCnt + 1
+                            sccOffOut.[sccCnt] <- nodeIndex orderPos
+            root <- root + 1
+        sccCnt
+
+/// Spec 5 Stage B: Split Pre-Monomorphization Linear Scans over frozen `FormSoA`.
+///   1. Forward scan (`r = 1 .. n-1`): `KernelGuard` N! flags, Maranget exhaustiveness, function node assignment.
+///   2. Reverse scan (`r = n-1 .. 1`, `reverse_postorder_scope_exact`): `DomParent` & `OwnerFn` (zero recursion!).
+///   3. CSR call-graph exact prefix sum (`csr_prefix_sum_exact`) + fill.
+///   4. Iterative Tarjan SCC (`O(V + E)` bottom-up topological order).
+let formPreMonoCompute (f: FormSoA) : FormPreMonoSoA =
+    require (f.Counts.Length = FC_COUNTS_LEN && f.TargetInfo.Length = FT_TARGET_LEN)
+    ensure fun r -> r.Counts.Length = FPM_LEN
+    let cr = f.Core
+    let kd = f.Kid
+    let fCntRaw = formClampLim f.Counts.[FC_FORM] cr.Con.Length
+    let n = if fCntRaw < 1 then 1 else fCntRaw
+    let guardFlags : Flags16 array = Array.zeroCreate n
+    let matchExh : ByteTag array = Array.zeroCreate n
+    let domParent : NodeIndex array = Array.create n (nodeIndex (-1))
+    let ownerFn : NodeIndex array = Array.create n (nodeIndex (-1))
+    let formToFn : NodeIndex array = Array.create n (nodeIndex (-1))
+    let counts : int array = Array.zeroCreate FPM_LEN
+    counts.[FPM_NODE_CNT] <- if n > 1 then n - 1 else 0
+
+    // Target-level `Has_no_heap` guard bit (`FT_STORAGE = 2` -> `Has_no_heap`)
+    let noHeapBit = if f.TargetInfo.[FT_STORAGE] = 2 then NGUARD_NO_HEAP else 0
+    // Declaration-level `N!` guards (`NoCopy`, `OwnEquality`, `OwnOrder`)
+    let mutable declGuardSum = 0
+    let dcLim = formClampLim f.Counts.[FC_DECL] f.Decl.Shape.Length
+    let mutable di = 0
+    while di < dcLim do
+        invariant (0 <= di && di <= dcLim)
+        decreases (dcLim - di)
+        declGuardSum <- declGuardSum ||| formPreMonoIsDeclNBang f di
+        di <- di + 1
+    // LaterPart-level `PSignature` guard
+    let lpLim = formClampLim f.Counts.[FC_LATER_PART] f.LaterPart.Kind.Length
+    let mutable lpi = 0
+    while lpi < lpLim do
+        invariant (0 <= lpi && lpi <= lpLim)
+        decreases (lpLim - lpi)
+        if f.LaterPart.Kind.[lpi].Val = FLPART_SIGNATURE && f.LaterPart.IsNothing.[lpi].Val = 0 then
+            declGuardSum <- declGuardSum ||| NGUARD_SIGNATURE
+        lpi <- lpi + 1
+    if n > 0 then
+        guardFlags.[0] <- flags16 ((declGuardSum ||| noHeapBit) &&& 65535)
+
+    // Pass 1a: Forward scan (`r = 1 .. n - 1`) — `KernelGuard` N!, Maranget exhaustiveness
+    let mutable nbangCnt = if (declGuardSum ||| noHeapBit) <> 0 then 1 else 0
+    let mutable incMatchCnt = 0
+    let mutable r = 1
+    while r < n do
+        invariant (1 <= r && r <= n)
+        decreases (n - r)
+        let gf = formPreMonoNodeGuardFlags f r
+        guardFlags.[r] <- flags16 (gf &&& 65535)
+        if gf <> 0 then nbangCnt <- nbangCnt + 1
+        let c = cr.Con.[r].Val
+        if c = FCON_TMATCH then
+            let mv = formPreMonoCheckMatchMaranget f r
+            matchExh.[r] <- byteTag mv
+            if mv = FMATCH_INCOMPLETE then incMatchCnt <- incMatchCnt + 1
+        r <- r + 1
+
+    // Pass 1b: Reverse scan (`r = n - 1 .. 1`, `reverse_postorder_scope_exact`) — `DomParent`
+    // Rule 2 (`child < parent`) guarantees every parent is processed strictly before all its children!
+    r <- n - 1
+    while r >= 1 do
+        invariant (0 <= r && r < n)
+        decreases r
+        let fs = cr.First.[r].Idx
+        let kc = cr.Count.[r].Idx
+        if kc > 0 && fs >= 0 && fs + kc <= kd.Node.Length then
+            let mutable ki = 0
+            while ki < kc do
+                invariant (0 <= ki && ki <= kc)
+                decreases (kc - ki)
+                let kn = kd.Node.[fs + ki].Idx
+                if kn >= 1 && kn < r then
+                    domParent.[kn] <- nodeIndex r
+                ki <- ki + 1
+        r <- r - 1
+
+    // Pass 2a: Forward scan (`r = 1 .. n - 1`) — assign compact IDs to true function roots
+    // (`FCON_FUN`, or top-level `FCON_TFN` not curried directly inside `FCON_FUN`/`FCON_TFN`).
+    let mutable fnCnt = 0
+    r <- 1
+    while r < n do
+        invariant (1 <= r && r <= n && 0 <= fnCnt && fnCnt <= r)
+        decreases (n - r)
+        let c = cr.Con.[r].Val
+        let isFnRoot =
+            if c = FCON_FUN then true
+            elif c = FCON_TFN then
+                let dp = domParent.[r].Idx
+                if dp >= 1 && dp < n then
+                    let dpc = cr.Con.[dp].Val
+                    dpc <> FCON_FUN && dpc <> FCON_TFN
+                else true
+            else false
+        if isFnRoot then
+            formToFn.[r] <- nodeIndex fnCnt
+            fnCnt <- fnCnt + 1
+        r <- r + 1
+
+    let fnNodeToForm : NodeIndex array = Array.create (if fnCnt > 0 then fnCnt else 1) (nodeIndex (-1))
+    r <- 1
+    while r < n do
+        invariant (1 <= r && r <= n)
+        decreases (n - r)
+        let fid = formToFn.[r].Idx
+        if fid >= 0 && fid < fnCnt && fid < fnNodeToForm.Length then
+            fnNodeToForm.[fid] <- nodeIndex r
+        r <- r + 1
+
+    // Pass 2b: Reverse scan (`r = n - 1 .. 1`) — propagate `OwnerFn` top-down from function roots
+    r <- n - 1
+    while r >= 1 do
+        invariant (0 <= r && r < n)
+        decreases r
+        let ownForKids =
+            if formToFn.[r].Idx >= 0 then r
+            else ownerFn.[r].Idx
+        let fs = cr.First.[r].Idx
+        let kc = cr.Count.[r].Idx
+        if kc > 0 && fs >= 0 && fs + kc <= kd.Node.Length then
+            let mutable ki = 0
+            while ki < kc do
+                invariant (0 <= ki && ki <= kc)
+                decreases (kc - ki)
+                let kn = kd.Node.[fs + ki].Idx
+                if kn >= 1 && kn < r then
+                    ownerFn.[kn] <- nodeIndex ownForKids
+                ki <- ki + 1
+        r <- r - 1
+
+    // Pass 3: CSR call-graph degree count, exact prefix sum (`csr_prefix_sum_exact`), and edge fill
+    let rowOff : NodeIndex array = Array.zeroCreate (fnCnt + 1)
+    let mutable totalEdges = 0
+    if fnCnt > 0 && fnCnt <= 4194304 then
+        let deg : int array = Array.zeroCreate fnCnt
+        r <- 1
+        while r < n do
+            invariant (1 <= r && r <= n && 0 <= totalEdges && totalEdges <= 33554432)
+            decreases (n - r)
+            let c = cr.Con.[r].Val
+            if c = FCON_TNAME then
+                let targetRow = cr.Num.[r].Idx
+                let ownRow = ownerFn.[r].Idx
+                if targetRow >= 1 && targetRow < n && ownRow >= 1 && ownRow < n then
+                    let srcFn = formToFn.[ownRow].Idx
+                    let mutable dstFn = formToFn.[targetRow].Idx
+                    if dstFn < 0 then
+                        let tc = cr.Con.[targetRow].Val
+                        if (tc = FCON_TLET_IN_AS || tc = FCON_TMANY_IN_AS) && cr.Count.[targetRow].Idx >= 2 then
+                            let tfs = cr.First.[targetRow].Idx
+                            if tfs >= 0 && tfs + 1 < kd.Node.Length then
+                                let trhs = kd.Node.[tfs + 1].Idx
+                                if trhs >= 1 && trhs < n then dstFn <- formToFn.[trhs].Idx
+                        else
+                            let bindPar = domParent.[targetRow].Idx
+                            if bindPar >= 1 && bindPar < n then
+                                let bpc = cr.Con.[bindPar].Val
+                                if (bpc = FCON_TLET_IN_AS || bpc = FCON_TMANY_IN_AS) && cr.Count.[bindPar].Idx >= 2 then
+                                    let bfs = cr.First.[bindPar].Idx
+                                    if bfs >= 0 && bfs + 1 < kd.Node.Length then
+                                        let rhsRow = kd.Node.[bfs + 1].Idx
+                                        if rhsRow >= 1 && rhsRow < n then dstFn <- formToFn.[rhsRow].Idx
+                                elif bpc = FCON_FUN then
+                                    dstFn <- formToFn.[bindPar].Idx
+                    if srcFn >= 0 && srcFn < fnCnt && dstFn >= 0 && dstFn < fnCnt then
+                        if totalEdges < 33554432 then
+                            deg.[srcFn] <- deg.[srcFn] + 1
+                            totalEdges <- totalEdges + 1
+                        else
+                            counts.[FPM_OVERFLOW] <- 1
+            r <- r + 1
+        // Exact prefix sum (`csr_prefix_sum_exact`)
+        let mutable acc = 0
+        let mutable fi = 0
+        while fi < fnCnt do
+            invariant (0 <= fi && fi <= fnCnt && 0 <= acc && acc <= 33554432)
+            decreases (fnCnt - fi)
+            rowOff.[fi] <- nodeIndex acc
+            let d = deg.[fi]
+            if d > 0 && d <= 33554432 then
+                let nxt = acc + d
+                if nxt <= 33554432 then acc <- nxt
+            fi <- fi + 1
+        rowOff.[fnCnt] <- nodeIndex acc
+        let colCap = if totalEdges > 0 && totalEdges <= 33554432 then totalEdges else 1
+        let colDst : NodeIndex array = Array.create colCap (nodeIndex (-1))
+        let cursor : int array = Array.zeroCreate fnCnt
+        fi <- 0
+        while fi < fnCnt do
+            invariant (0 <= fi && fi <= fnCnt)
+            decreases (fnCnt - fi)
+            cursor.[fi] <- rowOff.[fi].Idx
+            fi <- fi + 1
+        r <- 1
+        while r < n do
+            invariant (1 <= r && r <= n)
+            decreases (n - r)
+            if cr.Con.[r].Val = FCON_TNAME then
+                let targetRow = cr.Num.[r].Idx
+                let ownRow = ownerFn.[r].Idx
+                if targetRow >= 1 && targetRow < n && ownRow >= 1 && ownRow < n then
+                    let srcFn = formToFn.[ownRow].Idx
+                    let mutable dstFn = formToFn.[targetRow].Idx
+                    if dstFn < 0 then
+                        let tc = cr.Con.[targetRow].Val
+                        if (tc = FCON_TLET_IN_AS || tc = FCON_TMANY_IN_AS) && cr.Count.[targetRow].Idx >= 2 then
+                            let tfs = cr.First.[targetRow].Idx
+                            if tfs >= 0 && tfs + 1 < kd.Node.Length then
+                                let trhs = kd.Node.[tfs + 1].Idx
+                                if trhs >= 1 && trhs < n then dstFn <- formToFn.[trhs].Idx
+                        else
+                            let bindPar = domParent.[targetRow].Idx
+                            if bindPar >= 1 && bindPar < n then
+                                let bpc = cr.Con.[bindPar].Val
+                                if (bpc = FCON_TLET_IN_AS || bpc = FCON_TMANY_IN_AS) && cr.Count.[bindPar].Idx >= 2 then
+                                    let bfs = cr.First.[bindPar].Idx
+                                    if bfs >= 0 && bfs + 1 < kd.Node.Length then
+                                        let rhsRow = kd.Node.[bfs + 1].Idx
+                                        if rhsRow >= 1 && rhsRow < n then dstFn <- formToFn.[rhsRow].Idx
+                                elif bpc = FCON_FUN then
+                                    dstFn <- formToFn.[bindPar].Idx
+                    if srcFn >= 0 && srcFn < fnCnt && dstFn >= 0 && dstFn < fnCnt then
+                        let pos = cursor.[srcFn]
+                        if pos >= 0 && pos < colDst.Length then
+                            colDst.[pos] <- nodeIndex dstFn
+                            cursor.[srcFn] <- pos + 1
+            r <- r + 1
+        // Pass 4: Iterative Tarjan SCC
+        let sccId : NodeIndex array = Array.create fnCnt (nodeIndex (-1))
+        let sccOrder : NodeIndex array = Array.create fnCnt (nodeIndex (-1))
+        let sccOff : NodeIndex array = Array.zeroCreate (fnCnt + 1)
+        let sccIsRec : ByteTag array = Array.zeroCreate fnCnt
+        let sccCnt = formPreMonoComputeTarjanScc fnCnt rowOff colDst sccId sccOrder sccOff sccIsRec
+        let mutable recSccCnt = 0
+        let mutable si = 0
+        while si < sccCnt do
+            invariant (0 <= si && si <= sccCnt && 0 <= recSccCnt && recSccCnt <= si)
+            decreases (sccCnt - si)
+            if sccIsRec.[si].Val <> 0 then recSccCnt <- recSccCnt + 1
+            si <- si + 1
+        counts.[FPM_FN_CNT] <- fnCnt
+        counts.[FPM_EDGE_CNT] <- totalEdges
+        counts.[FPM_SCC_CNT] <- sccCnt
+        counts.[FPM_NBANG_CNT] <- nbangCnt
+        counts.[FPM_INCOMPLETE_MATCH_CNT] <- incMatchCnt
+        counts.[FPM_REC_SCC_CNT] <- recSccCnt
+        { GuardFlags = guardFlags
+          MatchExhaustive = matchExh
+          DomParent = domParent
+          OwnerFn = ownerFn
+          FormToFnNode = formToFn
+          FnNodeToForm = fnNodeToForm
+          CallRowOff = rowOff
+          CallColDst = colDst
+          SccId = sccId
+          SccOrder = sccOrder
+          SccOff = sccOff
+          SccIsRec = sccIsRec
+          Counts = counts }
+    else
+        if fnCnt > 4194304 then counts.[FPM_OVERFLOW] <- 1
+        counts.[FPM_FN_CNT] <- 0
+        counts.[FPM_EDGE_CNT] <- 0
+        counts.[FPM_SCC_CNT] <- 0
+        counts.[FPM_NBANG_CNT] <- nbangCnt
+        counts.[FPM_INCOMPLETE_MATCH_CNT] <- incMatchCnt
+        counts.[FPM_REC_SCC_CNT] <- 0
+        { GuardFlags = guardFlags
+          MatchExhaustive = matchExh
+          DomParent = domParent
+          OwnerFn = ownerFn
+          FormToFnNode = formToFn
+          FnNodeToForm = fnNodeToForm
+          CallRowOff = rowOff
+          CallColDst = Array.create 1 (nodeIndex (-1))
+          SccId = Array.create 1 (nodeIndex (-1))
+          SccOrder = Array.create 1 (nodeIndex (-1))
+          SccOff = Array.zeroCreate 1
+          SccIsRec = Array.zeroCreate 1
+          Counts = counts }
+
+// -------------------------------------------------------------------------
+// 2. Post-Monomorphization Store (`MonoSummarySoA`)
+//    Single bottom-up linear sweep over `EmittedSoA` (`EFLAG_IS_CLAUSE`
+//    unifying `held`/`bare` views): computes `Purity`, simultaneous dual-mode
+//    `(MONO_READS_IF_UNK, MONO_READS_IF_STD)` `KnownReads`, & direct `ConcreteTy`.
+// -------------------------------------------------------------------------
+
+let literal MPURITY_NONE = 0
+let literal MPURITY_PURE = 1
+let literal MPURITY_IMPURE = 2
+let literal MPURITY_CLAUSE_ONLY = 3
+
+let literal MONO_QUIET = 0
+let literal MONO_READS_IF_UNK = 1
+let literal MONO_READS_IF_STD = 2
+
+let literal MS_ROW_CNT = 0
+let literal MS_PURE_CNT = 1
+let literal MS_IMPURE_CNT = 2
+let literal MS_CLAUSE_CNT = 3
+let literal MS_READ_UNK_CNT = 4
+let literal MS_READ_STD_CNT = 5
+let literal MS_LEN = 6
+
+type MonoSummarySoA =
+    { Purity: ByteTag array
+      KnownReads: ByteTag array
+      ConcreteTy: NodeIndex array
+      ClauseFlag: ByteTag array
+      Counts: int array }
+    invariant (
+        KnownReads.Length = Purity.Length &&
+        ConcreteTy.Length = Purity.Length &&
+        ClauseFlag.Length = Purity.Length &&
+        Counts.Length = MS_LEN)
+
+let monoSummaryCompute (em: EmittedSoA) (f: FormSoA) : MonoSummarySoA =
+    require (f.Counts.Length = FC_COUNTS_LEN)
+    ensure fun r -> r.Counts.Length = MS_LEN
+    let rawCnt = em.Counts.[EC_CNT]
+    let cnt = if rawCnt <= 0 then 0 elif rawCnt <= em.Kind.Length then rawCnt else em.Kind.Length
+    let arrLen = if cnt > 0 then cnt else 1
+    let purity : ByteTag array = Array.zeroCreate arrLen
+    let knownReads : ByteTag array = Array.zeroCreate arrLen
+    let concreteTy : NodeIndex array = Array.create arrLen (nodeIndex (-1))
+    let clauseFlag : ByteTag array = Array.zeroCreate arrLen
+    let counts : int array = Array.zeroCreate MS_LEN
+    let cr = f.Core
+    let formLim = formClampLim f.Counts.[FC_FORM] cr.Con.Length
+    let mutable pureCnt = 0
+    let mutable impureCnt = 0
+    let mutable clauseCnt = 0
+    let mutable readUnkCnt = 0
+    let mutable readStdCnt = 0
+    let mutable i = 0
+    while i < cnt do
+        invariant (0 <= i && i <= cnt)
+        decreases (cnt - i)
+        let k = em.Kind.[i].Val
+        let fl = em.Flags.[i].Bits
+        let orig = em.OriginFormRow.[i].Idx
+        let isClause = (fl &&& EFLAG_IS_CLAUSE) <> 0
+        let tyId =
+            let et = em.TypeId.[i].Idx
+            if et >= 0 then et
+            elif orig >= 1 && orig < formLim then cr.Ty.[orig].Idx
+            else -1
+        concreteTy.[i] <- nodeIndex tyId
+        clauseFlag.[i] <- byteTag (if isClause then 1 else 0)
+        // Own effect/read classification
+        let mutable p = MPURITY_PURE
+        let mutable rd = MONO_QUIET
+        if k = EKIND_ASSIGN || k = EKIND_SET_FIELD || k = EKIND_EMIT then
+            p <- MPURITY_IMPURE
+            rd <- MONO_READS_IF_UNK ||| MONO_READS_IF_STD
+        elif k = EKIND_MUT then
+            rd <- MONO_READS_IF_UNK ||| MONO_READS_IF_STD
+        elif k = EKIND_FIELD || k = EKIND_COPY then
+            rd <- MONO_READS_IF_UNK
+        elif k = EKIND_APP then
+            // Application may read if callee/param is unknown; pure lambdas settle via children
+            rd <- MONO_READS_IF_UNK
+        elif k = EKIND_PRIM then
+            if orig >= 1 && orig < formLim && cr.Con.[orig].Val = FCON_TPRIM_AS then
+                let op = cr.Num.[orig].Idx - 1
+                if op >= FORM_OUTSIDE_ACT_MIN then
+                    p <- MPURITY_IMPURE
+                    rd <- MONO_READS_IF_UNK ||| MONO_READS_IF_STD
+                elif op = 10 || op = 20 || op = 11 || op = 21 then
+                    rd <- MONO_READS_IF_UNK
+        // Combine bottom-up from children (`0 <= child < i` strictly!)
+        let aStart = em.ArgStart.[i].Idx
+        let aCnt = em.ArgCount.[i].Idx
+        if k <> EKIND_LAM && aCnt > 0 && aStart >= 0 && aStart + aCnt <= em.Args.Length then
+            let mutable ai = 0
+            while ai < aCnt do
+                invariant (0 <= ai && ai <= aCnt)
+                decreases (aCnt - ai)
+                let ch = em.Args.[aStart + ai].Idx
+                if ch >= 0 && ch < i then
+                    // Clauses (`EFLAG_IS_CLAUSE`) do not taint `bare` execution effects when erased
+                    if clauseFlag.[ch].Val = 0 || isClause then
+                        if purity.[ch].Val = MPURITY_IMPURE then p <- MPURITY_IMPURE
+                        rd <- rd ||| knownReads.[ch].Val
+                ai <- ai + 1
+        if isClause && p = MPURITY_PURE then
+            p <- MPURITY_CLAUSE_ONLY
+        purity.[i] <- byteTag p
+        knownReads.[i] <- byteTag rd
+        if isClause then clauseCnt <- clauseCnt + 1
+        if p = MPURITY_IMPURE then impureCnt <- impureCnt + 1 else pureCnt <- pureCnt + 1
+        if (rd &&& MONO_READS_IF_UNK) <> 0 then readUnkCnt <- readUnkCnt + 1
+        if (rd &&& MONO_READS_IF_STD) <> 0 then readStdCnt <- readStdCnt + 1
+        i <- i + 1
+    counts.[MS_ROW_CNT] <- cnt
+    counts.[MS_PURE_CNT] <- pureCnt
+    counts.[MS_IMPURE_CNT] <- impureCnt
+    counts.[MS_CLAUSE_CNT] <- clauseCnt
+    counts.[MS_READ_UNK_CNT] <- readUnkCnt
+    counts.[MS_READ_STD_CNT] <- readStdCnt
+    { Purity = purity
+      KnownReads = knownReads
+      ConcreteTy = concreteTy
+      ClauseFlag = clauseFlag
+      Counts = counts }
+
+// -------------------------------------------------------------------------
+// 3. Local SCC `DemandHoudiniSoA` (Spec 5 Stage C)
+//    Backward def-use `DemandVars` (`WorkBitset64` with P7 dedup) + local
+//    loop candidates + `VersionCheck.form_ok`-compliant `form_hint` records.
+// -------------------------------------------------------------------------
+
+let literal HCAND_NONE = 0
+let literal HCAND_NONNEG = 1
+let literal HCAND_UPPER = 2
+let literal HCAND_MONO = 3
+let literal HCAND_INV = 4
+
+let literal FORM_HINT_NONE = 0
+let literal FORM_HINT_OK = 1
+let literal FORM_HINT_REJECTED = 2
+
+let literal DH_CAND_CNT = 0
+let literal DH_HINT_CNT = 1
+let literal DH_POOL_TOP = 2
+let literal DH_DEMAND_CNT = 3
+let literal DH_VALID_HINTS = 4
+let literal DH_REJECTED_HINTS = 5
+let literal DH_OVERFLOW = 6
+let literal DH_LEN = 8
+
+type DemandHoudiniSoA =
+    { DemandVars: WorkBitset64
+      CandLoopRow: NodeIndex array
+      CandVarId: NodeIndex array
+      CandKind: ByteTag array
+      CandActive: ByteTag array
+      CandLo: int array
+      CandHi: int array
+      CandCertIdx: NodeIndex array
+      HintLoopRow: NodeIndex array
+      HintAddsStart: NodeIndex array
+      HintAddsCnt: NodeIndex array
+      HintVarsStart: NodeIndex array
+      HintVarsCnt: NodeIndex array
+      HintFreeStart: NodeIndex array
+      HintFreeCnt: NodeIndex array
+      HintSteps: NodeIndex array
+      HintVerdict: ByteTag array
+      HintPool: NodeIndex array
+      Counts: int array }
+    invariant (
+        CandVarId.Length = CandLoopRow.Length &&
+        CandKind.Length = CandLoopRow.Length &&
+        CandActive.Length = CandLoopRow.Length &&
+        CandLo.Length = CandLoopRow.Length &&
+        CandHi.Length = CandLoopRow.Length &&
+        CandCertIdx.Length = CandLoopRow.Length &&
+        HintAddsStart.Length = HintLoopRow.Length &&
+        HintAddsCnt.Length = HintLoopRow.Length &&
+        HintVarsStart.Length = HintLoopRow.Length &&
+        HintVarsCnt.Length = HintLoopRow.Length &&
+        HintFreeStart.Length = HintLoopRow.Length &&
+        HintFreeCnt.Length = HintLoopRow.Length &&
+        HintSteps.Length = HintLoopRow.Length &&
+        HintVerdict.Length = HintLoopRow.Length &&
+        Counts.Length = DH_LEN)
+
+let demandHoudiniCreate (itemCap: int) (varBitCap: int) : DemandHoudiniSoA =
+    require (itemCap >= 1 && itemCap <= 262144 && varBitCap >= 1 && varBitCap <= 4194304)
+    ensure fun r -> r.Counts.Length = DH_LEN && r.CandLoopRow.Length = itemCap && r.HintLoopRow.Length = itemCap
+    let poolCap = if itemCap * 24 <= 4194304 then itemCap * 24 else 4194304
+    { DemandVars = wbCreate varBitCap
+      CandLoopRow = Array.create itemCap (nodeIndex (-1))
+      CandVarId = Array.create itemCap (nodeIndex (-1))
+      CandKind = Array.zeroCreate itemCap
+      CandActive = Array.zeroCreate itemCap
+      CandLo = Array.zeroCreate itemCap
+      CandHi = Array.zeroCreate itemCap
+      CandCertIdx = Array.create itemCap (nodeIndex (-1))
+      HintLoopRow = Array.create itemCap (nodeIndex (-1))
+      HintAddsStart = Array.zeroCreate itemCap
+      HintAddsCnt = Array.zeroCreate itemCap
+      HintVarsStart = Array.zeroCreate itemCap
+      HintVarsCnt = Array.zeroCreate itemCap
+      HintFreeStart = Array.zeroCreate itemCap
+      HintFreeCnt = Array.zeroCreate itemCap
+      HintSteps = Array.zeroCreate itemCap
+      HintVerdict = Array.zeroCreate itemCap
+      HintPool = Array.create poolCap (nodeIndex (-1))
+      Counts = Array.zeroCreate DH_LEN }
+
+let demandHoudiniAddCand (dh: DemandHoudiniSoA) (loopRow: int) (varId: int) (kind: int) (loV: int) (hiV: int) : int =
+    require (kind >= 1 && kind <= 4)
+    let c = dh.Counts.[DH_CAND_CNT]
+    if c < 0 || c >= dh.CandLoopRow.Length then
+        dh.Counts.[DH_OVERFLOW] <- 1
+        -1
+    else
+        dh.CandLoopRow.[c] <- nodeIndex loopRow
+        dh.CandVarId.[c] <- nodeIndex varId
+        dh.CandKind.[c] <- byteTag kind
+        dh.CandActive.[c] <- byteTag 1
+        dh.CandLo.[c] <- loV
+        dh.CandHi.[c] <- hiV
+        dh.CandCertIdx.[c] <- nodeIndex (-1)
+        dh.Counts.[DH_CAND_CNT] <- c + 1
+        c
+
+/// Trusted `VersionCheck.form_ok` structural verifier for `Hints adds vars free steps` (Gate 0 `5591c98` & `Kernel-Algorithm.md` Stage 3):
+///   1. `steps >= 1` and all slice bounds valid.
+///   2. All `adds` IDs are strictly positive (`> 0`) and pairwise distinct.
+///   3. Every parameter variable `v` in `vars` MUST appear in `adds` (fail-closed if any `v` not in `adds`!).
+///   4. Every `free` shared variable MUST be positive and disjoint from fresh `adds` (cannot alias a version binder!).
+let formVerifyVersionHint (dh: DemandHoudiniSoA) (hintIdx: int) : int =
+    ensure fun r -> r = FORM_HINT_OK || r = FORM_HINT_REJECTED
+    if hintIdx < 0 || hintIdx >= dh.Counts.[DH_HINT_CNT] || hintIdx >= dh.HintLoopRow.Length then
+        FORM_HINT_REJECTED
+    else
+        let aStart = dh.HintAddsStart.[hintIdx].Idx
+        let aCnt = dh.HintAddsCnt.[hintIdx].Idx
+        let vStart = dh.HintVarsStart.[hintIdx].Idx
+        let vCnt = dh.HintVarsCnt.[hintIdx].Idx
+        let fStart = dh.HintFreeStart.[hintIdx].Idx
+        let fCnt = dh.HintFreeCnt.[hintIdx].Idx
+        let steps = dh.HintSteps.[hintIdx].Idx
+        let pLen = dh.HintPool.Length
+        if steps < 1 || aCnt < 0 || vCnt < 0 || fCnt < 0 ||
+           aStart < 0 || aStart + aCnt > pLen ||
+           vStart < 0 || vStart + vCnt > pLen ||
+           fStart < 0 || fStart + fCnt > pLen then
+            dh.HintVerdict.[hintIdx] <- byteTag FORM_HINT_REJECTED
+            FORM_HINT_REJECTED
+        else
+            let mutable ok = true
+            // 1. All `adds` positive & distinct
+            let mutable i = 0
+            while i < aCnt && ok do
+                invariant (0 <= i && i <= aCnt)
+                decreases (aCnt - i)
+                let ai = dh.HintPool.[aStart + i].Idx
+                if ai <= 0 then ok <- false
+                else
+                    let mutable j = i + 1
+                    while j < aCnt && ok do
+                        invariant (i + 1 <= j && j <= aCnt)
+                        decreases (aCnt - j)
+                        if dh.HintPool.[aStart + j].Idx = ai then ok <- false
+                        j <- j + 1
+                i <- i + 1
+            // 2. Every `v` in `vars` MUST be in `adds`
+            i <- 0
+            while i < vCnt && ok do
+                invariant (0 <= i && i <= vCnt)
+                decreases (vCnt - i)
+                let vi = dh.HintPool.[vStart + i].Idx
+                let mutable found = false
+                let mutable j = 0
+                while j < aCnt && not found do
+                    invariant (0 <= j && j <= aCnt)
+                    decreases (aCnt - j)
+                    if dh.HintPool.[aStart + j].Idx = vi then found <- true
+                    j <- j + 1
+                if not found then ok <- false
+                i <- i + 1
+            // 3. Every `free` variable positive and disjoint from `adds`
+            i <- 0
+            while i < fCnt && ok do
+                invariant (0 <= i && i <= fCnt)
+                decreases (fCnt - i)
+                let fi = dh.HintPool.[fStart + i].Idx
+                if fi <= 0 then ok <- false
+                else
+                    let mutable j = 0
+                    while j < aCnt && ok do
+                        invariant (0 <= j && j <= aCnt)
+                        decreases (aCnt - j)
+                        if dh.HintPool.[aStart + j].Idx = fi then ok <- false
+                        j <- j + 1
+                i <- i + 1
+            let v = if ok then FORM_HINT_OK else FORM_HINT_REJECTED
+            dh.HintVerdict.[hintIdx] <- byteTag v
+            v
+
+prove fsw_stores_layout_laws =
+    ensure (
+        FPM_LEN = 8 &&
+        MS_LEN = 6 &&
+        DH_LEN = 8 &&
+        EFLAG_IS_CLAUSE = 16 &&
+        NGUARD_NO_COPY = 1 &&
+        NGUARD_SIGNATURE = 1024 &&
+        FORM_HINT_OK = 1 &&
+        FORM_HINT_REJECTED = 2
+    )

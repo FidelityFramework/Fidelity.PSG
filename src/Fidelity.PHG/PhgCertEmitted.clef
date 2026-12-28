@@ -516,6 +516,26 @@ let literal CEUCLID_TRUNC_DIVMOD = 3
 let literal CFLOAT_ENVELOPE = 1
 let literal CFLOAT_RELATIONAL_COUPLE = 2
 
+// Format-tagged real-enclosure certificate tags (Houston Real-Number Alignment):
+let literal CREAL_FMT_NONE = 0
+let literal CREAL_FMT_IEEE64 = 1
+let literal CREAL_FMT_IEEE32 = 2
+let literal CREAL_FMT_FIXED = 3
+let literal CREAL_FMT_POSIT = 4
+let literal CREAL_FMT_QUIRE = 5
+
+// Fixed-point rounding modes (`CREAL_FMT_FIXED`):
+let literal CFIXED_ROUND_TRUNC = 1
+let literal CFIXED_ROUND_NEAREST_EVEN = 2
+let literal CFIXED_ROUND_FLOOR = 3
+let literal CFIXED_ROUND_CEIL = 4
+let literal CFIXED_ROUND_EXACT = 5
+
+// Quire superaccumulator classes (`CREAL_FMT_QUIRE`):
+let literal CQUIRE_POSIT_FULL = 1       // >= 16 * n bits for full-gamut posit<n, es>
+let literal CQUIRE_BPOSIT_800 = 2       // >= 800-bit b-posit quire
+let literal CQUIRE_FIXED_SUPERACC = 3   // >= f + g + ceil(log2 N) fixed-point superaccumulator
+
 // Exact `FullKernel.v` 3-Bridge Star-Hub Opcodes (`BEV_*`, Spec 5 §3.2 & Gate 0 `5591c98`):
 // Bridge 1 (`Linear` checked 64-bit `Clef64` star hub):
 let literal BEV_LIN_TO_EG_EQ = 1         // JnSame
@@ -2240,60 +2260,262 @@ let certFloatMinUlp (loA: int) (hiA: int) (loB: int) (hiB: int) : int =
     let mb = if m2 >= m3 then m2 else m3
     let maxM = if ma >= mb then ma else mb
     let extra = maxM / 4194304
-    if extra > 0 && extra < CERT_SAFE_FAC then 1 + extra else 1
+    if extra >= CERT_SAFE_FAC then CERT_SAFE_FAC elif extra > 0 then 1 + extra else 1
 
-/// Family 16 (Extension B): Directed-Rounding Float Envelope (`N6`) & Relational/DCont Coupling.
-///   `CFLOAT_ENVELOPE (1)`: scaled micro-tick interval `[loA..hiA] op [loB..hiB] subset [loR..hiR]` with
-///     mandatory trusted outward ULP floor (`ulp >= certFloatMinUlp`, never trusting `ulp = 0`).
-///     `i32 = [opKind]` (`1=add`, `2=sub`, `3=div` with strict non-zero/non-subnormal divisor & exact 4-corner quotient enclosure),
-///     `i64 = [loA, hiA, loB, hiB, ulp, loR, hiR]`.
+let certFloatMinUlp32 (loA: int) (hiA: int) (loB: int) (hiB: int) : int =
+    require (loA >= -CERT_SAFE_FAC && loA <= CERT_SAFE_FAC && hiA >= -CERT_SAFE_FAC && hiA <= CERT_SAFE_FAC &&
+             loB >= -CERT_SAFE_FAC && loB <= CERT_SAFE_FAC && hiB >= -CERT_SAFE_FAC && hiB <= CERT_SAFE_FAC)
+    ensure fun r -> r >= 1
+    let m0 = certAbsInt loA
+    let m1 = certAbsInt hiA
+    let m2 = certAbsInt loB
+    let m3 = certAbsInt hiB
+    let ma = if m0 >= m1 then m0 else m1
+    let mb = if m2 >= m3 then m2 else m3
+    let maxM = if ma >= mb then ma else mb
+    let extra = maxM / 16384
+    if extra >= CERT_SAFE_FAC then CERT_SAFE_FAC elif extra > 0 then 1 + extra else 1
+
+/// Tapered regime-aware outward enclosure gap for `CREAL_FMT_POSIT`:
+/// unlike IEEE-754's flat significand ULP, posit precision tapers with regime distance (`log2 |x| / 2^es`),
+/// so outward predecessor/successor width grows strictly with magnitude & narrows `nBits`.
+/// Never collapses back to 1 on large magnitudes (clamps monotonically at `CERT_SAFE_FAC`).
+let certPositOutwardMinGap (nBits: int) (esBits: int) (rawLo: int) (rawHi: int) : int =
+    require (8 <= nBits && nBits <= 64 && 0 <= esBits && esBits <= 4 &&
+             rawLo >= -1000000000000 && rawLo <= 1000000000000 &&
+             rawHi >= -1000000000000 && rawHi <= 1000000000000)
+    ensure fun r -> r >= 1
+    let a0 = certAbsInt rawLo
+    let a1 = certAbsInt rawHi
+    let maxM = if a0 >= a1 then a0 else a1
+    let fracDiv =
+        if nBits <= 16 then 64
+        elif nBits <= 32 then 4096
+        else 262144
+    let regimeShift = if esBits = 0 then 1 elif esBits = 1 then 2 elif esBits = 2 then 4 elif esBits = 3 then 8 else 16
+    let rawGap = (maxM / fracDiv) * regimeShift
+    if rawGap >= CERT_SAFE_FAC then CERT_SAFE_FAC elif rawGap > 0 then 1 + rawGap else 1
+
+/// Exact `ceil(log2 n)` for `n >= 1` (`certCeilLog2 1 = 0`, `certCeilLog2 2 = 1`, `certCeilLog2 3 = 2`, ...).
+let certCeilLog2 (n: int) : int =
+    require (n >= 1)
+    ensure fun r -> 0 <= r && r <= 62
+    let mutable v = n - 1
+    let mutable bits = 0
+    while v > 0 && bits < 62 do
+        invariant (0 <= bits && bits <= 62 && v >= 0)
+        decreases (62 - bits)
+        v <- v / 2
+        bits <- bits + 1
+    bits
+
+/// Family 16 (Extension B): Format-Tagged Real-Enclosure Certificates (Houston Real-Number Alignment, `N6`)
+/// & Relational/DCont Coupling.
+///   `CFLOAT_ENVELOPE (1)`:
+///     - `i32[0] = opKind` (`1=add`, `2=sub`, `3=div` with strict non-zero divisor & 4-corner quotient enclosure)
+///     - `i32[1] = realFmtTag` (if `i32Len = 1`, defaults to `CREAL_FMT_IEEE64`; any unknown tag fails closed!):
+///       * `CREAL_FMT_IEEE64 (1)` / `CREAL_FMT_IEEE32 (2)`:
+///         `i64 = [loA, hiA, loB, hiB, ulp, loR, hiR]` with trusted IEEE ULP floor (`certFloatMinUlp` / `certFloatMinUlp32`).
+///       * `CREAL_FMT_FIXED (3)`:
+///         `i32 = [op, CREAL_FMT_FIXED, scaleRadix(2|10), scaleExp(0..64), roundMode(1..5)]`,
+///         `i64 = [loA, hiA, loB, hiB, errBound, loR, hiR]`.
+///       * `CREAL_FMT_POSIT (4)`:
+///         `i32 = [op, CREAL_FMT_POSIT, nBits(8..64), esBits(0..4), narFlag(0=non-NaR)]`,
+///         `i64 = [loA, hiA, loB, hiB, predLoR, succHiR, loR, hiR]`.
+///         Enforces outward predecessor/successor tapered enclosure (`predLoR <= rawLo - minGap`, `succHiR >= rawHi + minGap`,
+///         `loR <= predLoR`, `hiR >= succHiR`), strict `NaR` discipline (`narFlag = 0`, `div` excludes `0`), and
+///         REJECTS IEEE-ULP-shaped (`i32Len < 5 || i64Len < 8`) payloads fail-closed!
+///       * `CREAL_FMT_QUIRE (5)`:
+///         `i32 = [op, CREAL_FMT_QUIRE, quireClass(1..3), paramN, paramG]`,
+///         `i64 = [accBits, termCountN, finalRoundCnt, finalErrBound]`.
+///         Enforces single final rounding (`finalRoundCnt = 1`) and exact accumulator bit adequacy:
+///         `16 * n` full-gamut posit / `800` b-posit / `f + g + ceil(log2 N)` fixed superaccumulator!
 ///   `CFLOAT_RELATIONAL_COUPLE (2)`: product-program coupling step `|deltaIn| <= epsIn => |deltaOut| <= k * epsIn + c` with `k >= 0, c >= 0`.
 ///     `i64 = [epsIn, k, c, epsOutClaim]`.
 let certCheckFloatRelational (cb: CertBufSoA) (flags: int) (i32Off: int) (i32Len: int) (i64Off: int) (i64Len: int) : bool =
     if i64Off < 0 || i64Off + i64Len > cb.I64Pool.Length then false
     elif flags = CFLOAT_ENVELOPE then
-        if i32Len < 1 || i32Off < 0 || i32Off + i32Len > cb.I32Pool.Length || i64Len < 7 then false
+        if i32Len < 1 || i32Off < 0 || i32Off + i32Len > cb.I32Pool.Length then false
         else
             let op = cb.I32Pool.[i32Off].Idx
-            let loA = cb.I64Pool.[i64Off]
-            let hiA = cb.I64Pool.[i64Off + 1]
-            let loB = cb.I64Pool.[i64Off + 2]
-            let hiB = cb.I64Pool.[i64Off + 3]
-            let ulp = cb.I64Pool.[i64Off + 4]
-            let loR = cb.I64Pool.[i64Off + 5]
-            let hiR = cb.I64Pool.[i64Off + 6]
-            if loA > hiA || loB > hiB || loR > hiR || ulp > CERT_SAFE_FAC ||
-               not (certSafeMag loA CERT_SAFE_FAC) || not (certSafeMag hiA CERT_SAFE_FAC) ||
-               not (certSafeMag loB CERT_SAFE_FAC) || not (certSafeMag hiB CERT_SAFE_FAC) ||
-               not (certSafeMag loR CERT_SAFE_ACC) || not (certSafeMag hiR CERT_SAFE_ACC) then false
-            else
-                let minUlp = certFloatMinUlp loA hiA loB hiB
-                if ulp < minUlp then false
-                elif op = 1 then
-                    loR <= loA + loB - ulp && hiR >= hiA + hiB + ulp
-                elif op = 2 then
-                    loR <= loA - hiB - ulp && hiR >= hiA - loB + ulp
-                elif op = 3 then
-                    // N6: Divisor strictly excludes 0 (and subnormal/underflow guard `>= 1` or `<= -1`)
-                    // plus exact 4-corner quotient enclosure widened by mandatory trusted ULP!
-                    if not (loB > 0 || hiB < 0) then false
+            let fmtTag = if i32Len >= 2 then cb.I32Pool.[i32Off + 1].Idx else CREAL_FMT_IEEE64
+            if fmtTag = CREAL_FMT_IEEE64 || fmtTag = CREAL_FMT_IEEE32 then
+                if i64Len < 7 then false
+                else
+                    let loA = cb.I64Pool.[i64Off]
+                    let hiA = cb.I64Pool.[i64Off + 1]
+                    let loB = cb.I64Pool.[i64Off + 2]
+                    let hiB = cb.I64Pool.[i64Off + 3]
+                    let ulp = cb.I64Pool.[i64Off + 4]
+                    let loR = cb.I64Pool.[i64Off + 5]
+                    let hiR = cb.I64Pool.[i64Off + 6]
+                    if loA > hiA || loB > hiB || loR > hiR || ulp > CERT_SAFE_FAC ||
+                       not (certSafeMag loA CERT_SAFE_FAC) || not (certSafeMag hiA CERT_SAFE_FAC) ||
+                       not (certSafeMag loB CERT_SAFE_FAC) || not (certSafeMag hiB CERT_SAFE_FAC) ||
+                       not (certSafeMag loR CERT_SAFE_ACC) || not (certSafeMag hiR CERT_SAFE_ACC) then false
                     else
-                        let f00 = certFloorDivAny loA loB
-                        let f01 = certFloorDivAny loA hiB
-                        let f10 = certFloorDivAny hiA loB
-                        let f11 = certFloorDivAny hiA hiB
-                        let qMinA = if f00 <= f01 then f00 else f01
-                        let qMinB = if f10 <= f11 then f10 else f11
-                        let qMin = if qMinA <= qMinB then qMinA else qMinB
-                        let c00 = certCeilDivAny loA loB
-                        let c01 = certCeilDivAny loA hiB
-                        let c10 = certCeilDivAny hiA loB
-                        let c11 = certCeilDivAny hiA hiB
-                        let qMaxA = if c00 >= c01 then c00 else c01
-                        let qMaxB = if c10 >= c11 then c10 else c11
-                        let qMax = if qMaxA >= qMaxB then qMaxA else qMaxB
-                        loR <= qMin - ulp && hiR >= qMax + ulp
-                else false
+                        let minUlp =
+                            if fmtTag = CREAL_FMT_IEEE32 then certFloatMinUlp32 loA hiA loB hiB
+                            else certFloatMinUlp loA hiA loB hiB
+                        if ulp < minUlp then false
+                        elif op = 1 then
+                            loR <= loA + loB - ulp && hiR >= hiA + hiB + ulp
+                        elif op = 2 then
+                            loR <= loA - hiB - ulp && hiR >= hiA - loB + ulp
+                        elif op = 3 then
+                            if not (loB > 0 || hiB < 0) then false
+                            else
+                                let f00 = certFloorDivAny loA loB
+                                let f01 = certFloorDivAny loA hiB
+                                let f10 = certFloorDivAny hiA loB
+                                let f11 = certFloorDivAny hiA hiB
+                                let qMinA = if f00 <= f01 then f00 else f01
+                                let qMinB = if f10 <= f11 then f10 else f11
+                                let qMin = if qMinA <= qMinB then qMinA else qMinB
+                                let c00 = certCeilDivAny loA loB
+                                let c01 = certCeilDivAny loA hiB
+                                let c10 = certCeilDivAny hiA loB
+                                let c11 = certCeilDivAny hiA hiB
+                                let qMaxA = if c00 >= c01 then c00 else c01
+                                let qMaxB = if c10 >= c11 then c10 else c11
+                                let qMax = if qMaxA >= qMaxB then qMaxA else qMaxB
+                                loR <= qMin - ulp && hiR >= qMax + ulp
+                        else false
+            elif fmtTag = CREAL_FMT_FIXED then
+                if i32Len < 5 || i64Len < 7 then false
+                else
+                    let scaleRadix = cb.I32Pool.[i32Off + 2].Idx
+                    let scaleExp = cb.I32Pool.[i32Off + 3].Idx
+                    let roundMode = cb.I32Pool.[i32Off + 4].Idx
+                    let loA = cb.I64Pool.[i64Off]
+                    let hiA = cb.I64Pool.[i64Off + 1]
+                    let loB = cb.I64Pool.[i64Off + 2]
+                    let hiB = cb.I64Pool.[i64Off + 3]
+                    let errBnd = cb.I64Pool.[i64Off + 4]
+                    let loR = cb.I64Pool.[i64Off + 5]
+                    let hiR = cb.I64Pool.[i64Off + 6]
+                    if (scaleRadix <> 2 && scaleRadix <> 10) || scaleExp < 0 || scaleExp > 64 ||
+                       roundMode < CFIXED_ROUND_TRUNC || roundMode > CFIXED_ROUND_EXACT ||
+                       errBnd < 0 || errBnd > CERT_SAFE_FAC || loA > hiA || loB > hiB || loR > hiR ||
+                       not (certSafeMag loA CERT_SAFE_FAC) || not (certSafeMag hiA CERT_SAFE_FAC) ||
+                       not (certSafeMag loB CERT_SAFE_FAC) || not (certSafeMag hiB CERT_SAFE_FAC) ||
+                       not (certSafeMag loR CERT_SAFE_ACC) || not (certSafeMag hiR CERT_SAFE_ACC) then false
+                    elif op = 1 then
+                        loR <= loA + loB - errBnd && hiR >= hiA + hiB + errBnd
+                    elif op = 2 then
+                        loR <= loA - hiB - errBnd && hiR >= hiA - loB + errBnd
+                    elif op = 3 then
+                        if not (loB > 0 || hiB < 0) then false
+                        else
+                            let f00 = certFloorDivAny loA loB
+                            let f01 = certFloorDivAny loA hiB
+                            let f10 = certFloorDivAny hiA loB
+                            let f11 = certFloorDivAny hiA hiB
+                            let c00 = certCeilDivAny loA loB
+                            let c01 = certCeilDivAny loA hiB
+                            let c10 = certCeilDivAny hiA loB
+                            let c11 = certCeilDivAny hiA hiB
+                            let exactCorners = f00 = c00 && f01 = c01 && f10 = c10 && f11 = c11
+                            // Interior points of a non-point interval `[loA..hiA] / [loB..hiB]` can be non-exact
+                            // (e.g. `[10..12] / [2..2]` contains `11/2 = 5.5`!) unless point-valued or unit divisor +/-1.
+                            let exactAllPoints =
+                                exactCorners &&
+                                ((loA = hiA && loB = hiB) || (loB = hiB && (loB = 1 || loB = -1)))
+                            if roundMode = CFIXED_ROUND_EXACT && not exactAllPoints then false
+                            elif roundMode <> CFIXED_ROUND_EXACT && errBnd < 1 then false
+                            else
+                                let qMinA = if f00 <= f01 then f00 else f01
+                                let qMinB = if f10 <= f11 then f10 else f11
+                                let qMin = if qMinA <= qMinB then qMinA else qMinB
+                                let qMaxA = if c00 >= c01 then c00 else c01
+                                let qMaxB = if c10 >= c11 then c10 else c11
+                                let qMax = if qMaxA >= qMaxB then qMaxA else qMaxB
+                                loR <= qMin - errBnd && hiR >= qMax + errBnd
+                    else false
+            elif fmtTag = CREAL_FMT_POSIT then
+                // Strict tapered outward predecessor/successor enclosure + strict NaR discipline!
+                // Rejects IEEE-ULP 7-word layout (`i32Len < 5 || i64Len < 8`), NaR (`narFlag <> 0`),
+                // division across zero, or fixed-ULP under-widening.
+                if i32Len < 5 || i64Len < 8 then false
+                else
+                    let nBits = cb.I32Pool.[i32Off + 2].Idx
+                    let esBits = cb.I32Pool.[i32Off + 3].Idx
+                    let narFlag = cb.I32Pool.[i32Off + 4].Idx
+                    let loA = cb.I64Pool.[i64Off]
+                    let hiA = cb.I64Pool.[i64Off + 1]
+                    let loB = cb.I64Pool.[i64Off + 2]
+                    let hiB = cb.I64Pool.[i64Off + 3]
+                    let predLoR = cb.I64Pool.[i64Off + 4]
+                    let succHiR = cb.I64Pool.[i64Off + 5]
+                    let loR = cb.I64Pool.[i64Off + 6]
+                    let hiR = cb.I64Pool.[i64Off + 7]
+                    if nBits < 8 || nBits > 64 || esBits < 0 || esBits > 4 || esBits >= nBits - 2 || narFlag <> 0 ||
+                       loA > hiA || loB > hiB || predLoR > succHiR || loR > hiR ||
+                       not (certSafeMag loA CERT_SAFE_FAC) || not (certSafeMag hiA CERT_SAFE_FAC) ||
+                       not (certSafeMag loB CERT_SAFE_FAC) || not (certSafeMag hiB CERT_SAFE_FAC) ||
+                       not (certSafeMag predLoR CERT_SAFE_ACC) || not (certSafeMag succHiR CERT_SAFE_ACC) ||
+                       not (certSafeMag loR CERT_SAFE_ACC) || not (certSafeMag hiR CERT_SAFE_ACC) then false
+                    elif op = 1 then
+                        let rawLo = loA + loB
+                        let rawHi = hiA + hiB
+                        let minGap = certPositOutwardMinGap nBits esBits rawLo rawHi
+                        predLoR <= rawLo - minGap && succHiR >= rawHi + minGap &&
+                        loR <= predLoR && hiR >= succHiR
+                    elif op = 2 then
+                        let rawLo = loA - hiB
+                        let rawHi = hiA - loB
+                        let minGap = certPositOutwardMinGap nBits esBits rawLo rawHi
+                        predLoR <= rawLo - minGap && succHiR >= rawHi + minGap &&
+                        loR <= predLoR && hiR >= succHiR
+                    elif op = 3 then
+                        if not (loB > 0 || hiB < 0) then false
+                        else
+                            let f00 = certFloorDivAny loA loB
+                            let f01 = certFloorDivAny loA hiB
+                            let f10 = certFloorDivAny hiA loB
+                            let f11 = certFloorDivAny hiA hiB
+                            let qMinA = if f00 <= f01 then f00 else f01
+                            let qMinB = if f10 <= f11 then f10 else f11
+                            let rawLo = if qMinA <= qMinB then qMinA else qMinB
+                            let c00 = certCeilDivAny loA loB
+                            let c01 = certCeilDivAny loA hiB
+                            let c10 = certCeilDivAny hiA loB
+                            let c11 = certCeilDivAny hiA hiB
+                            let qMaxA = if c00 >= c01 then c00 else c01
+                            let qMaxB = if c10 >= c11 then c10 else c11
+                            let rawHi = if qMaxA >= qMaxB then qMaxA else qMaxB
+                            if rawLo < -1000000000000 || rawLo > 1000000000000 || rawHi < -1000000000000 || rawHi > 1000000000000 then false
+                            else
+                                let minGap = certPositOutwardMinGap nBits esBits rawLo rawHi
+                                predLoR <= rawLo - minGap && succHiR >= rawHi + minGap &&
+                                loR <= predLoR && hiR >= succHiR
+                    else false
+            elif fmtTag = CREAL_FMT_QUIRE then
+                // Quire superaccumulator adequacy: exact 16n full-gamut posit / 800 b-posit / f+g+ceil(log2 N) fixed,
+                // strictly enforcing valid op (`1..4`), single rounding at finalization (`finalRoundCnt = 1`),
+                // and carry-guard adequacy for `termCntN` terms.
+                if op < 1 || op > 4 || i32Len < 5 || i64Len < 4 then false
+                else
+                    let qClass = cb.I32Pool.[i32Off + 2].Idx
+                    let paramN = cb.I32Pool.[i32Off + 3].Idx
+                    let paramG = cb.I32Pool.[i32Off + 4].Idx
+                    let accBits = cb.I64Pool.[i64Off]
+                    let termCntN = cb.I64Pool.[i64Off + 1]
+                    let finalRoundCnt = cb.I64Pool.[i64Off + 2]
+                    let finalErrBnd = cb.I64Pool.[i64Off + 3]
+                    if finalRoundCnt <> 1 || termCntN < 1 || termCntN > CERT_SAFE_ACC || finalErrBnd < 0 || accBits < 1 then false
+                    elif qClass = CQUIRE_POSIT_FULL then
+                        let needLog = certCeilLog2 termCntN
+                        paramN >= 8 && paramN <= 64 && accBits >= 16 * paramN &&
+                        needLog <= 31 + (accBits - 16 * paramN)
+                    elif qClass = CQUIRE_BPOSIT_800 then
+                        let needLog = certCeilLog2 termCntN
+                        accBits >= 800 && needLog <= 31 + (accBits - 800)
+                    elif qClass = CQUIRE_FIXED_SUPERACC then
+                        paramN >= 0 && paramN <= 128 && paramG >= 0 && paramG <= 128 &&
+                        accBits >= paramN + paramG + certCeilLog2 termCntN
+                    else false
+            else false
     elif flags = CFLOAT_RELATIONAL_COUPLE then
         if i64Len < 4 then false
         else
@@ -2907,11 +3129,13 @@ let literal EFLAG_EAGER = 1
 let literal EFLAG_MUT = 2
 let literal EFLAG_PARTIAL_OP = 4
 let literal EFLAG_CHECK_SITE = 8
+let literal EFLAG_IS_CLAUSE = 16
 
 let literal EC_CNT = 0
 let literal EC_ARG_TOP = 1
 let literal EC_OVERFLOW = 2
-let literal EC_LEN = 4
+let literal EC_REAL_CNT = 3
+let literal EC_LEN = 5
 
 let literal EMIT_VER_OK = 0
 let literal EMIT_VER_OVERFLOW = 1
@@ -2939,6 +3163,9 @@ type EmittedSoA =
       CheckCertIdx: NodeIndex array
       ElidedCheckBits: WorkBitset64
       CheckDischargedBits: WorkBitset64
+      ConstRealEmRow: NodeIndex array
+      ConstRealFmt: ByteTag array
+      ConstRealBits: int array
       Counts: int array }
     invariant (
         Flags.Length = Kind.Length &&
@@ -2951,11 +3178,14 @@ type EmittedSoA =
         ProvenWidth.Length = Kind.Length &&
         ProvenCertIdx.Length = Kind.Length &&
         CheckCertIdx.Length = Kind.Length &&
+        ConstRealFmt.Length = ConstRealEmRow.Length &&
+        ConstRealBits.Length = ConstRealEmRow.Length &&
         Counts.Length = EC_LEN)
 
 let emittedSoaCreate (rowCap: int) (argCap: int) : EmittedSoA =
     require (rowCap >= 1 && argCap >= 1)
     ensure fun r -> r.Counts.Length = EC_LEN && r.Kind.Length = rowCap && r.Args.Length = argCap
+    let realCap = if rowCap / 4 >= 256 then rowCap / 4 else 256
     { Kind = Array.zeroCreate rowCap
       Flags = Array.zeroCreate rowCap
       OriginFormRow = Array.create rowCap (nodeIndex (-1))
@@ -2970,7 +3200,25 @@ let emittedSoaCreate (rowCap: int) (argCap: int) : EmittedSoA =
       CheckCertIdx = Array.create rowCap (nodeIndex (-1))
       ElidedCheckBits = wbCreate rowCap
       CheckDischargedBits = wbCreate rowCap
+      ConstRealEmRow = Array.create realCap (nodeIndex (-1))
+      ConstRealFmt = Array.zeroCreate realCap
+      ConstRealBits = Array.zeroCreate realCap
       Counts = Array.zeroCreate EC_LEN }
+
+/// Record a format-selected realized real-constant bit pattern (e.g. `CREAL_FMT_IEEE64`, 0-ULP)
+/// in `EmittedSoA`'s sparse real-constant table. Fails closed (`EC_OVERFLOW <- 1`) if capacity is exceeded.
+let emittedRecordRealConst (em: EmittedSoA) (emRow: int) (realFmtTag: int) (bits: int) : int =
+    require (emRow >= 0 && realFmtTag >= 1 && realFmtTag <= 5)
+    let c = em.Counts.[EC_REAL_CNT]
+    if c >= 0 && c < em.ConstRealEmRow.Length then
+        em.ConstRealEmRow.[c] <- nodeIndex emRow
+        em.ConstRealFmt.[c] <- byteTag realFmtTag
+        em.ConstRealBits.[c] <- bits
+        em.Counts.[EC_REAL_CNT] <- c + 1
+        c
+    else
+        em.Counts.[EC_OVERFLOW] <- 1
+        -1
 
 let emittedAppendArg (em: EmittedSoA) (childRow: int) : int =
     ensure fun r -> r >= -1 && r < em.Args.Length

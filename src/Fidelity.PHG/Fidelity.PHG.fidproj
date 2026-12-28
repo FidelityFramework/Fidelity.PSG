@@ -19,5 +19,6 @@ sources = [
     "PhgCsrGraph.clef",
     "PhgScopeDelta.clef",
     "PhgForm.clef",
-    "PhgCertEmitted.clef"
+    "PhgCertEmitted.clef",
+    "PhgFswStores.clef"
 ]
