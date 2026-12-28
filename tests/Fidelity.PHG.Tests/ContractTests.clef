@@ -488,8 +488,8 @@ let formPopulateValidFooter (f: FormSoA) : unit =
     f.Counts.[FC_INFERRED_STATED] <- 1
 
 let testChainAndEnd (f: FormSoA) (u: int) (row: int) (used: int) : unit =
-    require (f.Counts.Length = FC_COUNTS_LEN)
-    if row >= 1 && u >= 0 && u < f.UnitStartRow.Length && u < f.UnitEndRow.Length && u < f.UnitDigest3.Length then
+    require (f.Counts.Length = FC_COUNTS_LEN && f.TargetInfo.Length = FT_TARGET_LEN && f.FrontChecksMask.Length = 1)
+    if row >= 1 && u >= 0 && u < f.Units.StartRow.Length && u < f.Units.EndRow.Length && u < f.Units.Digest3.Length then
         let _ = formAppendChain f row used u FSTATED_FALSE (-1) 0
         let _ = formEndUnit f u
         ()
@@ -513,13 +513,13 @@ let formRule2AndSyntheticAnchor () : bool =
     let f = formMakeMinimalValid ()
     let mutable ok = formVerifyStructure f errRow = FVER_OK
     // Row 0 sentinel corruption -> FVER_BROKEN_ROW0_SENTINEL
-    f.Con.[0] <- FCON_TNAME
+    f.Core.Con.[0] <- byteTag FCON_TNAME
     if formVerifyStructure f errRow <> FVER_BROKEN_ROW0_SENTINEL then ok <- false
-    f.Con.[0] <- FCON_NONE
+    f.Core.Con.[0] <- byteTag FCON_NONE
     // Con = 0 on row >= 1 -> FVER_BROKEN_ZERO_CON
-    f.Con.[1] <- FCON_NONE
+    f.Core.Con.[1] <- byteTag FCON_NONE
     if formVerifyStructure f errRow <> FVER_BROKEN_ZERO_CON then ok <- false
-    f.Con.[1] <- FCON_TCONST
+    f.Core.Con.[1] <- byteTag FCON_TCONST
     // Synthesized node (From = -1) without SyntheticAnchor -> FVER_BROKEN_MISSING_SYNTHETIC_ANCHOR
     let f2 = formSoaCreate 32
     let u0 = formBeginUnit f2
@@ -546,7 +546,7 @@ let formRule2AndSyntheticAnchor () : bool =
     testChainAndEnd f3 u3 rB 1
     formPopulateValidFooter f3
     if formVerifyStructure f3 errRow <> FVER_OK then ok <- false
-    f3.KidNode.[0] <- rB
+    f3.Kid.Node.[0] <- nodeIndex rB
     if formVerifyStructure f3 errRow <> FVER_BROKEN_CHILD_ORDER then ok <- false
     // Rule 2 single-parent (DAG) violation: same child rA referenced by two parents -> FVER_BROKEN_CHILD_ORDER
     let f4 = formSoaCreate 32
@@ -589,7 +589,7 @@ let formPoint158Rejections () : bool =
     testChainAndEnd f1 u1 letR 1
     formPopulateValidFooter f1
     if formVerifyStructure f1 errRow <> FVER_BROKEN_P158_USED_ON_DO then ok <- false
-    if letR >= 1 then f1.Flags.[letR] <- formPackFlags FSTATED_FALSE FBOUND_IN_MODULE
+    if letR >= 1 then f1.Core.Flags.[letR] <- byteTag (formPackFlags FSTATED_FALSE FBOUND_IN_MODULE)
     if formVerifyStructure f1 errRow <> FVER_OK then ok <- false
     // 2. P158: Exported without P_Export
     let f2 = formSoaCreate 32
@@ -696,7 +696,7 @@ let formPoint159ZeroMarksAndLimits () : bool =
     testChainAndEnd f1 u1 rApp 1
     formPopulateValidFooter f1
     if formVerifyStructure f1 errRow <> FVER_BROKEN_SILENT_ZERO_MARK then ok <- false
-    f1.KidAt.[1] <- FSTATED_TRUE
+    f1.Kid.At.[1] <- nodeIndex FSTATED_TRUE
     if formVerifyStructure f1 errRow <> FVER_OK then ok <- false
     // 2. TRecIn with bound = 0 -> FVER_BROKEN_SILENT_ZERO_MARK
     let f2 = formSoaCreate 32
@@ -706,7 +706,7 @@ let formPoint159ZeroMarksAndLimits () : bool =
     testChainAndEnd f2 u2 rRec 1
     formPopulateValidFooter f2
     if formVerifyStructure f2 errRow <> FVER_BROKEN_SILENT_ZERO_MARK then ok <- false
-    if rRec >= 1 then f2.Flags.[rRec] <- formPackFlags 0 FBOUND_IN_MODULE
+    if rRec >= 1 then f2.Core.Flags.[rRec] <- byteTag (formPackFlags 0 FBOUND_IN_MODULE)
     if formVerifyStructure f2 errRow <> FVER_OK then ok <- false
     // 3. TPrimAs with Num = 0 -> FVER_BROKEN_SILENT_ZERO_MARK
     let f3 = formSoaCreate 32
@@ -716,7 +716,7 @@ let formPoint159ZeroMarksAndLimits () : bool =
     testChainAndEnd f3 u3 rP 1
     formPopulateValidFooter f3
     if formVerifyStructure f3 errRow <> FVER_BROKEN_SILENT_ZERO_MARK then ok <- false
-    if rP >= 1 then f3.Num.[rP] <- 1
+    if rP >= 1 then f3.Core.Num.[rP] <- nodeIndex 1
     if formVerifyStructure f3 errRow <> FVER_OK then ok <- false
     // 4. QViewAs with partial = 0 -> FVER_BROKEN_SILENT_ZERO_MARK
     let f4 = formSoaCreate 32
@@ -726,7 +726,7 @@ let formPoint159ZeroMarksAndLimits () : bool =
     testChainAndEnd f4 u4 rV 1
     formPopulateValidFooter f4
     if formVerifyStructure f4 errRow <> FVER_BROKEN_SILENT_ZERO_MARK then ok <- false
-    if rV >= 1 then f4.Flags.[rV] <- formPackFlags FSTATED_TRUE 0
+    if rV >= 1 then f4.Core.Flags.[rV] <- byteTag (formPackFlags FSTATED_TRUE 0)
     if formVerifyStructure f4 errRow <> FVER_OK then ok <- false
     // 5. Point 160 FrontChecks < 23 -> FVER_BROKEN_FRONT_CHECKS_INCOMPLETE
     let f5 = formMakeMinimalValid ()
@@ -743,7 +743,7 @@ let formPoint159ZeroMarksAndLimits () : bool =
     let rTy = formInternType f7 FTY_NUM_REAL 0 noArgs 0
     let cNeg = formInternConst f7 FCONST_REAL FORM_NEG_ZERO_BITS 0 rTy
     let cPos = formInternConst f7 FCONST_REAL 0 0 rTy
-    if cNeg <> cPos || cNeg < 1 || f7.ConstVal0.[cNeg - 1] <> 0 then ok <- false
+    if cNeg <> cPos || cNeg < 1 || f7.ConstTbl.Val0.[cNeg - 1] <> 0 then ok <- false
     // 8. >45 type-parameter guard (`over_the_limit`)
     if formTryLegacyTVarDataId 0 <> 1 || formTryLegacyTVarDataId 44 <> 89 || formTryLegacyTVarDataId 45 <> -1 then ok <- false
     let f8 = formMakeMinimalValid ()
@@ -778,11 +778,11 @@ let formPreludeCutbackHostMetaAndFreeze () : bool =
     let c0 = formInternConst f FCONST_INT 100 0 iTy
     let r0 = formAppendNode f FCON_TCONST 0 iTy c0 0 0 1
     testChainAndEnd f u0 r0 1
-    let u0EndBefore = f.UnitEndRow.[0]
-    let d0Before = f.UnitDigest0.[0]
-    let d1Before = f.UnitDigest1.[0]
-    let d2Before = f.UnitDigest2.[0]
-    let d3Before = f.UnitDigest3.[0]
+    let u0EndBefore = f.Units.EndRow.[0]
+    let d0Before = f.Units.Digest0.[0]
+    let d1Before = f.Units.Digest1.[0]
+    let d2Before = f.Units.Digest2.[0]
+    let d3Before = f.Units.Digest3.[0]
     // Unit 1 (user edit v1)
     let u1 = formBeginUnit f
     let c1 = formInternConst f FCONST_INT 200 0 iTy
@@ -790,7 +790,7 @@ let formPreludeCutbackHostMetaAndFreeze () : bool =
     testChainAndEnd f u1 r1 1
     // Cutback to Unit 1 and replace with completely different Unit 1 (v2)
     let cutRow =
-        if f.Counts.[FC_UNIT] > 1 && 1 < f.UnitStartRow.Length && 1 < f.UnitMetaStart.Length then
+        if f.Counts.[FC_UNIT] > 1 && 1 < f.Units.StartRow.Length && 1 < f.Units.MetaStart.Length then
             formCutbackToUnit f 1
         else -1
     if cutRow <> u0EndBefore then ok <- false
@@ -798,19 +798,19 @@ let formPreludeCutbackHostMetaAndFreeze () : bool =
     let c2 = formInternConst f FCONST_INT 999 0 iTy
     let r2a = formAppendNode f FCON_TCONST 0 iTy c2 0 0 5
     let r2b = formAppendNode f FCON_TCONST 0 iTy c2 0 0 6
-    if u1b >= 0 && u1b < f.UnitStartRow.Length && u1b < f.UnitEndRow.Length && u1b < f.UnitDigest3.Length && r2a >= 1 && r2b >= 1 then
+    if u1b >= 0 && u1b < f.Units.StartRow.Length && u1b < f.Units.EndRow.Length && u1b < f.Units.Digest3.Length && r2a >= 1 && r2b >= 1 then
         let _ = formAppendChain f r2a 1 u1b FSTATED_FALSE (-1) 0
         let _ = formAppendChain f r2b 1 u1b FSTATED_FALSE (-1) 0
         let _ = formEndUnit f u1b
         ()
     // Unit 0 prefix row range and 256-bit digest MUST be byte- and index-identical!
-    if f.UnitEndRow.[0] <> u0EndBefore || f.UnitDigest0.[0] <> d0Before || f.UnitDigest1.[0] <> d1Before || f.UnitDigest2.[0] <> d2Before || f.UnitDigest3.[0] <> d3Before then
+    if f.Units.EndRow.[0] <> u0EndBefore || f.Units.Digest0.[0] <> d0Before || f.Units.Digest1.[0] <> d1Before || f.Units.Digest2.[0] <> d2Before || f.Units.Digest3.[0] <> d3Before then
         ok <- false
     // BackendHostMeta preservation (JsExtern | JsAsync | JsExportDefault | JsHostClass | JsBridge + RecFlag.Struct | NoCopy)
     let jsMask = (int FnFlag.JsExtern) ||| (int FnFlag.JsAsync) ||| (int FnFlag.JsExportDefault) ||| (int FnFlag.JsHostClass) ||| (int FnFlag.JsBridge)
     let hm0 = formAppendHostMeta f FMETA_FN r2a 1 jsMask 0 0 0
     let hm1 = formAppendHostMeta f FMETA_REC r2b 2 ((int RecFlag.Struct) ||| (int RecFlag.NoCopy)) 0 0 0
-    if hm0 < 0 || hm1 < 0 || f.MetaFlags.[hm0] <> jsMask || f.MetaFlags.[hm1] <> ((int RecFlag.Struct) ||| (int RecFlag.NoCopy)) then
+    if hm0 < 0 || hm1 < 0 || f.Meta.Flags.[hm0] <> jsMask || f.Meta.Flags.[hm1] <> ((int RecFlag.Struct) ||| (int RecFlag.NoCopy)) then
         ok <- false
     formPopulateValidFooter f
     formFreeze f
@@ -818,18 +818,18 @@ let formPreludeCutbackHostMetaAndFreeze () : bool =
     // 256-bit freeze digest tamper detection
     let actual : int array = Array.zeroCreate FREEZE_DIGEST_WORDS
     if not (formVerifyFreezeDigest f actual) then ok <- false
-    if hm0 >= 0 then f.MetaFlags.[hm0] <- 0
+    if hm0 >= 0 then f.Meta.Flags.[hm0] <- 0
     if formVerifyFreezeDigest f actual then ok <- false
-    if hm0 >= 0 then f.MetaFlags.[hm0] <- jsMask
-    if r2a >= 1 then f.Con.[r2a] <- FCON_QWILD
+    if hm0 >= 0 then f.Meta.Flags.[hm0] <- jsMask
+    if r2a >= 1 then f.Core.Con.[r2a] <- byteTag FCON_QWILD
     if formVerifyFreezeDigest f actual then ok <- false
-    if r2a >= 1 then f.Con.[r2a] <- FCON_TCONST
+    if r2a >= 1 then f.Core.Con.[r2a] <- byteTag FCON_TCONST
     if not (formVerifyFreezeDigest f actual) then ok <- false
     // Tampering with UnitChain digest or cutback boundary must be caught by freeze digest
-    let savedU0Dig = f.UnitDigest0.[0]
-    f.UnitDigest0.[0] <- savedU0Dig ^^^ 1
+    let savedU0Dig = f.Units.Digest0.[0]
+    f.Units.Digest0.[0] <- savedU0Dig ^^^ 1
     if formVerifyFreezeDigest f actual then ok <- false
-    f.UnitDigest0.[0] <- savedU0Dig
+    f.Units.Digest0.[0] <- savedU0Dig
     if not (formVerifyFreezeDigest f actual) then ok <- false
     // Deterministic --dump-form output across two independent calls + fail-closed small-buffer overflow
     let emptySrc : int array = Array.zeroCreate 8
@@ -864,14 +864,16 @@ let stage2aCertTamperAllFamilies () : bool =
     let cb = certBufCreate 64 2048 2048 512
     let mutable ok = true
 
-    // 1. Linear Farkas: x <= 3 && -x <= -5 with m = [1, 1] -> 0 <= -2 (valid)
+    // 1. Linear Farkas (P3 Sparse CSR): x <= 3 && -x <= -5 with m = [1, 1] -> 0 <= -2 (valid)
     let f32 = certTopI32 cb
-    let _ = certPushI32 cb 2; let _ = certPushI32 cb 1
+    let _ = certPushI32 cb 2; let _ = certPushI32 cb 1; let _ = certPushI32 cb 2
+    let _ = certPushI32 cb 0; let _ = certPushI32 cb 1; let _ = certPushI32 cb 2
+    let _ = certPushI32 cb 0; let _ = certPushI32 cb 0
     let f64 = certTopI64 cb
-    let _ = certPushI64 cb 1; let _ = certPushI64 cb (-1) // A
+    let _ = certPushI64 cb 1; let _ = certPushI64 cb (-1) // CSR coeffs
     let _ = certPushI64 cb 3; let _ = certPushI64 cb (-5) // b
     let _ = certPushI64 cb 1; let _ = certPushI64 cb 1    // m
-    let cFarkas = certCommit cb CFAM_LINEAR_FARKAS 0 1 0 f32 2 f64 6 0 0
+    let cFarkas = certCommit cb CFAM_LINEAR_FARKAS 0 1 0 f32 8 f64 6 0 0
     if cFarkas < 0 || certCheckOne cb cFarkas <> CERT_VERDICT_ACCEPTED then ok <- false
     // Tamper: negative multiplier -> reject; non-zero col sum -> reject; non-negative rhs -> reject
     testSetI64 cb (f64 + 4) (-1)
@@ -948,7 +950,7 @@ let stage2aCertTamperAllFamilies () : bool =
     if certCheckOne cb cEq <> CERT_VERDICT_REJECTED then ok <- false
     testSetI32 cb (eq32 + 4 + 3 * 3) 99
 
-    // 5. Prop / CDCL RUP: (1 v 2), (-1 v 2), (1 v -2), (-1 v -2) + learned (2)
+    // 5. Prop / CDCL LRAT RUP (`F5`): (1 v 2), (-1 v 2), (1 v -2), (-1 v -2) + learned (2) with LRAT hints
     let rup32 = certTopI32 cb
     let _ = certPushI32 cb 2; let _ = certPushI32 cb 4; let _ = certPushI32 cb 1
     let _ = certPushI32 cb 2; let _ = certPushI32 cb 2; let _ = certPushI32 cb 2; let _ = certPushI32 cb 2; let _ = certPushI32 cb 1
@@ -957,12 +959,19 @@ let stage2aCertTamperAllFamilies () : bool =
     let _ = certPushI32 cb 1; let _ = certPushI32 cb (-2)
     let _ = certPushI32 cb (-1); let _ = certPushI32 cb (-2)
     let _ = certPushI32 cb 2
-    let cRup = certCommit cb CFAM_PROP_RUP 0 5 0 rup32 17 0 0 0 0
+    // LRAT hints: c4=(2) via [0,1]; [] via [4,2,3]
+    let _ = certPushI32 cb 2; let _ = certPushI32 cb 0; let _ = certPushI32 cb 1
+    let _ = certPushI32 cb 3; let _ = certPushI32 cb 4; let _ = certPushI32 cb 2; let _ = certPushI32 cb 3
+    let cRup = certCommit cb CFAM_PROP_RUP 0 5 0 rup32 24 0 0 0 0
     if cRup < 0 || certCheckOne cb cRup <> CERT_VERDICT_ACCEPTED then ok <- false
     // Tamper: break 4th clause so formula is SAT -> reject
     testSetI32 cb (rup32 + 15) 2
     if certCheckOne cb cRup <> CERT_VERDICT_REJECTED then ok <- false
     testSetI32 cb (rup32 + 15) (-2)
+    // Tamper: corrupt LRAT hint (forward/self hint 4 for c4) -> reject!
+    testSetI32 cb (rup32 + 18) 4
+    if certCheckOne cb cRup <> CERT_VERDICT_REJECTED then ok <- false
+    testSetI32 cb (rup32 + 18) 0
 
     // 6. BitsFamily: mask AND `x &&& 7 in [0..7]` & shift `0 <= sh <= 63 < 64`
     let b64 = certTopI64 cb
@@ -1080,17 +1089,25 @@ let stage2aCertTamperAllFamilies () : bool =
     if certCheckOne cb cSos <> CERT_VERDICT_REJECTED then ok <- false
     testSetI64 cb (sos64 + 3) 1
 
-    // 16. Extension B (Float Envelope & Relational Coupling)
+    // 16. Extension B (Float Envelope & Relational Coupling, `N6`: [100..200]/[10..20] = [5..20], ulp=1 -> [4..21])
     let fl32 = certTopI32 cb
-    let _ = certPushI32 cb 3 // non-zero divisor guard
+    let _ = certPushI32 cb 3 // non-zero divisor guard + 4-corner quotient enclosure
     let fl64 = certTopI64 cb
-    let _ = certPushI64 cb 100; let _ = certPushI64 cb 200; let _ = certPushI64 cb 10; let _ = certPushI64 cb 20; let _ = certPushI64 cb 1; let _ = certPushI64 cb 5; let _ = certPushI64 cb 21
+    let _ = certPushI64 cb 100; let _ = certPushI64 cb 200; let _ = certPushI64 cb 10; let _ = certPushI64 cb 20; let _ = certPushI64 cb 1; let _ = certPushI64 cb 4; let _ = certPushI64 cb 21
     let cFl = certCommit cb CFAM_FLOAT_RELATIONAL CFLOAT_ENVELOPE 16 0 fl32 1 fl64 7 0 0
     if cFl < 0 || certCheckOne cb cFl <> CERT_VERDICT_ACCEPTED then ok <- false
     // Tamper: divisor interval [-10..20] crosses zero -> reject!
     testSetI64 cb (fl64 + 2) (-10)
     if certCheckOne cb cFl <> CERT_VERDICT_REJECTED then ok <- false
     testSetI64 cb (fl64 + 2) 10
+    // Tamper: ulp = 0 -> MUST REJECT (`N6`)!
+    testSetI64 cb (fl64 + 4) 0
+    if certCheckOne cb cFl <> CERT_VERDICT_REJECTED then ok <- false
+    testSetI64 cb (fl64 + 4) 1
+    // Tamper: loR = 5 (violating qMin - ulp = 4) -> MUST REJECT (`N6`)!
+    testSetI64 cb (fl64 + 5) 5
+    if certCheckOne cb cFl <> CERT_VERDICT_REJECTED then ok <- false
+    testSetI64 cb (fl64 + 5) 4
 
     // All 17 committed valid certs pass `certCheckAll` together!
     if not (certCheckAll cb) || cb.Hdr.[CH_ACCEPTED] <> 17 || cb.Hdr.[CH_REJECTED] <> 0 then ok <- false
@@ -1098,12 +1115,13 @@ let stage2aCertTamperAllFamilies () : bool =
     // Additional adversarial & sub-rule coverage across all newly hardened checkers:
     let cb2 = certBufCreate 32 8192 8192 512
 
-    // A1. BitsFamily sub-rules: CBITS_TNUM_RANGE & CBITS_SHIFT_SAFE (positive + tamper)
+    // A1. BitsFamily sub-rules: CBITS_TNUM_RANGE (`I3` `(tVal, tMask)` signed bit-63 semantics) & CBITS_SHIFT_SAFE
     let bt64 = certTopI64 cb2
-    let _ = certPushI64 cb2 (9223372036854775807 ^^^ 7); let _ = certPushI64 cb2 1; let _ = certPushI64 cb2 1; let _ = certPushI64 cb2 7
+    // tVal = 1, tMask = 6 (bits 1..2 unknown, bit 63 known 0) -> values {1,3,5,7} in [1..7]
+    let _ = certPushI64 cb2 1; let _ = certPushI64 cb2 6; let _ = certPushI64 cb2 1; let _ = certPushI64 cb2 7
     let cBt = certCommit cb2 CFAM_BITS CBITS_TNUM_RANGE 20 0 0 0 bt64 4 0 0
     if cBt < 0 || certCheckOne cb2 cBt <> CERT_VERDICT_ACCEPTED then ok <- false
-    testSetI64 cb2 (bt64 + 3) 5 // hiClaim < maxPos(7) -> reject!
+    testSetI64 cb2 (bt64 + 3) 5 // hiClaim < maxV(7) -> reject!
     if certCheckOne cb2 cBt <> CERT_VERDICT_REJECTED then ok <- false
     testSetI64 cb2 (bt64 + 3) 7
 
@@ -1162,19 +1180,18 @@ let stage2aCertTamperAllFamilies () : bool =
     if certCheckOne cb2 cAlg6 <> CERT_VERDICT_REJECTED then ok <- false
     testSetI64 cb2 (a6_64 + 2) (1 <<< 63)
 
-    // A5. Equality CEQ_FULL_ARITY4: out-of-order LCA congruence + commutative 2-ary + distinct (Kind,Sym) anti-collision!
-    // Nodes: 0=x, 1=y, 2=add(x,y) [comm=1], 3=add(y,x) [comm=1], 4=g(x,y) [kind=0,sym=65537] vs 5=h(x,y) [kind=1,sym=0]
+    // A5. Equality CEQ_FULL_ARITY4 (`I2` + `F5`): topological congruence + trusted `certIsCommBinop` (`BinOp.Plus`) + anti-collision!
     let eq4_32 = certTopI32 cb2
     let _ = certPushI32 cb2 4; let _ = certPushI32 cb2 2; let _ = certPushI32 cb2 3; let _ = certPushI32 cb2 2
     // node 0: kind=1, sym=10, ar=0, comm=0
     let _ = certPushI32 cb2 1; let _ = certPushI32 cb2 10; let _ = certPushI32 cb2 0; let _ = certPushI32 cb2 0; let _ = certPushI32 cb2 (-1); let _ = certPushI32 cb2 (-1); let _ = certPushI32 cb2 (-1); let _ = certPushI32 cb2 (-1)
     // node 1: kind=1, sym=11, ar=0, comm=0
     let _ = certPushI32 cb2 1; let _ = certPushI32 cb2 11; let _ = certPushI32 cb2 0; let _ = certPushI32 cb2 0; let _ = certPushI32 cb2 (-1); let _ = certPushI32 cb2 (-1); let _ = certPushI32 cb2 (-1); let _ = certPushI32 cb2 (-1)
-    // node 2: kind=2, sym=42, ar=2, comm=1, args=(0,1)
-    let _ = certPushI32 cb2 2; let _ = certPushI32 cb2 42; let _ = certPushI32 cb2 2; let _ = certPushI32 cb2 1; let _ = certPushI32 cb2 0; let _ = certPushI32 cb2 1; let _ = certPushI32 cb2 (-1); let _ = certPushI32 cb2 (-1)
-    // node 3: kind=2, sym=42, ar=2, comm=1, args=(1,0) (swapped commutative!)
-    let _ = certPushI32 cb2 2; let _ = certPushI32 cb2 42; let _ = certPushI32 cb2 2; let _ = certPushI32 cb2 1; let _ = certPushI32 cb2 1; let _ = certPushI32 cb2 0; let _ = certPushI32 cb2 (-1); let _ = certPushI32 cb2 (-1)
-    // Steps intentionally OUT-OF-ORDER: congruence (2,3) BEFORE base (0,0) (actually comm doesn't even need base, test 1->0 too)
+    // node 2: BinOp.Plus (trusted commutative), args=(0,1)
+    let _ = certPushI32 cb2 CEQ_EG_BINOP; let _ = certPushI32 cb2 CEQ_TOK_PLUS; let _ = certPushI32 cb2 2; let _ = certPushI32 cb2 0; let _ = certPushI32 cb2 0; let _ = certPushI32 cb2 1; let _ = certPushI32 cb2 (-1); let _ = certPushI32 cb2 (-1)
+    // node 3: BinOp.Plus (trusted commutative), args=(1,0) (swapped commutative!)
+    let _ = certPushI32 cb2 CEQ_EG_BINOP; let _ = certPushI32 cb2 CEQ_TOK_PLUS; let _ = certPushI32 cb2 2; let _ = certPushI32 cb2 0; let _ = certPushI32 cb2 1; let _ = certPushI32 cb2 0; let _ = certPushI32 cb2 (-1); let _ = certPushI32 cb2 (-1)
+    // Topologically valid steps: congruence (2,3) uses trusted Plus commutativity, plus base (0,1)
     let _ = certPushI32 cb2 2; let _ = certPushI32 cb2 2; let _ = certPushI32 cb2 3
     let _ = certPushI32 cb2 1; let _ = certPushI32 cb2 0; let _ = certPushI32 cb2 1
     let eq4_B = certTopByte cb2
@@ -1185,10 +1202,10 @@ let stage2aCertTamperAllFamilies () : bool =
     testSetI32 cb2 (eq4_32 + 4 + 2 * 8) 1; testSetI32 cb2 (eq4_32 + 4 + 2 * 8 + 1) 0
     testSetI32 cb2 (eq4_32 + 4 + 3 * 8) 0; testSetI32 cb2 (eq4_32 + 4 + 3 * 8 + 1) 65537
     if certCheckOne cb2 cEq4 <> CERT_VERDICT_REJECTED then ok <- false
-    testSetI32 cb2 (eq4_32 + 4 + 2 * 8) 2; testSetI32 cb2 (eq4_32 + 4 + 2 * 8 + 1) 42
-    testSetI32 cb2 (eq4_32 + 4 + 3 * 8) 2; testSetI32 cb2 (eq4_32 + 4 + 3 * 8 + 1) 42
+    testSetI32 cb2 (eq4_32 + 4 + 2 * 8) CEQ_EG_BINOP; testSetI32 cb2 (eq4_32 + 4 + 2 * 8 + 1) CEQ_TOK_PLUS
+    testSetI32 cb2 (eq4_32 + 4 + 3 * 8) CEQ_EG_BINOP; testSetI32 cb2 (eq4_32 + 4 + 3 * 8 + 1) CEQ_TOK_PLUS
 
-    // A6. Prop RUP with non-prefix `isOrig` in BytePool: orig=[1,2], orig=[-1,2], learned=[2], orig=[-2]
+    // A6. Prop LRAT RUP with non-prefix `isOrig` in BytePool: orig=[1,2], orig=[-1,2], learned=[2], orig=[-2]
     let nr32 = certTopI32 cb2
     let _ = certPushI32 cb2 2; let _ = certPushI32 cb2 3; let _ = certPushI32 cb2 1
     let _ = certPushI32 cb2 2; let _ = certPushI32 cb2 2; let _ = certPushI32 cb2 1; let _ = certPushI32 cb2 1
@@ -1196,9 +1213,12 @@ let stage2aCertTamperAllFamilies () : bool =
     let _ = certPushI32 cb2 (-1); let _ = certPushI32 cb2 2
     let _ = certPushI32 cb2 2
     let _ = certPushI32 cb2 (-2)
+    // LRAT hints: c2=(2) via [0,1]; [] via [2,3]
+    let _ = certPushI32 cb2 2; let _ = certPushI32 cb2 0; let _ = certPushI32 cb2 1
+    let _ = certPushI32 cb2 2; let _ = certPushI32 cb2 2; let _ = certPushI32 cb2 3
     let nrB = certTopByte cb2
     let _ = certPushByte cb2 1; let _ = certPushByte cb2 1; let _ = certPushByte cb2 0; let _ = certPushByte cb2 1
-    let cNr = certCommit cb2 CFAM_PROP_RUP 0 28 0 nr32 13 0 0 nrB 4
+    let cNr = certCommit cb2 CFAM_PROP_RUP 0 28 0 nr32 19 0 0 nrB 4
     if cNr < 0 || certCheckOne cb2 cNr <> CERT_VERDICT_ACCEPTED then ok <- false
     // Tamper: mark clause 3 (`[-2]`) as learned (`0`) when it is NOT RUP -> reject!
     testSetByte cb2 (nrB + 3) 0
@@ -1269,7 +1289,8 @@ let stage2aEmittedWidthsAndScratch () : bool =
     let wUnset = widthByteUnsettled ()
     let e0 = emittedAppendNode em EKIND_CONST EFLAG_EAGER rConst 1 1 0 0 wU8 wU8 false false
     let e1 = emittedAppendNode em EKIND_CONST EFLAG_EAGER rConst 2 2 0 0 wI16 wI16 false false
-    let e2 = emittedAppendNode em EKIND_PRIM EFLAG_PARTIAL_OP rPrim 0 1 0 0 wI16Chk wI64 false false
+    // I1: Safe widening `proven = i8 EXACT_NO_OVF` -> `emitted = i16 CHECKED` (`range(i8) <= range(i16)`).
+    let e2 = emittedAppendNode em EKIND_PRIM EFLAG_PARTIAL_OP rPrim 0 1 0 0 wI16Chk wI8 false false
     let e3 = emittedAppendNode em EKIND_CHECK EFLAG_CHECK_SITE rConst 0 1 0 0 wU8 wU8 true true
     let errRow : int array = Array.create 1 (-1)
     if e0 <> 0 || e1 <> 1 || e2 <> 2 || e3 <> 3 then
@@ -1282,26 +1303,32 @@ let stage2aEmittedWidthsAndScratch () : bool =
             ok <- false
         if emittedVerifyAgainstForm em f errRow <> EMIT_VER_OK then ok <- false
 
-        // Soundness boundary checks on `widthByteWithinProven`:
-        //   u32 [0..2^32-1] NOT within i32 [-2^31..2^31-1]
-        //   i8 [-128..127] NOT within u16 [0..65535]
-        //   u8 [0..255] IS within i16 [-32768..32767]
-        //   WCLASS_VOID NOT within i32
-        //   EXACT_NO_OVF NOT within CHECKED (unproven overflow elision!)
-        //   settled NOT within unsettled
-        //   CHECKED IS within EXACT_NO_OVF (redundant runtime check is safe)
-        if widthByteWithinProven wU32 wI32 ||
-           widthByteWithinProven wI8 wU16 ||
-           not (widthByteWithinProven wU8 wI16) ||
+        // I1 Soundness boundary checks on `widthByteWithinProven emittedW provenW` (`range(provenW) <= range(emittedW)`):
+        //   emitted i8  vs proven i32 -> REJECTED (silent truncation!)
+        //   emitted u8  vs proven i16 -> REJECTED (silent sign drop!)
+        //   emitted i8  vs proven u8  -> REJECTED (u8 [0..255] overflows i8 [-128..127]!)
+        //   emitted i32 vs proven u32 -> REJECTED (u32 overflows i32!)
+        //   emitted u16 vs proven i8  -> REJECTED (negative i8 overflows u16!)
+        //   emitted i64 vs proven u8  -> ACCEPTED (safe widening!)
+        //   emitted i16 vs proven u8  -> ACCEPTED (safe widening!)
+        //   emitted i16 (EXACT_NO_OVF) vs proven i16Chk (CHECKED) -> REJECTED (unproven overflow elision!)
+        //   emitted i16Chk (CHECKED) vs proven i16 (EXACT_NO_OVF) -> ACCEPTED (redundant check is safe!)
+        if widthByteWithinProven wI8 wI32 ||
+           widthByteWithinProven wU8 wI16 ||
+           widthByteWithinProven wI8 wU8 ||
+           widthByteWithinProven wI32 wU32 ||
+           widthByteWithinProven wU16 wI8 ||
            widthByteWithinProven wVoid wI32 ||
-           widthByteWithinProven wI16 wI64 ||
+           widthByteWithinProven wI16 wI16Chk ||
            widthByteWithinProven wU8 wUnset ||
+           not (widthByteWithinProven wI64 wU8) ||
+           not (widthByteWithinProven wI16 wU8) ||
            not (widthByteWithinProven wUnset wUnset) ||
            not (widthByteWithinProven wI16Chk wI16) then
             ok <- false
 
-        // Structural audit rejects bound widening (emitted i64 > proven u8)
-        em.Widths.[e0] <- wI64
+        // I1: Structural audit rejects silent truncation/signedness escape (emitted i8 cannot hold proven u8 [0..255])
+        em.Widths.[e0] <- wI8
         if emittedVerifyAgainstForm em f errRow <> EMIT_VER_WIDENED_BOUND || errRow.[0] <> e0 then ok <- false
         em.Widths.[e0] <- wU8
 
@@ -1355,6 +1382,212 @@ let stage2aEmittedWidthsAndScratch () : bool =
         ok <- false
     ok
 
+/// Gate 1 Foundation + Addendum Native Verification (F2, F5, F6, I1, I2, I3, N5, N6, N7, P3, P6, P7).
+let gate1FoundationAndAddendum () : bool =
+    let mutable ok = true
+    let noArgs : int array = Array.zeroCreate 0
+    let errRow : int array = Array.create 1 (-1)
+
+    // F2 + N7: Unit 0 LaterParts preserved across cutback; side-table-only edit in u > 0 changes UnitDigest0..3; Merkle chain & TargetInfo in u=0
+    let f = formSoaCreate 64
+    f.TargetInfo.[FT_WORD_SIZE] <- 64
+    let u0 = formBeginUnit f
+    let iTy = formInternType f FTY_NUM_INT 0 noArgs 0
+    let c0 = formInternConst f FCONST_INT 10 0 iTy
+    let r0 = formAppendNode f FCON_TCONST 0 iTy c0 0 0 1
+    let lp0 = formAppendLaterPart f FLPART_EXPORT false r0 0 0
+    if lp0 < 0 || f.Counts.[FC_LATER_PART] <> 1 then ok <- false
+    testChainAndEnd f u0 r0 1
+    let u1a = formBeginUnit f
+    let c1a = formInternConst f FCONST_INT 20 0 iTy
+    let r1a = formAppendNode f FCON_TCONST 0 iTy c1a 0 0 2
+    let _ = formAppendLaterPart f FLPART_GRADE_ZERO false r1a 0 0
+    let _ = formAppendHostMeta f FMETA_FN r1a 1 11 0 0 0
+    testChainAndEnd f u1a r1a 1
+    let d1a0 = f.Units.Digest0.[1]
+    let d1a1 = f.Units.Digest1.[1]
+    // Cutback to Unit 1 MUST preserve Unit 0 LaterPart (`FC_LATER_PART = 1`, NOT 0!)
+    if f.Counts.[FC_UNIT] > 1 && 1 < f.Units.StartRow.Length then
+        let _ = formCutbackToUnit f 1
+        ()
+    else ok <- false
+    if f.Counts.[FC_LATER_PART] <> 1 then ok <- false
+    // Same Form row in Unit 1, DIFFERENT side-table metadata -> MUST change UnitDigest0..3.[1]!
+    let u1b = formBeginUnit f
+    let c1b = formInternConst f FCONST_INT 20 0 iTy
+    let r1b = formAppendNode f FCON_TCONST 0 iTy c1b 0 0 2
+    let _ = formAppendLaterPart f FLPART_GRADE_ZERO false r1b 0 0
+    let _ = formAppendHostMeta f FMETA_FN r1b 1 99 0 0 0
+    testChainAndEnd f u1b r1b 1
+    if f.Units.Digest0.[1] = d1a0 && f.Units.Digest1.[1] = d1a1 then ok <- false
+
+    // P6: FormInternHash open-addressed interning matches exact deduplication + cutback resync (`F2`/`P6`)
+    let ih = formInternHashCreate 256
+    let fIh = formSoaCreate 64
+    let uIh0 = formBeginUnit fIh
+    let tA = formInternTypeFast fIh ih FTY_NUM_INT 0 noArgs 0
+    let tB = formInternTypeFast fIh ih FTY_NUM_INT 0 noArgs 0
+    let cA = formInternConstFast fIh ih FCONST_INT 12345 0 tA
+    let cB = formInternConstFast fIh ih FCONST_INT 12345 0 tA
+    let kA = formInternCtorFast fIh ih FCTOR_CASE 7 2
+    let kB = formInternCtorFast fIh ih FCTOR_CASE 7 2
+    if tA < 0 || tA <> tB || cA < 1 || cA <> cB || kA < 1 || kA <> kB then ok <- false
+    let rIh0 = formAppendNode fIh FCON_TCONST 0 tA cA 0 0 1
+    testChainAndEnd fIh uIh0 rIh0 1
+    let uIh1 = formBeginUnit fIh
+    let cTmp = formInternConstFast fIh ih FCONST_INT 77777 0 tA
+    let rIh1 = formAppendNode fIh FCON_TCONST 0 tA cTmp 0 0 2
+    testChainAndEnd fIh uIh1 rIh1 1
+    if fIh.Counts.[FC_UNIT] > 1 && 1 < fIh.Units.StartRow.Length then
+        let _ = formCutbackToUnit fIh 1
+        formInternHashSync fIh ih
+    else ok <- false
+    let uIh1b = formBeginUnit fIh
+    let cNew1 = formInternConstFast fIh ih FCONST_INT 88888 0 tA
+    let cNew2 = formInternConstFast fIh ih FCONST_INT 88888 0 tA
+    let cOld = formInternConstFast fIh ih FCONST_INT 12345 0 tA
+    if cNew1 <> cTmp || cNew2 <> cNew1 || cOld <> cA then ok <- false
+    let rIh1b = formAppendNode fIh FCON_TCONST 0 tA cNew1 0 0 3
+    testChainAndEnd fIh uIh1b rIh1b 1
+
+    // F6: Narrow FormSoA footprint check (`formSoaCreate 65536` < 16 MB)
+    let fMem = formSoaCreate 65536
+    let bytes64k = formAllocatedBytes fMem
+    if bytes64k <= 0 || bytes64k > 16 * 1048576 then ok <- false
+
+    // P7: WorkBitset64 DirtyWordBits & WorkingScratchSoA DirtyNodeBits NEVER overflow across 500 toggles
+    let wbP7 = wbCreate 128
+    let mutable t = 0
+    while t < 500 do
+        wbSet wbP7 3; wbClear wbP7 3
+        t <- t + 1
+    if wbP7.DirtyCnt.[1] <> 0 || wbP7.DirtyCnt.[0] <> 1 then ok <- false
+    wbResetDirty wbP7
+    if wbP7.DirtyCnt.[0] <> 0 || wbP7.DirtyWordBits.[0] <> 0 then ok <- false
+    let wsP7 = workingScratchCreate 8 16
+    let mP7 = wsMark wsP7
+    t <- 0
+    while t < 500 do
+        wsSetNodeAux wsP7 2 42; wsSetNodeAux wsP7 2 0
+        t <- t + 1
+    if wsP7.Hdr.[WS_DIRTY_OVERFLOW] <> 0 || wsP7.Hdr.[WS_DIRTY_NODE_CNT] <> 1 then ok <- false
+    wsResetFunction wsP7 mP7
+    if wsP7.Hdr.[WS_DIRTY_NODE_CNT] <> 0 || wsP7.DirtyNodeBits.[0] <> 0 then ok <- false
+
+    // I2 + F5: Forged cmU/cmV on non-commutative Minus MUST be rejected; out-of-order unproven congruence MUST be rejected!
+    let cb = certBufCreate 32 8192 2048 512
+    let fEq32 = certTopI32 cb
+    let _ = certPushI32 cb 4; let _ = certPushI32 cb 2; let _ = certPushI32 cb 3; let _ = certPushI32 cb 1
+    let _ = certPushI32 cb 1; let _ = certPushI32 cb 10; let _ = certPushI32 cb 0; let _ = certPushI32 cb 0; let _ = certPushI32 cb (-1); let _ = certPushI32 cb (-1); let _ = certPushI32 cb (-1); let _ = certPushI32 cb (-1)
+    let _ = certPushI32 cb 1; let _ = certPushI32 cb 11; let _ = certPushI32 cb 0; let _ = certPushI32 cb 0; let _ = certPushI32 cb (-1); let _ = certPushI32 cb (-1); let _ = certPushI32 cb (-1); let _ = certPushI32 cb (-1)
+    // Non-commutative Minus (TokenKind.Minus = 65) with FORGED cmU=1, cmV=1!
+    let _ = certPushI32 cb CEQ_EG_BINOP; let _ = certPushI32 cb 65; let _ = certPushI32 cb 2; let _ = certPushI32 cb 1; let _ = certPushI32 cb 0; let _ = certPushI32 cb 1; let _ = certPushI32 cb (-1); let _ = certPushI32 cb (-1)
+    let _ = certPushI32 cb CEQ_EG_BINOP; let _ = certPushI32 cb 65; let _ = certPushI32 cb 2; let _ = certPushI32 cb 1; let _ = certPushI32 cb 1; let _ = certPushI32 cb 0; let _ = certPushI32 cb (-1); let _ = certPushI32 cb (-1)
+    let _ = certPushI32 cb 2; let _ = certPushI32 cb 2; let _ = certPushI32 cb 3
+    let fEqB = certTopByte cb
+    let _ = certPushByte cb 0
+    let cForgeComm = certCommit cb CFAM_EQUALITY_EGRAPH CEQ_FULL_ARITY4 1 0 fEq32 (4 + 32 + 3) 0 0 fEqB 1
+    if cForgeComm < 0 || certCheckOne cb cForgeComm <> CERT_VERDICT_REJECTED then ok <- false
+
+    // Out-of-order congruence: f(0)=f(1) BEFORE base 0=1 MUST be rejected fail-closed!
+    let ooo32 = certTopI32 cb
+    let _ = certPushI32 cb 4; let _ = certPushI32 cb 2; let _ = certPushI32 cb 3; let _ = certPushI32 cb 2
+    let _ = certPushI32 cb 1; let _ = certPushI32 cb 10; let _ = certPushI32 cb 0; let _ = certPushI32 cb 0; let _ = certPushI32 cb (-1); let _ = certPushI32 cb (-1); let _ = certPushI32 cb (-1); let _ = certPushI32 cb (-1)
+    let _ = certPushI32 cb 1; let _ = certPushI32 cb 11; let _ = certPushI32 cb 0; let _ = certPushI32 cb 0; let _ = certPushI32 cb (-1); let _ = certPushI32 cb (-1); let _ = certPushI32 cb (-1); let _ = certPushI32 cb (-1)
+    let _ = certPushI32 cb 4; let _ = certPushI32 cb 77; let _ = certPushI32 cb 1; let _ = certPushI32 cb 0; let _ = certPushI32 cb 0; let _ = certPushI32 cb (-1); let _ = certPushI32 cb (-1); let _ = certPushI32 cb (-1)
+    let _ = certPushI32 cb 4; let _ = certPushI32 cb 77; let _ = certPushI32 cb 1; let _ = certPushI32 cb 0; let _ = certPushI32 cb 1; let _ = certPushI32 cb (-1); let _ = certPushI32 cb (-1); let _ = certPushI32 cb (-1)
+    let _ = certPushI32 cb 2; let _ = certPushI32 cb 2; let _ = certPushI32 cb 3 // out-of-order BEFORE base!
+    let _ = certPushI32 cb 1; let _ = certPushI32 cb 0; let _ = certPushI32 cb 1
+    let oooB = certTopByte cb
+    let _ = certPushByte cb 0; let _ = certPushByte cb 1
+    let cOoo = certCommit cb CFAM_EQUALITY_EGRAPH CEQ_FULL_ARITY4 2 0 ooo32 (4 + 32 + 6) 0 0 oooB 2
+    if cOoo < 0 || certCheckOne cb cOoo <> CERT_VERDICT_REJECTED then ok <- false
+
+    // I3: Signed bit-63 unknown tnum rejects [1..3] and accepts [(1<<<63)|||1 .. 3]
+    let signBit = 1 <<< 63
+    let i3Off = certTopI64 cb
+    let _ = certPushI64 cb 1; let _ = certPushI64 cb (signBit ||| 2); let _ = certPushI64 cb 1; let _ = certPushI64 cb 3
+    let cI3Bad = certCommit cb CFAM_BITS CBITS_TNUM_RANGE 3 0 0 0 i3Off 4 0 0
+    if cI3Bad < 0 || certCheckOne cb cI3Bad <> CERT_VERDICT_REJECTED then ok <- false
+    testSetI64 cb (i3Off + 2) (signBit ||| 1)
+    if certCheckOne cb cI3Bad <> CERT_VERDICT_ACCEPTED then ok <- false
+
+    // N5: CEUCLID_TRUNC_DIVMOD accepts -7 / 3 = -2 rem -1, rejects Euclidean -7 = -3*3 + 2
+    let n5Off = certTopI64 cb
+    let _ = certPushI64 cb (-7); let _ = certPushI64 cb 3; let _ = certPushI64 cb (-2); let _ = certPushI64 cb (-1)
+    let cN5 = certCommit cb CFAM_EUCLIDEAN_NONLINEAR CEUCLID_TRUNC_DIVMOD 4 0 0 0 n5Off 4 0 0
+    if cN5 < 0 || certCheckOne cb cN5 <> CERT_VERDICT_ACCEPTED then ok <- false
+    testSetI64 cb (n5Off + 2) (-3); testSetI64 cb (n5Off + 3) 2
+    if certCheckOne cb cN5 <> CERT_VERDICT_REJECTED then ok <- false
+
+    // N6: CFLOAT_ENVELOPE negative divisor + non-exact division + out-of-envelope loR rejection
+    let n6Off32 = certTopI32 cb
+    let _ = certPushI32 cb 3
+    let n6Off64 = certTopI64 cb
+    // [100..200] / [-20..-10] = [-20..-5], ulp=1 -> [-21..-4]
+    let _ = certPushI64 cb 100; let _ = certPushI64 cb 200; let _ = certPushI64 cb (-20); let _ = certPushI64 cb (-10)
+    let _ = certPushI64 cb 1; let _ = certPushI64 cb (-21); let _ = certPushI64 cb (-4)
+    let cN6Neg = certCommit cb CFAM_FLOAT_RELATIONAL CFLOAT_ENVELOPE 5 0 n6Off32 1 n6Off64 7 0 0
+    if cN6Neg < 0 || certCheckOne cb cN6Neg <> CERT_VERDICT_ACCEPTED then ok <- false
+    testSetI64 cb (n6Off64 + 5) (-20)
+    if certCheckOne cb cN6Neg <> CERT_VERDICT_REJECTED then ok <- false
+    testSetI64 cb (n6Off64 + 5) (-9223372036854775807)
+    if certCheckOne cb cN6Neg <> CERT_VERDICT_REJECTED then ok <- false
+    testSetI64 cb (n6Off64 + 5) (-21)
+    // [-11..-10] / [3..3] -> floor(-11/3)=-4, ceil(-10/3)=-3, ulp=1 -> [-5..-2]
+    let n6bOff32 = certTopI32 cb
+    let _ = certPushI32 cb 3
+    let n6bOff64 = certTopI64 cb
+    let _ = certPushI64 cb (-11); let _ = certPushI64 cb (-10); let _ = certPushI64 cb 3; let _ = certPushI64 cb 3
+    let _ = certPushI64 cb 1; let _ = certPushI64 cb (-5); let _ = certPushI64 cb (-2)
+    let cN6Frac = certCommit cb CFAM_FLOAT_RELATIONAL CFLOAT_ENVELOPE 6 0 n6bOff32 1 n6bOff64 7 0 0
+    if cN6Frac < 0 || certCheckOne cb cN6Frac <> CERT_VERDICT_ACCEPTED then ok <- false
+    testSetI64 cb (n6bOff64 + 5) (-4)
+    if certCheckOne cb cN6Frac <> CERT_VERDICT_REJECTED then ok <- false
+
+    // N7: CFAM_PROP_RUP MUST reject forged empty original clause (`ln = 0` with `isOrig = 1`) fail-closed!
+    let emp32 = certTopI32 cb
+    let _ = certPushI32 cb 1; let _ = certPushI32 cb 1; let _ = certPushI32 cb 0
+    let _ = certPushI32 cb 0 // empty original clause length = 0!
+    let _ = certPushI32 cb 1; let _ = certPushI32 cb 0 // empty-clause hint referencing c0
+    let empB = certTopByte cb
+    let _ = certPushByte cb 1
+    let cEmpOrig = certCommit cb CFAM_PROP_RUP 0 7 0 emp32 6 0 0 empB 1
+    if cEmpOrig < 0 || certCheckOne cb cEmpOrig <> CERT_VERDICT_REJECTED then ok <- false
+
+    // P3: Sparse CSR Farkas MUST reject malformed `vid` even on a row with multiplier `mv = 0`!
+    let fz32 = certTopI32 cb
+    let _ = certPushI32 cb 3; let _ = certPushI32 cb 1; let _ = certPushI32 cb 3
+    let _ = certPushI32 cb 0; let _ = certPushI32 cb 1; let _ = certPushI32 cb 2; let _ = certPushI32 cb 3
+    let _ = certPushI32 cb 0; let _ = certPushI32 cb 0; let _ = certPushI32 cb 99 // invalid vid=99 on row 2!
+    let fz64 = certTopI64 cb
+    let _ = certPushI64 cb 1; let _ = certPushI64 cb (-1); let _ = certPushI64 cb 1
+    let _ = certPushI64 cb 3; let _ = certPushI64 cb (-5); let _ = certPushI64 cb 0
+    let _ = certPushI64 cb 1; let _ = certPushI64 cb 1; let _ = certPushI64 cb 0 // mv[2] = 0
+    let cFkZero = certCommit cb CFAM_LINEAR_FARKAS 0 8 0 fz32 10 fz64 9 0 0
+    if cFkZero < 0 || certCheckOne cb cFkZero <> CERT_VERDICT_REJECTED then ok <- false
+
+    // N7: EmittedSoA em.Args DAG validation + Form.Con-derived partial op check + ProvenCertIdx binding
+    let fN7 = formMakeMinimalValid ()
+    let emN7 = emittedSoaCreate 4 4
+    let wU8 = widthByteFromIntRange 0 255 WOVF_EXACT_NO_OVF
+    let wI64 = widthByteMake true WCLASS_I64 WOVF_CHECKED true
+    let a0 = emittedAppendArg emN7 0 // self-cycle child = 0 for row 0!
+    let rBadArg = if a0 >= 0 then emittedAppendNode emN7 EKIND_CONST EFLAG_EAGER 1 0 1 a0 1 wI64 wI64 false false else -1
+    if rBadArg <> 0 || emittedVerifyAgainstForm emN7 fN7 errRow <> EMIT_VER_BAD_ARGS then ok <- false
+    // Fix args, test EKIND_PRIM with EFLAG_PARTIAL_OP CLEARED on FCON_TCONST -> MUST REJECT!
+    emN7.ArgCount.[0] <- nodeIndex 0
+    emN7.Kind.[0] <- byteTag EKIND_PRIM
+    emN7.Flags.[0] <- flags16 EFLAG_EAGER
+    if emittedVerifyAgainstForm emN7 fN7 errRow <> EMIT_VER_UNVERIFIED_PARTIAL_OP then ok <- false
+    // Test ProvenCertIdx binding: narrowed u8 without accepted cert -> EMIT_VER_UNBOUND_PROVEN_CERT; bound to accepted cert -> EMIT_VER_OK
+    emN7.Kind.[0] <- byteTag EKIND_CONST
+    emN7.Widths.[0] <- wU8; emN7.ProvenWidth.[0] <- wU8
+    if emittedVerifyCertBindings emN7 cb errRow <> EMIT_VER_UNBOUND_PROVEN_CERT then ok <- false
+    emittedBindCerts emN7 0 cI3Bad (-1)
+    if emittedVerifyCertBindings emN7 cb errRow <> EMIT_VER_OK then ok <- false
+    ok
+
 [<EntryPoint>]
 let main (_argv: string array) : int =
     if not (writeEndpoints ()) then
@@ -1402,7 +1635,11 @@ let main (_argv: string array) : int =
     elif not (stage2aEmittedWidthsAndScratch ()) then
         Console.ewriteln "Stage 2A EmittedSoA, 1-byte post-mono Widths & watermark scratch failed"
         15
+    elif not (gate1FoundationAndAddendum ()) then
+        Console.ewriteln "Gate 1 foundation & addendum integrity tests failed"
+        16
     else
         Console.writeln "PHG contracts passed"
         Console.writeln "Stage 2A certificates, EmittedSoA, Widths & scratch passed"
+        Console.writeln "Gate 1 foundation & addendum integrity passed"
         0

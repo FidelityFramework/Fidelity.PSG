@@ -10,6 +10,10 @@ type SourceOffset : struct = { Pos: int } invariant (-1 <= Pos && Pos <= 2147483
 
 type NodeIndex : struct = { Idx: int } invariant (-2147483648 <= Idx && Idx <= 2147483647)
 
+type ByteTag : struct = { Val: int } invariant (0 <= Val && Val <= 255)
+
+type Flags16 : struct = { Bits: int } invariant (0 <= Bits && Bits <= 65535)
+
 type SmallCount : struct = { N: int } invariant (-32768 <= N && N <= 32767)
 
 let sourceOffset (x: int) : SourceOffset =
@@ -18,6 +22,14 @@ let sourceOffset (x: int) : SourceOffset =
 let nodeIndex (x: int) : NodeIndex =
     ensure fun r -> x < -2147483648 || x > 2147483647 || r.Idx = x
     if x >= -2147483648 && x <= 2147483647 then { Idx = x } else { Idx = -1 }
+
+let byteTag (v: int) : ByteTag =
+    ensure fun r -> 0 <= r.Val && r.Val <= 255 && (v < 0 || v > 255 || r.Val = v)
+    if v >= 0 && v <= 255 then { Val = v } else { Val = 0 }
+
+let flags16 (v: int) : Flags16 =
+    ensure fun r -> 0 <= r.Bits && r.Bits <= 65535 && (v < 0 || v > 65535 || r.Bits = v)
+    if v >= 0 && v <= 65535 then { Bits = v } else { Bits = 0 }
 
 let smallCount (x: int) : SmallCount =
     if x >= -32768 && x <= 32767 then { N = x } else { N = 0 }
