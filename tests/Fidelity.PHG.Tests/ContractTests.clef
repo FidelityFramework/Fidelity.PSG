@@ -1588,6 +1588,329 @@ let gate1FoundationAndAddendum () : bool =
     if emittedVerifyCertBindings emN7 cb errRow <> EMIT_VER_OK then ok <- false
     ok
 
+/// Gate 2 (Stage 2B-2): Premise/Goal-Bound `certVerifyBoundOne`, `N7` RUP Original-Clause Binding,
+/// Exact 3-Bridge Star-Hub (`BEV_*`), Forbidden Direct `E-Graph <-> Seq`, Negative `LkInteger`,
+/// `Clef64` `in_range (not_ e)` Overflow, Mandatory `Seq` `sized` Proof, `Bits` `RBlast`/`RLaw`/`RLinear`,
+/// Shared Sequent DAG (`ByCut`, `ByCases`, `ByInduction` Tag-0 `ren` & Tag-2 `mren`), & Cross-Site `EmittedSoA` Rejection.
+let gate2BoundCertsStarHubAndDag () : bool =
+    let mutable ok = true
+    let cb = certBufCreate 64 4096 4096 1024
+    let sitePrems : int array = Array.zeroCreate 32
+
+    // 1. Bound Farkas + 1-bit tamper on NeedId, Site, PremiseHash, GoalHash, and substituted leaf row
+    let f32 = certTopI32 cb
+    let _ = certPushI32 cb 2; let _ = certPushI32 cb 1; let _ = certPushI32 cb 2
+    let _ = certPushI32 cb 0; let _ = certPushI32 cb 1; let _ = certPushI32 cb 2
+    let _ = certPushI32 cb 0; let _ = certPushI32 cb 0
+    let f64 = certTopI64 cb
+    let _ = certPushI64 cb 1; let _ = certPushI64 cb (-1)
+    let _ = certPushI64 cb 3; let _ = certPushI64 cb (-5)
+    let _ = certPushI64 cb 1; let _ = certPushI64 cb 1
+    let rH0 = certHashFarkasRow cb (f32 + 6) f64 0 1 3
+    let rH1 = certHashFarkasRow cb (f32 + 6) f64 1 2 (-5)
+    sitePrems.[0] <- rH0
+    sitePrems.[1] <- rH1
+    let pOff = certTopI64 cb
+    let _ = certPushI64 cb rH0; let _ = certPushI64 cb rH1
+    let pHash = certComputePremiseHash 42 2 (certMix64 rH0 rH1)
+    let gHash = certComputeGoalHash CGOAL_OBLIGATION 42 1 3 (-5)
+    let cF = certCommitBound cb CFAM_LINEAR_FARKAS 0 10 42 7 CGOAL_OBLIGATION pHash gHash pOff 2 f32 8 f64 6 0 0
+    if cF < 0 || certVerifyBoundOne cb cb.Scratch cF 10 42 pHash gHash sitePrems 0 2 <> CERT_VERDICT_ACCEPTED then ok <- false
+    // 1-bit tamper checks: wrong NeedId, Site, PremiseHash, GoalHash, or missing leaf row in sitePrems -> REJECTED!
+    if certVerifyBoundOne cb cb.Scratch cF 11 42 pHash gHash sitePrems 0 2 <> CERT_VERDICT_REJECTED then ok <- false
+    if certVerifyBoundOne cb cb.Scratch cF 10 43 pHash gHash sitePrems 0 2 <> CERT_VERDICT_REJECTED then ok <- false
+    if certVerifyBoundOne cb cb.Scratch cF 10 42 (pHash ^^^ 1) gHash sitePrems 0 2 <> CERT_VERDICT_REJECTED then ok <- false
+    if certVerifyBoundOne cb cb.Scratch cF 10 42 pHash (gHash ^^^ 1) sitePrems 0 2 <> CERT_VERDICT_REJECTED then ok <- false
+    sitePrems.[1] <- rH1 ^^^ 1
+    if certVerifyBoundOne cb cb.Scratch cF 10 42 pHash gHash sitePrems 0 2 <> CERT_VERDICT_REJECTED then ok <- false
+    sitePrems.[1] <- rH1
+    // Re-accept cF so subsequent DAG/Emitted tests can reference it
+    if certVerifyBoundOne cb cb.Scratch cF 10 42 pHash gHash sitePrems 0 2 <> CERT_VERDICT_ACCEPTED then ok <- false
+    // Unbound cert committed via `certCommit` MUST be rejected by `certVerifyBoundOne`!
+    let cUnbound = certCommit cb CFAM_LINEAR_FARKAS 0 42 7 f32 8 f64 6 0 0
+    if cUnbound < 0 || certVerifyBoundOne cb cb.Scratch cUnbound (-1) 42 pHash gHash sitePrems 0 2 <> CERT_VERDICT_REJECTED then ok <- false
+
+    // 2. N7 Bound RUP: every original clause hash MUST match sitePrems; 1-bit tamper on orig clause or LRAT hint REJECTED!
+    let rup32 = certTopI32 cb
+    let _ = certPushI32 cb 2; let _ = certPushI32 cb 4; let _ = certPushI32 cb 1
+    let _ = certPushI32 cb 2; let _ = certPushI32 cb 2; let _ = certPushI32 cb 2; let _ = certPushI32 cb 2; let _ = certPushI32 cb 1
+    let litBaseR = certTopI32 cb
+    let _ = certPushI32 cb 1; let _ = certPushI32 cb 2
+    let _ = certPushI32 cb (-1); let _ = certPushI32 cb 2
+    let _ = certPushI32 cb 1; let _ = certPushI32 cb (-2)
+    let _ = certPushI32 cb (-1); let _ = certPushI32 cb (-2)
+    let _ = certPushI32 cb 2
+    let _ = certPushI32 cb 2; let _ = certPushI32 cb 0; let _ = certPushI32 cb 1
+    let _ = certPushI32 cb 3; let _ = certPushI32 cb 4; let _ = certPushI32 cb 2; let _ = certPushI32 cb 3
+    let ch0 = certHashRupClause cb litBaseR 2
+    let ch1 = certHashRupClause cb (litBaseR + 2) 2
+    let ch2 = certHashRupClause cb (litBaseR + 4) 2
+    let ch3 = certHashRupClause cb (litBaseR + 6) 2
+    sitePrems.[4] <- ch0; sitePrems.[5] <- ch1; sitePrems.[6] <- ch2; sitePrems.[7] <- ch3
+    let rPremH = certComputePremiseHash 50 4 (certMix64 (certMix64 ch0 ch1) (certMix64 ch2 ch3))
+    let rGoalH = certComputeGoalHash CGOAL_CONTRACT 50 CFAM_PROP_RUP 2 4
+    let cRup = certCommitBound cb CFAM_PROP_RUP 0 11 50 7 CGOAL_CONTRACT rPremH rGoalH 0 0 rup32 24 0 0 0 0
+    if cRup < 0 || certVerifyBoundOne cb cb.Scratch cRup 11 50 rPremH rGoalH sitePrems 4 4 <> CERT_VERDICT_ACCEPTED then ok <- false
+    // Drop one original clause from sitePrems (N7 forgery attempt) -> REJECTED!
+    if certVerifyBoundOne cb cb.Scratch cRup 11 50 rPremH rGoalH sitePrems 4 3 <> CERT_VERDICT_REJECTED then ok <- false
+    // 1-bit tamper in LRAT hint -> REJECTED!
+    testSetI32 cb (rup32 + 18) 3
+    if certVerifyBoundOne cb cb.Scratch cRup 11 50 rPremH rGoalH sitePrems 4 4 <> CERT_VERDICT_REJECTED then ok <- false
+    testSetI32 cb (rup32 + 18) 0
+
+    // 3. Exact 3-Bridge Star-Hub Opcodes (`BEV_*`, Spec 5 §3.2) + Forbidden Topology & Side-Conditions!
+    // 3a. Bridge 1: JnSame (v=3, u=5 -> terms 6, 10) valid; odd term 7 REJECTED!
+    let b1_32 = certTopI32 cb
+    let _ = certPushI32 cb CFAM_LINEAR_FARKAS; let _ = certPushI32 cb CFAM_EQUALITY_EGRAPH; let _ = certPushI32 cb cF
+    let b1_64 = certTopI64 cb
+    let _ = certPushI64 cb 3; let _ = certPushI64 cb 5; let _ = certPushI64 cb 6; let _ = certPushI64 cb 10
+    let cJnSame = certCommit cb CFAM_STAR_HUB_BRIDGE BEV_LIN_TO_EG_EQ 60 0 b1_32 3 b1_64 4 0 0
+    if cJnSame < 0 || certCheckOne cb cJnSame <> CERT_VERDICT_ACCEPTED then ok <- false
+    testSetI64 cb (b1_64 + 2) 7 // odd E-Graph term -> REJECTED!
+    if certCheckOne cb cJnSame <> CERT_VERDICT_REJECTED then ok <- false
+    testSetI64 cb (b1_64 + 2) 6
+
+    // 3b. Bridge 1: JnLess & JnApart
+    let bLess32 = certTopI32 cb
+    let _ = certPushI32 cb CFAM_LINEAR_FARKAS; let _ = certPushI32 cb CFAM_EQUALITY_EGRAPH; let _ = certPushI32 cb (-1)
+    let cJnLess = certCommit cb CFAM_STAR_HUB_BRIDGE BEV_LIN_TO_EG_DIFF 61 0 bLess32 3 b1_64 4 0 0
+    if cJnLess < 0 || certCheckOne cb cJnLess <> CERT_VERDICT_ACCEPTED then ok <- false
+    let bApart32 = certTopI32 cb
+    let _ = certPushI32 cb CFAM_EQUALITY_EGRAPH; let _ = certPushI32 cb CFAM_LINEAR_FARKAS; let _ = certPushI32 cb (-1)
+    let cJnApart = certCommit cb CFAM_STAR_HUB_BRIDGE BEV_EG_TO_LIN_APART 62 0 bApart32 3 b1_64 4 0 0
+    if cJnApart < 0 || certCheckOne cb cJnApart <> CERT_VERDICT_ACCEPTED then ok <- false
+
+    // 3c. Bridge 1: JnFalse (`in_range e && in_range (not_ e)` Clef64 check!)
+    let bJf32 = certTopI32 cb
+    let _ = certPushI32 cb CFAM_LINEAR_FARKAS; let _ = certPushI32 cb CFAM_PROP_RUP; let _ = certPushI32 cb (-1)
+    let _ = certPushI32 cb 4; let _ = certPushI32 cb 8; let _ = certPushI32 cb 1 // n=4, atom=8=2*4, 1 coeff
+    let bJf64 = certTopI64 cb
+    let _ = certPushI64 cb 12345; let _ = certPushI64 cb 12345; let _ = certPushI64 cb (-9223372036854775806); let _ = certPushI64 cb (-9223372036854775807)
+    let cJnFalse = certCommit cb CFAM_STAR_HUB_BRIDGE BEV_LIN_TO_CDCL_FALSE 63 0 bJf32 6 bJf64 4 0 0
+    if cJnFalse < 0 || certCheckOne cb cJnFalse <> CERT_VERDICT_ACCEPTED then ok <- false
+    // Clef64 overflow on `1 - off`: off = -9223372036854775807 -> 1 - off = 2^63 OVERFLOW -> MUST REJECT!
+    testSetI64 cb (bJf64 + 2) (-9223372036854775807)
+    if certCheckOne cb cJnFalse <> CERT_VERDICT_REJECTED then ok <- false
+    testSetI64 cb (bJf64 + 2) (-9223372036854775806)
+    // Clef64 overflow on `-coeff`: coeff = Int64.MinValue -> -coeff = 2^63 OVERFLOW -> MUST REJECT!
+    testSetI64 cb (bJf64 + 3) (-9223372036854775807 - 1)
+    if certCheckOne cb cJnFalse <> CERT_VERDICT_REJECTED then ok <- false
+    testSetI64 cb (bJf64 + 3) (-9223372036854775807)
+
+    // 3d. Bridge 1: FORBIDDEN direct E-Graph <-> Seq link MUST REJECT fail-closed! Valid Linear -> Seq (SkIn) ACCEPTED!
+    let bForb32 = certTopI32 cb
+    let _ = certPushI32 cb CFAM_EQUALITY_EGRAPH; let _ = certPushI32 cb CFAM_SEQ; let _ = certPushI32 cb (-1); let _ = certPushI32 cb 0
+    let bForb64 = certTopI64 cb
+    let _ = certPushI64 cb 0
+    let cForb = certCommit cb CFAM_STAR_HUB_BRIDGE BEV_LIN_TO_SEQ 64 0 bForb32 4 bForb64 1 0 0
+    if cForb < 0 || certCheckOne cb cForb <> CERT_VERDICT_REJECTED then ok <- false
+    // Decoupled Scales / Frames link MUST REJECT fail-closed!
+    testSetI32 cb bForb32 CFAM_SCALES
+    if certCheckOne cb cForb <> CERT_VERDICT_REJECTED then ok <- false
+    // Valid Linear -> Seq (`SkIn`) ACCEPTED!
+    testSetI32 cb bForb32 CFAM_LINEAR_FARKAS
+    if certCheckOne cb cForb <> CERT_VERDICT_ACCEPTED then ok <- false
+
+    // 3e. Bridge 1: LkInteger (`BEV_AXES_TO_LIN`) MANDATORY `v >= 0 && u >= 0` & LkTwoExtents!
+    let bLkI32 = certTopI32 cb
+    let _ = certPushI32 cb CFAM_AXES; let _ = certPushI32 cb CFAM_LINEAR_FARKAS; let _ = certPushI32 cb (-1)
+    let _ = certPushI32 cb 1; let _ = certPushI32 cb 1
+    let bLkI64 = certTopI64 cb
+    let _ = certPushI64 cb 4; let _ = certPushI64 cb 4
+    let cLkInt = certCommit cb CFAM_STAR_HUB_BRIDGE BEV_AXES_TO_LIN 65 0 bLkI32 5 bLkI64 2 0 0
+    if cLkInt < 0 || certCheckOne cb cLkInt <> CERT_VERDICT_ACCEPTED then ok <- false
+    testSetI64 cb bLkI64 (-1) // negative v -> REJECTED!
+    if certCheckOne cb cLkInt <> CERT_VERDICT_REJECTED then ok <- false
+    testSetI64 cb bLkI64 4
+    testSetI32 cb (bLkI32 + 4) 0 // missing non-neg proof on u -> REJECTED!
+    if certCheckOne cb cLkInt <> CERT_VERDICT_REJECTED then ok <- false
+    testSetI32 cb (bLkI32 + 4) 1
+
+    // 3f. Bridge 2 (`Measures -> Algebra` / `Measures -> PackedTensors`) & Bridge 3 (`LkMultivector`)
+    let bM32 = certTopI32 cb
+    let _ = certPushI32 cb CFAM_MEASURES; let _ = certPushI32 cb CFAM_ALGEBRA; let _ = certPushI32 cb (-1)
+    let bM64 = certTopI64 cb
+    let _ = certPushI64 cb 777; let _ = certPushI64 cb 777
+    let cMeasAlg = certCommit cb CFAM_STAR_HUB_BRIDGE BEV_MEAS_TO_ALG 66 0 bM32 3 bM64 2 0 0
+    if cMeasAlg < 0 || certCheckOne cb cMeasAlg <> CERT_VERDICT_ACCEPTED then ok <- false
+    let bMv32 = certTopI32 cb
+    let _ = certPushI32 cb CFAM_ALGEBRA; let _ = certPushI32 cb CFAM_ALGEBRA; let _ = certPushI32 cb (-1)
+    let _ = certPushI32 cb 3; let _ = certPushI32 cb 0; let _ = certPushI32 cb 0
+    let bMv64 = certTopI64 cb
+    let _ = certPushI64 cb 6; let _ = certPushI64 cb 14
+    let cMv = certCommit cb CFAM_STAR_HUB_BRIDGE BEV_ALG_TO_MOREALG 67 0 bMv32 6 bMv64 2 0 0
+    if cMv < 0 || certCheckOne cb cMv <> CERT_VERDICT_ACCEPTED then ok <- false
+    testSetI64 cb (bMv64 + 1) 4 // blade bit 1 uncovered -> REJECTED!
+    if certCheckOne cb cMv <> CERT_VERDICT_REJECTED then ok <- false
+    testSetI64 cb (bMv64 + 1) 14
+
+    // 4. Symbolic SeqFamily `CSEQ_SYMBOLIC_SIZED` (mandatory `sized` `0 <= size c`, SeqFamily.v:55!)
+    let sq32 = certTopI32 cb
+    let _ = certPushI32 cb 2
+    let _ = certPushI32 cb CSEQ_CHUNK_SLICE; let _ = certPushI32 cb 1
+    let _ = certPushI32 cb CSEQ_CHUNK_ONE; let _ = certPushI32 cb 1
+    let sq64 = certTopI64 cb
+    let _ = certPushI64 cb 4; let _ = certPushI64 cb 1; let _ = certPushI64 cb 5
+    let cSeqSz = certCommit cb CFAM_SEQ CSEQ_SYMBOLIC_SIZED 70 0 sq32 5 sq64 3 0 0
+    if cSeqSz < 0 || certCheckOne cb cSeqSz <> CERT_VERDICT_ACCEPTED then ok <- false
+    // Negative chunk length (`Slice ... (-2)`, SeqFamily.v:55!) -> REJECTED!
+    testSetI64 cb sq64 (-2); testSetI64 cb (sq64 + 2) (-1)
+    if certCheckOne cb cSeqSz <> CERT_VERDICT_REJECTED then ok <- false
+    testSetI64 cb sq64 4; testSetI64 cb (sq64 + 2) 5
+    // Missing `sized` proof flag (`0`) -> REJECTED!
+    testSetI32 cb (sq32 + 2) 0
+    if certCheckOne cb cSeqSz <> CERT_VERDICT_REJECTED then ok <- false
+    testSetI32 cb (sq32 + 2) 1
+
+    // 5. BitsFamily `CBITS_RBLAST` (AIG + LRAT) & `CBITS_RLAW` (`WIDTH_FITS`)
+    let rb32 = certTopI32 cb
+    let _ = certPushI32 cb 2 // 2 gates: GIn(0,0), GAnd(1,1)
+    let _ = certPushI32 cb 0; let _ = certPushI32 cb 0; let _ = certPushI32 cb 0
+    let _ = certPushI32 cb 1; let _ = certPushI32 cb 1; let _ = certPushI32 cb 1
+    // Append minimal 2-var LRAT UNSAT payload: (1),(~1) -> [] via [0,1]
+    let _ = certPushI32 cb 2; let _ = certPushI32 cb 2; let _ = certPushI32 cb 0
+    let _ = certPushI32 cb 1; let _ = certPushI32 cb 1
+    let _ = certPushI32 cb 1; let _ = certPushI32 cb (-1)
+    let _ = certPushI32 cb 2; let _ = certPushI32 cb 0; let _ = certPushI32 cb 1
+    let cRBlast = certCommit cb CFAM_BITS CBITS_RBLAST 71 0 rb32 17 0 0 0 0
+    if cRBlast < 0 || certCheckOne cb cRBlast <> CERT_VERDICT_ACCEPTED then ok <- false
+    // Cyclic gate ref (GAnd referencing gate 2 >= g=1) -> REJECTED!
+    testSetI32 cb (rb32 + 5) 2
+    if certCheckOne cb cRBlast <> CERT_VERDICT_REJECTED then ok <- false
+    testSetI32 cb (rb32 + 5) 1
+
+    let rl32 = certTopI32 cb
+    let _ = certPushI32 cb CBITS_LAW_WIDTH_FITS
+    let rl64 = certTopI64 cb
+    let _ = certPushI64 cb 1; let _ = certPushI64 cb 8; let _ = certPushI64 cb (-128); let _ = certPushI64 cb 127
+    let cRLaw = certCommit cb CFAM_BITS CBITS_RLAW 72 0 rl32 1 rl64 4 0 0
+    if cRLaw < 0 || certCheckOne cb cRLaw <> CERT_VERDICT_ACCEPTED then ok <- false
+    testSetI64 cb (rl64 + 3) 128 // exceeds signed i8 max 127 -> REJECTED!
+    if certCheckOne cb cRLaw <> CERT_VERDICT_REJECTED then ok <- false
+    testSetI64 cb (rl64 + 3) 127
+
+    // 6. Shared Sequent DAG (`CFAM_SEQUENT_DAG`): ByCut, ByCases, & ByInduction (tag 0 `ren` & tag 2 `mren`!)
+    // 6a. Tag-0 ByCut + ByCases
+    let d0_32 = certTopI32 cb
+    let _ = certPushI32 cb 4; let _ = certPushI32 cb 1; let _ = certPushI32 cb 0 // 4 steps, 1 ren, 0 mren
+    let _ = certPushI32 cb 0; let _ = certPushI32 cb 1 // ren: 0 -> 1
+    // s0: FACT (concl = 1001)
+    let _ = certPushI32 cb CDAG_STEP_FACT; let _ = certPushI32 cb 0; let _ = certPushI32 cb 0
+    // s1: CHILD_CERT cF (hyp = 1001, concl = 2002)
+    let _ = certPushI32 cb CDAG_STEP_CHILD_CERT; let _ = certPushI32 cb cF; let _ = certPushI32 cb 0
+    // s2: BY_CUT(s0, s1) -> concl = 2002
+    let _ = certPushI32 cb CDAG_STEP_BY_CUT; let _ = certPushI32 cb 0; let _ = certPushI32 cb 1
+    // s3: BY_CASES(s2, s2) -> concl = 2002
+    let _ = certPushI32 cb CDAG_STEP_BY_CASES; let _ = certPushI32 cb 2; let _ = certPushI32 cb 2
+    let d0_64 = certTopI64 cb
+    let _ = certPushI64 cb 0; let _ = certPushI64 cb 1001; let _ = certPushI64 cb 0; let _ = certPushI64 cb 0
+    let _ = certPushI64 cb 1001; let _ = certPushI64 cb 2002; let _ = certPushI64 cb 0; let _ = certPushI64 cb 0
+    let _ = certPushI64 cb 0; let _ = certPushI64 cb 2002; let _ = certPushI64 cb 0; let _ = certPushI64 cb 0
+    let _ = certPushI64 cb 0; let _ = certPushI64 cb 2002; let _ = certPushI64 cb 0; let _ = certPushI64 cb 1
+    sitePrems.[10] <- 1001
+    let dPremH = certComputePremiseHash 80 1 1001
+    let cDag0 = certCommitBound cb CFAM_SEQUENT_DAG CDAG_HDR_PLAIN 20 80 0 CGOAL_DAG dPremH 2002 0 0 d0_32 (3 + 2 + 12) d0_64 16 0 0
+    if cDag0 < 0 || certVerifyBoundOne cb cb.Scratch cDag0 20 80 dPremH 2002 sitePrems 10 1 <> CERT_VERDICT_ACCEPTED then ok <- false
+    // Tamper ByCases Clef64 overflow on condOff = -9223372036854775807 -> REJECTED!
+    testSetI64 cb (d0_64 + 14) (-9223372036854775807)
+    if certVerifyBoundOne cb cb.Scratch cDag0 20 80 dPremH 2002 sitePrems 10 1 <> CERT_VERDICT_REJECTED then ok <- false
+    testSetI64 cb (d0_64 + 14) 0
+
+    // 6b. Tag-2 `mren` ByInduction (Gate 0 `5591c98` `2 :: d`!): accepted under tag 2, REJECTED under tag 0!
+    let d2_32 = certTopI32 cb
+    let _ = certPushI32 cb 3; let _ = certPushI32 cb 1; let _ = certPushI32 cb 1 // 3 steps, 1 ren, 1 mren
+    let _ = certPushI32 cb 0; let _ = certPushI32 cb 1 // ren
+    let _ = certPushI32 cb 2; let _ = certPushI32 cb 3 // mren (loop array contents version!)
+    let _ = certPushI32 cb CDAG_STEP_FACT; let _ = certPushI32 cb 0; let _ = certPushI32 cb 0
+    let _ = certPushI32 cb CDAG_STEP_CHILD_CERT; let _ = certPushI32 cb cF; let _ = certPushI32 cb 0
+    let _ = certPushI32 cb CDAG_STEP_BY_INDUCTION; let _ = certPushI32 cb 0; let _ = certPushI32 cb 1
+    let d2_64 = certTopI64 cb
+    let _ = certPushI64 cb 0; let _ = certPushI64 cb 3003; let _ = certPushI64 cb 0; let _ = certPushI64 cb 0
+    let _ = certPushI64 cb 3003; let _ = certPushI64 cb 3003; let _ = certPushI64 cb 0; let _ = certPushI64 cb 0
+    let _ = certPushI64 cb 0; let _ = certPushI64 cb 3003; let _ = certPushI64 cb 1; let _ = certPushI64 cb 1
+    sitePrems.[11] <- 3003
+    let d2PremH = certComputePremiseHash 81 1 3003
+    let cDag2Ok = certCommitBound cb CFAM_SEQUENT_DAG CDAG_HDR_CONTENTS 21 81 0 CGOAL_DAG d2PremH 3003 0 0 d2_32 (3 + 4 + 9) d2_64 12 0 0
+    if cDag2Ok < 0 || certVerifyBoundOne cb cb.Scratch cDag2Ok 21 81 d2PremH 3003 sitePrems 11 1 <> CERT_VERDICT_ACCEPTED then ok <- false
+    // Same `mrenCnt = 1` under header tag 0 (`CDAG_HDR_PLAIN`) MUST FAIL CLOSED!
+    let cDag2BadTag = certCommitBound cb CFAM_SEQUENT_DAG CDAG_HDR_PLAIN 22 81 0 CGOAL_DAG d2PremH 3003 0 0 d2_32 (3 + 4 + 9) d2_64 12 0 0
+    if cDag2BadTag < 0 || certVerifyBoundOne cb cb.Scratch cDag2BadTag 22 81 d2PremH 3003 sitePrems 11 1 <> CERT_VERDICT_REJECTED then ok <- false
+
+    // 7. EmittedSoA cross-site & unbound cert rejection (`emittedVerifyFull`):
+    //    `cF` is accepted and bound to site `42`; using `cF` for OriginFormRow `1` MUST fail with EMIT_VER_UNBOUND_PROVEN_CERT!
+    let fEm = formMakeMinimalValid ()
+    let emCross = emittedSoaCreate 4 4
+    let errRow : int array = Array.create 1 (-1)
+    let wU8 = widthByteMake false WCLASS_I8 WOVF_EXACT_NO_OVF true
+    let _ = emittedAppendNode emCross EKIND_CONST EFLAG_EAGER 1 0 0 0 0 wU8 wU8 false false
+    emittedBindCerts emCross 0 cF (-1)
+    if emittedVerifyFull emCross fEm cb errRow <> EMIT_VER_UNBOUND_PROVEN_CERT then ok <- false
+    // Unbound cert (`cJnSame` accepted via `certCheckOne` with `CGOAL_NONE`) MUST also be rejected by `emittedVerifyFull`!
+    emittedBindCerts emCross 0 cJnSame (-1)
+    if emittedVerifyFull emCross fEm cb errRow <> EMIT_VER_UNBOUND_PROVEN_CERT then ok <- false
+
+    // 8. Hardened leaf-axiom premise binding across Farkas (sitePremLen=0), CutSAT input rows, Octagon edges, & E-Graph base edges!
+    // 8a. Farkas with sitePremLen = 0 MUST fail closed!
+    let cFNoPrem = certCommitBound cb CFAM_LINEAR_FARKAS 0 30 42 7 CGOAL_OBLIGATION pHash gHash 0 0 f32 8 f64 6 0 0
+    if cFNoPrem < 0 || certVerifyBoundOne cb cb.Scratch cFNoPrem 30 42 pHash gHash sitePrems 0 0 <> CERT_VERDICT_REJECTED then ok <- false
+    // 8b. CutSAT (`CFAM_LINEAR_CUT`): every `op=1` input row MUST match `sitePrems`; 1-bit tamper on input row -> REJECTED!
+    let cut32 = certTopI32 cb
+    let _ = certPushI32 cb 2; let _ = certPushI32 cb 1; let _ = certPushI32 cb 3
+    let _ = certPushI32 cb 1; let _ = certPushI32 cb 0; let _ = certPushI32 cb 0
+    let _ = certPushI32 cb 1; let _ = certPushI32 cb 1; let _ = certPushI32 cb 0
+    let _ = certPushI32 cb 2; let _ = certPushI32 cb 0; let _ = certPushI32 cb 1
+    let cut64 = certTopI64 cb
+    let _ = certPushI64 cb 1; let _ = certPushI64 cb (-1)
+    let _ = certPushI64 cb 3; let _ = certPushI64 cb (-5)
+    let _ = certPushI64 cb 0; let _ = certPushI64 cb 0
+    let _ = certPushI64 cb 0; let _ = certPushI64 cb 0
+    let _ = certPushI64 cb 1; let _ = certPushI64 cb 1
+    let cutH0 = certHashCutInputRow cb cut64 1 3
+    let cutH1 = certHashCutInputRow cb (cut64 + 1) 1 (-5)
+    sitePrems.[12] <- cutH0; sitePrems.[13] <- cutH1
+    let cutPH = certComputePremiseHash 90 2 (certMix64 cutH0 cutH1)
+    let cutGH = certComputeGoalHash CGOAL_CONTRACT 90 CFAM_LINEAR_CUT 2 3
+    let cCutB = certCommitBound cb CFAM_LINEAR_CUT 0 31 90 7 CGOAL_CONTRACT cutPH cutGH 0 0 cut32 12 cut64 10 0 0
+    if cCutB < 0 || certVerifyBoundOne cb cb.Scratch cCutB 31 90 cutPH cutGH sitePrems 12 2 <> CERT_VERDICT_ACCEPTED then ok <- false
+    sitePrems.[13] <- cutH1 ^^^ 1
+    if certVerifyBoundOne cb cb.Scratch cCutB 31 90 cutPH cutGH sitePrems 12 2 <> CERT_VERDICT_REJECTED then ok <- false
+    sitePrems.[13] <- cutH1
+    // 8c. Octagon (`CFAM_LINEAR_OCTAGON`): every cycle edge MUST match `sitePrems`; tampered edge weight -> REJECTED!
+    let oct32 = certTopI32 cb
+    let _ = certPushI32 cb 2
+    let _ = certPushI32 cb 1; let _ = certPushI32 cb 2; let _ = certPushI32 cb 1
+    let _ = certPushI32 cb 2; let _ = certPushI32 cb 1; let _ = certPushI32 cb 1
+    let oct64 = certTopI64 cb
+    let _ = certPushI64 cb 3; let _ = certPushI64 cb (-4)
+    let octH0 = certHashOctagonEdge 1 2 1 3
+    let octH1 = certHashOctagonEdge 2 1 1 (-4)
+    sitePrems.[14] <- octH0; sitePrems.[15] <- octH1
+    let octPH = certComputePremiseHash 91 2 (certMix64 octH0 octH1)
+    let octGH = certComputeGoalHash CGOAL_CONTRACT 91 CFAM_LINEAR_OCTAGON 2 0
+    let cOctB = certCommitBound cb CFAM_LINEAR_OCTAGON 0 32 91 7 CGOAL_CONTRACT octPH octGH 0 0 oct32 7 oct64 2 0 0
+    if cOctB < 0 || certVerifyBoundOne cb cb.Scratch cOctB 32 91 octPH octGH sitePrems 14 2 <> CERT_VERDICT_ACCEPTED then ok <- false
+    sitePrems.[15] <- octH1 ^^^ 1
+    if certVerifyBoundOne cb cb.Scratch cOctB 32 91 octPH octGH sitePrems 14 2 <> CERT_VERDICT_REJECTED then ok <- false
+    sitePrems.[15] <- octH1
+    // 8d. E-Graph (`CFAM_EQUALITY_EGRAPH`): every `kind=1` asserted base edge MUST match `sitePrems`; tampered base edge -> REJECTED!
+    let eq32 = certTopI32 cb
+    let _ = certPushI32 cb 2; let _ = certPushI32 cb 0; let _ = certPushI32 cb 1; let _ = certPushI32 cb 1
+    let _ = certPushI32 cb 101; let _ = certPushI32 cb (-1); let _ = certPushI32 cb (-1)
+    let _ = certPushI32 cb 202; let _ = certPushI32 cb (-1); let _ = certPushI32 cb (-1)
+    let _ = certPushI32 cb 1; let _ = certPushI32 cb 0; let _ = certPushI32 cb 1
+    let eqB = certTopByte cb
+    let _ = certPushByte cb 1
+    let eqH0 = certHashEqBaseEdge cb CEQ_COMPACT (eq32 + 4) 0 1
+    sitePrems.[16] <- eqH0
+    let eqPH = certComputePremiseHash 92 1 eqH0
+    let eqGH = certComputeGoalHash CGOAL_CONTRACT 92 CFAM_EQUALITY_EGRAPH 101 202
+    let cEqB = certCommitBound cb CFAM_EQUALITY_EGRAPH CEQ_COMPACT 33 92 7 CGOAL_CONTRACT eqPH eqGH 0 0 eq32 13 0 0 eqB 1
+    if cEqB < 0 || certVerifyBoundOne cb cb.Scratch cEqB 33 92 eqPH eqGH sitePrems 16 1 <> CERT_VERDICT_ACCEPTED then ok <- false
+    sitePrems.[16] <- eqH0 ^^^ 1
+    if certVerifyBoundOne cb cb.Scratch cEqB 33 92 eqPH eqGH sitePrems 16 1 <> CERT_VERDICT_REJECTED then ok <- false
+    sitePrems.[16] <- eqH0
+    ok
+
 [<EntryPoint>]
 let main (_argv: string array) : int =
     if not (writeEndpoints ()) then
@@ -1638,8 +1961,12 @@ let main (_argv: string array) : int =
     elif not (gate1FoundationAndAddendum ()) then
         Console.ewriteln "Gate 1 foundation & addendum integrity tests failed"
         16
+    elif not (gate2BoundCertsStarHubAndDag ()) then
+        Console.ewriteln "Gate 2 bound certs, 3-bridge star-hub, & sequent DAG tests failed"
+        17
     else
         Console.writeln "PHG contracts passed"
         Console.writeln "Stage 2A certificates, EmittedSoA, Widths & scratch passed"
         Console.writeln "Gate 1 foundation & addendum integrity passed"
+        Console.writeln "Gate 2 bound certs, 3-bridge star-hub, & sequent DAG passed"
         0
