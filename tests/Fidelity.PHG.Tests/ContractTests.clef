@@ -778,11 +778,12 @@ let formPreludeCutbackHostMetaAndFreeze () : bool =
     let c0 = formInternConst f FCONST_INT 100 0 iTy
     let r0 = formAppendNode f FCON_TCONST 0 iTy c0 0 0 1
     testChainAndEnd f u0 r0 1
-    let u0EndBefore = f.Units.EndRow.[0]
-    let d0Before = f.Units.Digest0.[0]
-    let d1Before = f.Units.Digest1.[0]
-    let d2Before = f.Units.Digest2.[0]
-    let d3Before = f.Units.Digest3.[0]
+    let us0 = f.Units
+    let u0EndBefore = if 0 < us0.StartRow.Length then us0.EndRow.[0] else -1
+    let d0Before = if 0 < us0.StartRow.Length then us0.Digest0.[0] else 0
+    let d1Before = if 0 < us0.StartRow.Length then us0.Digest1.[0] else 0
+    let d2Before = if 0 < us0.StartRow.Length then us0.Digest2.[0] else 0
+    let d3Before = if 0 < us0.StartRow.Length then us0.Digest3.[0] else 0
     // Unit 1 (user edit v1)
     let u1 = formBeginUnit f
     let c1 = formInternConst f FCONST_INT 200 0 iTy
@@ -804,7 +805,8 @@ let formPreludeCutbackHostMetaAndFreeze () : bool =
         let _ = formEndUnit f u1b
         ()
     // Unit 0 prefix row range and 256-bit digest MUST be byte- and index-identical!
-    if f.Units.EndRow.[0] <> u0EndBefore || f.Units.Digest0.[0] <> d0Before || f.Units.Digest1.[0] <> d1Before || f.Units.Digest2.[0] <> d2Before || f.Units.Digest3.[0] <> d3Before then
+    let us1 = f.Units
+    if 0 >= us1.StartRow.Length || us1.EndRow.[0] <> u0EndBefore || us1.Digest0.[0] <> d0Before || us1.Digest1.[0] <> d1Before || us1.Digest2.[0] <> d2Before || us1.Digest3.[0] <> d3Before then
         ok <- false
     // BackendHostMeta preservation (JsExtern | JsAsync | JsExportDefault | JsHostClass | JsBridge + RecFlag.Struct | NoCopy)
     let jsMask = (int FnFlag.JsExtern) ||| (int FnFlag.JsAsync) ||| (int FnFlag.JsExportDefault) ||| (int FnFlag.JsHostClass) ||| (int FnFlag.JsBridge)
@@ -826,10 +828,14 @@ let formPreludeCutbackHostMetaAndFreeze () : bool =
     if r2a >= 1 then f.Core.Con.[r2a] <- byteTag FCON_TCONST
     if not (formVerifyFreezeDigest f actual) then ok <- false
     // Tampering with UnitChain digest or cutback boundary must be caught by freeze digest
-    let savedU0Dig = f.Units.Digest0.[0]
-    f.Units.Digest0.[0] <- savedU0Dig ^^^ 1
-    if formVerifyFreezeDigest f actual then ok <- false
-    f.Units.Digest0.[0] <- savedU0Dig
+    let us2 = f.Units
+    if 0 < us2.StartRow.Length then
+        let savedU0Dig = us2.Digest0.[0]
+        us2.Digest0.[0] <- savedU0Dig ^^^ 1
+        if formVerifyFreezeDigest f actual then ok <- false
+        us2.Digest0.[0] <- savedU0Dig
+    else
+        ok <- false
     if not (formVerifyFreezeDigest f actual) then ok <- false
     // Deterministic --dump-form output across two independent calls + fail-closed small-buffer overflow
     let emptySrc : int array = Array.zeroCreate 8
@@ -1404,8 +1410,9 @@ let gate1FoundationAndAddendum () : bool =
     let _ = formAppendLaterPart f FLPART_GRADE_ZERO false r1a 0 0
     let _ = formAppendHostMeta f FMETA_FN r1a 1 11 0 0 0
     testChainAndEnd f u1a r1a 1
-    let d1a0 = f.Units.Digest0.[1]
-    let d1a1 = f.Units.Digest1.[1]
+    let usA = f.Units
+    let d1a0 = if 1 < usA.StartRow.Length then usA.Digest0.[1] else 0
+    let d1a1 = if 1 < usA.StartRow.Length then usA.Digest1.[1] else 0
     // Cutback to Unit 1 MUST preserve Unit 0 LaterPart (`FC_LATER_PART = 1`, NOT 0!)
     if f.Counts.[FC_UNIT] > 1 && 1 < f.Units.StartRow.Length then
         let _ = formCutbackToUnit f 1
@@ -1419,7 +1426,8 @@ let gate1FoundationAndAddendum () : bool =
     let _ = formAppendLaterPart f FLPART_GRADE_ZERO false r1b 0 0
     let _ = formAppendHostMeta f FMETA_FN r1b 1 99 0 0 0
     testChainAndEnd f u1b r1b 1
-    if f.Units.Digest0.[1] = d1a0 && f.Units.Digest1.[1] = d1a1 then ok <- false
+    let usB = f.Units
+    if 1 >= usB.StartRow.Length || (usB.Digest0.[1] = d1a0 && usB.Digest1.[1] = d1a1) then ok <- false
 
     // P6: FormInternHash open-addressed interning matches exact deduplication + cutback resync (`F2`/`P6`)
     let ih = formInternHashCreate 256

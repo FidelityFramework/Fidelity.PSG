@@ -442,9 +442,7 @@ let literal FT_WORD_SIZE = 6
 let literal FT_OVER_LIMIT_CNT = 7
 let literal FT_TARGET_LEN = 8
 
-let literal FORM_MAX_GROW_CORE = 16777216
-let literal FORM_MAX_GROW_KID = 33554432
-let literal FORM_MAX_GROW_SIDE = 8388608
+let literal FORM_MAX_SAFE_INT = 4611686018427387903
 
 /// Narrow core `Form` slab (PHG-Contents.md:20-29 exact 22 bytes/Form):
 ///   `Con` (1B) + `Flags` (1B) + `Ty` (4B) + `Num` (4B) + `First` (4B) + `Count` (4B) + `From` (4B) = 22 B/row.
@@ -715,7 +713,7 @@ type FormSoA =
     { mutable Core: FormCoreSlab
       mutable Kid: FormKidSlab
       mutable Chain: FormChainSlab
-      Units: FormUnitSlab
+      mutable Units: FormUnitSlab
       mutable TypeTbl: FormTypeSlab
       mutable TyArgs: NodeIndex array
       mutable ConstTbl: FormConstSlab
@@ -738,7 +736,7 @@ type FormSoA =
       mutable InlinedRows: NodeIndex array
       mutable InferredRows: NodeIndex array
       mutable AddedNowRows: NodeIndex array
-      FormOfAst: NodeIndex array
+      mutable FormOfAst: NodeIndex array
       TargetInfo: int array
       FreezeDigest: int array
       Counts: int array }
@@ -750,15 +748,16 @@ let formClampCap (v: int) (minCap: int) (maxCap: int) : int =
     elif v > maxCap then maxCap
     else v
 
-let formNextCap (curCap: int) (need: int) (maxCap: int) : int =
-    require (curCap >= 0 && need >= 1 && need <= maxCap && maxCap <= 67108864)
-    ensure fun r -> need <= r && r <= maxCap
+/// Unbounded demand-doubling capacity step (`rule.saturation.unbounded@0239`; guards integer overflow only).
+let formNextCap (curCap: int) (need: int) : int =
+    require (curCap >= 0 && need >= 1)
+    ensure fun r -> r >= need
     let baseCap = if curCap < 64 then 64 else curCap
-    let dbl = if baseCap <= maxCap / 2 then baseCap * 2 else maxCap
-    if dbl < need then need elif dbl > maxCap then maxCap else dbl
+    let dbl = if baseCap <= FORM_MAX_SAFE_INT / 2 then baseCap * 2 else need
+    if dbl < need then need else dbl
 
 let formGrowByteArr (a: ByteTag array) (used: int) (newCap: int) : ByteTag array =
-    require (newCap >= 1 && newCap <= 67108864)
+    require (newCap >= 1)
     ensure fun r -> r.Length = newCap
     let dst : ByteTag array = Array.zeroCreate newCap
     let limA = if used <= 0 then 0 elif used <= a.Length then used else a.Length
@@ -767,7 +766,7 @@ let formGrowByteArr (a: ByteTag array) (used: int) (newCap: int) : ByteTag array
     dst
 
 let formGrowNodeArr (a: NodeIndex array) (used: int) (newCap: int) (fillVal: int) : NodeIndex array =
-    require (newCap >= 1 && newCap <= 67108864)
+    require (newCap >= 1)
     ensure fun r -> r.Length = newCap
     let dst : NodeIndex array = Array.create newCap (nodeIndex fillVal)
     let limA = if used <= 0 then 0 elif used <= a.Length then used else a.Length
@@ -776,7 +775,7 @@ let formGrowNodeArr (a: NodeIndex array) (used: int) (newCap: int) (fillVal: int
     dst
 
 let formGrowIntArr (a: int array) (used: int) (newCap: int) (fillVal: int) : int array =
-    require (newCap >= 1 && newCap <= 67108864)
+    require (newCap >= 1)
     ensure fun r -> r.Length = newCap
     let dst : int array = Array.create newCap fillVal
     let limA = if used <= 0 then 0 elif used <= a.Length then used else a.Length
@@ -788,9 +787,8 @@ let formEnsureCoreCap (f: FormSoA) (need: int) : bool =
     require (f.Counts.Length = FC_COUNTS_LEN && need >= 1)
     let cur = f.Core.Con.Length
     if need <= cur then true
-    elif need > FORM_MAX_GROW_CORE then false
     else
-        let nc = formNextCap cur need FORM_MAX_GROW_CORE
+        let nc = formNextCap cur need
         let used = f.Counts.[FC_FORM]
         let old = f.Core
         let nCon = formGrowByteArr old.Con used nc
@@ -807,9 +805,8 @@ let formEnsureKidCap (f: FormSoA) (need: int) : bool =
     require (f.Counts.Length = FC_COUNTS_LEN && need >= 1)
     let cur = f.Kid.Node.Length
     if need <= cur then true
-    elif need > FORM_MAX_GROW_KID then false
     else
-        let nc = formNextCap cur need FORM_MAX_GROW_KID
+        let nc = formNextCap cur need
         let used = f.Counts.[FC_KID]
         let old = f.Kid
         let nNode = formGrowNodeArr old.Node used nc (-1)
@@ -817,13 +814,92 @@ let formEnsureKidCap (f: FormSoA) (need: int) : bool =
         f.Kid <- { Node = nNode; At = nAt }
         true
 
+let formEnsureUnitCap (f: FormSoA) (need: int) : bool =
+    require (f.Counts.Length = FC_COUNTS_LEN && need >= 1)
+    let cur = f.Units.StartRow.Length
+    if need <= cur then true
+    else
+        let nc = formNextCap cur need
+        let used = f.Counts.[FC_UNIT]
+        let old = f.Units
+        let nStartRow = formGrowIntArr old.StartRow used nc 0
+        let nEndRow = formGrowIntArr old.EndRow used nc 0
+        let nChainStart = formGrowIntArr old.ChainStart used nc 0
+        let nChainCnt = formGrowIntArr old.ChainCnt used nc 0
+        let nKidStart = formGrowIntArr old.KidStart used nc 0
+        let nTypeStart = formGrowIntArr old.TypeStart used nc 0
+        let nTyArgStart = formGrowIntArr old.TyArgStart used nc 0
+        let nConstStart = formGrowIntArr old.ConstStart used nc 0
+        let nCtorStart = formGrowIntArr old.CtorStart used nc 0
+        let nDeclStart = formGrowIntArr old.DeclStart used nc 0
+        let nDeclPartStart = formGrowIntArr old.DeclPartStart used nc 0
+        let nDeclMemStart = formGrowIntArr old.DeclMemStart used nc 0
+        let nDefStart = formGrowIntArr old.DefStart used nc 0
+        let nDefParamStart = formGrowIntArr old.DefParamStart used nc 0
+        let nPlaceStart = formGrowIntArr old.PlaceStart used nc 0
+        let nPlaceTyStart = formGrowIntArr old.PlaceTyStart used nc 0
+        let nWrittenStart = formGrowIntArr old.WrittenStart used nc 0
+        let nOutsideStart = formGrowIntArr old.OutsideStart used nc 0
+        let nOutOpStart = formGrowIntArr old.OutOpStart used nc 0
+        let nLaterFormStart = formGrowIntArr old.LaterFormStart used nc 0
+        let nLaterPartStart = formGrowIntArr old.LaterPartStart used nc 0
+        let nWConstStart = formGrowIntArr old.WConstStart used nc 0
+        let nMetaStart = formGrowIntArr old.MetaStart used nc 0
+        let nInlinedStart = formGrowIntArr old.InlinedStart used nc 0
+        let nInferredStart = formGrowIntArr old.InferredStart used nc 0
+        let nAddedNowStart = formGrowIntArr old.AddedNowStart used nc 0
+        let nDigest0 = formGrowIntArr old.Digest0 used nc 0
+        let nDigest1 = formGrowIntArr old.Digest1 used nc 0
+        let nDigest2 = formGrowIntArr old.Digest2 used nc 0
+        let nDigest3 = formGrowIntArr old.Digest3 used nc 0
+        f.Units <-
+            { StartRow = nStartRow
+              EndRow = nEndRow
+              ChainStart = nChainStart
+              ChainCnt = nChainCnt
+              KidStart = nKidStart
+              TypeStart = nTypeStart
+              TyArgStart = nTyArgStart
+              ConstStart = nConstStart
+              CtorStart = nCtorStart
+              DeclStart = nDeclStart
+              DeclPartStart = nDeclPartStart
+              DeclMemStart = nDeclMemStart
+              DefStart = nDefStart
+              DefParamStart = nDefParamStart
+              PlaceStart = nPlaceStart
+              PlaceTyStart = nPlaceTyStart
+              WrittenStart = nWrittenStart
+              OutsideStart = nOutsideStart
+              OutOpStart = nOutOpStart
+              LaterFormStart = nLaterFormStart
+              LaterPartStart = nLaterPartStart
+              WConstStart = nWConstStart
+              MetaStart = nMetaStart
+              InlinedStart = nInlinedStart
+              InferredStart = nInferredStart
+              AddedNowStart = nAddedNowStart
+              Digest0 = nDigest0
+              Digest1 = nDigest1
+              Digest2 = nDigest2
+              Digest3 = nDigest3 }
+        true
+
+let formEnsureFormOfAstCap (f: FormSoA) (need: int) : bool =
+    require (f.Counts.Length = FC_COUNTS_LEN && need >= 1)
+    let cur = f.FormOfAst.Length
+    if need <= cur then true
+    else
+        let nc = formNextCap cur need
+        f.FormOfAst <- formGrowNodeArr f.FormOfAst cur nc (-1)
+        true
+
 let formEnsureChainCap (f: FormSoA) (need: int) : bool =
     require (f.Counts.Length = FC_COUNTS_LEN && need >= 1)
     let cur = f.Chain.Node.Length
     if need <= cur then true
-    elif need > FORM_MAX_GROW_SIDE then false
     else
-        let nc = formNextCap cur need FORM_MAX_GROW_SIDE
+        let nc = formNextCap cur need
         let used = f.Counts.[FC_CHAIN]
         let old = f.Chain
         let nNode = formGrowNodeArr old.Node used nc 0
@@ -839,9 +915,8 @@ let formEnsureTypeCap (f: FormSoA) (need: int) : bool =
     require (f.Counts.Length = FC_COUNTS_LEN && need >= 1)
     let cur = f.TypeTbl.Kind.Length
     if need <= cur then true
-    elif need > FORM_MAX_GROW_SIDE then false
     else
-        let nc = formNextCap cur need FORM_MAX_GROW_SIDE
+        let nc = formNextCap cur need
         let used = f.Counts.[FC_TYPE]
         let old = f.TypeTbl
         let nKind = formGrowByteArr old.Kind used nc
@@ -855,9 +930,8 @@ let formEnsureTyArgsCap (f: FormSoA) (need: int) : bool =
     require (f.Counts.Length = FC_COUNTS_LEN && need >= 1)
     let cur = f.TyArgs.Length
     if need <= cur then true
-    elif need > FORM_MAX_GROW_SIDE then false
     else
-        let nc = formNextCap cur need FORM_MAX_GROW_SIDE
+        let nc = formNextCap cur need
         f.TyArgs <- formGrowNodeArr f.TyArgs f.Counts.[FC_TY_ARG] nc 0
         true
 
@@ -865,9 +939,8 @@ let formEnsureConstCap (f: FormSoA) (need: int) : bool =
     require (f.Counts.Length = FC_COUNTS_LEN && need >= 1)
     let cur = f.ConstTbl.Kind.Length
     if need <= cur then true
-    elif need > FORM_MAX_GROW_SIDE then false
     else
-        let nc = formNextCap cur need FORM_MAX_GROW_SIDE
+        let nc = formNextCap cur need
         let used = f.Counts.[FC_CONST]
         let old = f.ConstTbl
         let nKind = formGrowByteArr old.Kind used nc
@@ -881,9 +954,8 @@ let formEnsureCtorCap (f: FormSoA) (need: int) : bool =
     require (f.Counts.Length = FC_COUNTS_LEN && need >= 1)
     let cur = f.CtorTbl.Kind.Length
     if need <= cur then true
-    elif need > FORM_MAX_GROW_SIDE then false
     else
-        let nc = formNextCap cur need FORM_MAX_GROW_SIDE
+        let nc = formNextCap cur need
         let used = f.Counts.[FC_CTOR]
         let old = f.CtorTbl
         let nKind = formGrowByteArr old.Kind used nc
@@ -896,9 +968,8 @@ let formEnsureDeclCap (f: FormSoA) (need: int) : bool =
     require (f.Counts.Length = FC_COUNTS_LEN && need >= 1)
     let cur = f.Decl.Shape.Length
     if need <= cur then true
-    elif need > FORM_MAX_GROW_SIDE then false
     else
-        let nc = formNextCap cur need FORM_MAX_GROW_SIDE
+        let nc = formNextCap cur need
         let used = f.Counts.[FC_DECL]
         let old = f.Decl
         let nShape = formGrowByteArr old.Shape used nc
@@ -940,9 +1011,8 @@ let formEnsureDeclPartCap (f: FormSoA) (need: int) : bool =
     require (f.Counts.Length = FC_COUNTS_LEN && need >= 1)
     let cur = f.DeclPart.Changes.Length
     if need <= cur then true
-    elif need > FORM_MAX_GROW_SIDE then false
     else
-        let nc = formNextCap cur need FORM_MAX_GROW_SIDE
+        let nc = formNextCap cur need
         let used = f.Counts.[FC_DECL_PART]
         let old = f.DeclPart
         let nCh = formGrowByteArr old.Changes used nc
@@ -957,9 +1027,8 @@ let formEnsureDeclMemCap (f: FormSoA) (need: int) : bool =
     require (f.Counts.Length = FC_COUNTS_LEN && need >= 1)
     let cur = f.DeclMem.Static.Length
     if need <= cur then true
-    elif need > FORM_MAX_GROW_SIDE then false
     else
-        let nc = formNextCap cur need FORM_MAX_GROW_SIDE
+        let nc = formNextCap cur need
         let used = f.Counts.[FC_DECL_MEM]
         let old = f.DeclMem
         let nSt = formGrowByteArr old.Static used nc
@@ -974,9 +1043,8 @@ let formEnsureDefCap (f: FormSoA) (need: int) : bool =
     require (f.Counts.Length = FC_COUNTS_LEN && need >= 1)
     let cur = f.Def.NameRow.Length
     if need <= cur then true
-    elif need > FORM_MAX_GROW_SIDE then false
     else
-        let nc = formNextCap cur need FORM_MAX_GROW_SIDE
+        let nc = formNextCap cur need
         let used = f.Counts.[FC_DEF]
         let old = f.Def
         let nNr = formGrowNodeArr old.NameRow used nc 0
@@ -993,9 +1061,8 @@ let formEnsureDefParamCap (f: FormSoA) (need: int) : bool =
     require (f.Counts.Length = FC_COUNTS_LEN && need >= 1)
     let cur = f.DefParam.Sort.Length
     if need <= cur then true
-    elif need > FORM_MAX_GROW_SIDE then false
     else
-        let nc = formNextCap cur need FORM_MAX_GROW_SIDE
+        let nc = formNextCap cur need
         let used = f.Counts.[FC_DEF_PARAM]
         let old = f.DefParam
         let nSort = formGrowByteArr old.Sort used nc
@@ -1007,9 +1074,8 @@ let formEnsurePlaceCap (f: FormSoA) (need: int) : bool =
     require (f.Counts.Length = FC_COUNTS_LEN && need >= 1)
     let cur = f.Place.Kind.Length
     if need <= cur then true
-    elif need > FORM_MAX_GROW_SIDE then false
     else
-        let nc = formNextCap cur need FORM_MAX_GROW_SIDE
+        let nc = formNextCap cur need
         let used = f.Counts.[FC_PLACE]
         let old = f.Place
         let nKind = formGrowByteArr old.Kind used nc
@@ -1025,9 +1091,8 @@ let formEnsurePlaceTypesCap (f: FormSoA) (need: int) : bool =
     require (f.Counts.Length = FC_COUNTS_LEN && need >= 1)
     let cur = f.PlaceTypes.Length
     if need <= cur then true
-    elif need > FORM_MAX_GROW_SIDE then false
     else
-        let nc = formNextCap cur need FORM_MAX_GROW_SIDE
+        let nc = formNextCap cur need
         f.PlaceTypes <- formGrowNodeArr f.PlaceTypes f.Counts.[FC_PLACE_TY] nc 0
         true
 
@@ -1035,9 +1100,8 @@ let formEnsureWrittenCap (f: FormSoA) (need: int) : bool =
     require (f.Counts.Length = FC_COUNTS_LEN && need >= 1)
     let cur = f.Written.FormRow.Length
     if need <= cur then true
-    elif need > FORM_MAX_GROW_SIDE then false
     else
-        let nc = formNextCap cur need FORM_MAX_GROW_SIDE
+        let nc = formNextCap cur need
         let used = f.Counts.[FC_WRITTEN]
         let old = f.Written
         let nFRow = formGrowNodeArr old.FormRow used nc 0
@@ -1051,9 +1115,8 @@ let formEnsureOutsideCap (f: FormSoA) (need: int) : bool =
     require (f.Counts.Length = FC_COUNTS_LEN && need >= 1)
     let cur = f.Outside.ActNum.Length
     if need <= cur then true
-    elif need > FORM_MAX_GROW_SIDE then false
     else
-        let nc = formNextCap cur need FORM_MAX_GROW_SIDE
+        let nc = formNextCap cur need
         let used = f.Counts.[FC_OUTSIDE]
         let old = f.Outside
         let nAct = formGrowNodeArr old.ActNum used nc 0
@@ -1081,9 +1144,8 @@ let formEnsureOutOpCap (f: FormSoA) (need: int) : bool =
     require (f.Counts.Length = FC_COUNTS_LEN && need >= 1)
     let cur = f.OutOp.Ty.Length
     if need <= cur then true
-    elif need > FORM_MAX_GROW_SIDE then false
     else
-        let nc = formNextCap cur need FORM_MAX_GROW_SIDE
+        let nc = formNextCap cur need
         let used = f.Counts.[FC_OUT_OP]
         let old = f.OutOp
         let nTy = formGrowNodeArr old.Ty used nc (-1)
@@ -1097,9 +1159,8 @@ let formEnsureLaterFormCap (f: FormSoA) (need: int) : bool =
     require (f.Counts.Length = FC_COUNTS_LEN && need >= 1)
     let cur = f.LaterForm.Kind.Length
     if need <= cur then true
-    elif need > FORM_MAX_GROW_SIDE then false
     else
-        let nc = formNextCap cur need FORM_MAX_GROW_SIDE
+        let nc = formNextCap cur need
         let used = f.Counts.[FC_LATER_FORM]
         let old = f.LaterForm
         let nKind = formGrowByteArr old.Kind used nc
@@ -1113,9 +1174,8 @@ let formEnsureLaterPartCap (f: FormSoA) (need: int) : bool =
     require (f.Counts.Length = FC_COUNTS_LEN && need >= 1)
     let cur = f.LaterPart.Kind.Length
     if need <= cur then true
-    elif need > FORM_MAX_GROW_SIDE then false
     else
-        let nc = formNextCap cur need FORM_MAX_GROW_SIDE
+        let nc = formNextCap cur need
         let used = f.Counts.[FC_LATER_PART]
         let old = f.LaterPart
         let nKind = formGrowByteArr old.Kind used nc
@@ -1130,9 +1190,8 @@ let formEnsureWConstCap (f: FormSoA) (need: int) : bool =
     require (f.Counts.Length = FC_COUNTS_LEN && need >= 1)
     let cur = f.WConst.FormRow.Length
     if need <= cur then true
-    elif need > FORM_MAX_GROW_SIDE then false
     else
-        let nc = formNextCap cur need FORM_MAX_GROW_SIDE
+        let nc = formNextCap cur need
         let used = f.Counts.[FC_WRITTEN_CONST]
         let old = f.WConst
         let nFRow = formGrowNodeArr old.FormRow used nc 0
@@ -1145,9 +1204,8 @@ let formEnsureMetaCap (f: FormSoA) (need: int) : bool =
     require (f.Counts.Length = FC_COUNTS_LEN && need >= 1)
     let cur = f.Meta.Kind.Length
     if need <= cur then true
-    elif need > FORM_MAX_GROW_SIDE then false
     else
-        let nc = formNextCap cur need FORM_MAX_GROW_SIDE
+        let nc = formNextCap cur need
         let used = f.Counts.[FC_HOST_META]
         let old = f.Meta
         let nKind = formGrowByteArr old.Kind used nc
@@ -1164,46 +1222,45 @@ let formEnsureInlinedCap (f: FormSoA) (need: int) : bool =
     require (f.Counts.Length = FC_COUNTS_LEN && need >= 1)
     let cur = f.InlinedRows.Length
     if need <= cur then true
-    elif need > FORM_MAX_GROW_SIDE then false
     else
-        f.InlinedRows <- formGrowNodeArr f.InlinedRows f.Counts.[FC_INLINED] (formNextCap cur need FORM_MAX_GROW_SIDE) 0
+        f.InlinedRows <- formGrowNodeArr f.InlinedRows f.Counts.[FC_INLINED] (formNextCap cur need) 0
         true
 
 let formEnsureInferredCap (f: FormSoA) (need: int) : bool =
     require (f.Counts.Length = FC_COUNTS_LEN && need >= 1)
     let cur = f.InferredRows.Length
     if need <= cur then true
-    elif need > FORM_MAX_GROW_SIDE then false
     else
-        f.InferredRows <- formGrowNodeArr f.InferredRows f.Counts.[FC_INFERRED] (formNextCap cur need FORM_MAX_GROW_SIDE) 0
+        f.InferredRows <- formGrowNodeArr f.InferredRows f.Counts.[FC_INFERRED] (formNextCap cur need) 0
         true
 
 let formEnsureAddedNowCap (f: FormSoA) (need: int) : bool =
     require (f.Counts.Length = FC_COUNTS_LEN && need >= 1)
     let cur = f.AddedNowRows.Length
     if need <= cur then true
-    elif need > FORM_MAX_GROW_SIDE then false
     else
-        f.AddedNowRows <- formGrowNodeArr f.AddedNowRows f.Counts.[FC_ADDED_NOW] (formNextCap cur need FORM_MAX_GROW_SIDE) 0
+        f.AddedNowRows <- formGrowNodeArr f.AddedNowRows f.Counts.[FC_ADDED_NOW] (formNextCap cur need) 0
         true
 
 /// Create a fresh narrow, demand-grown `FormSoA` (22 B/Form + 8 B/Kid + compact demand-grown side slabs).
-/// @spec-rule: rule.saturation.identity@0239
+/// @spec-rule: rule.saturation.identity@0239, rule.saturation.unbounded@0239
 let formSoaCreate (astCnt: int) : FormSoA =
     ensure fun r ->
         r.Counts.Length = FC_COUNTS_LEN &&
         r.TargetInfo.Length = FT_TARGET_LEN &&
         r.FreezeDigest.Length = FREEZE_DIGEST_WORDS &&
         r.FrontChecksMask.Length = 1
-    let safeAst = if astCnt < 16 then 16 elif astCnt > 4000000 then 4000000 else astCnt
-    let formCap = formClampCap (safeAst * 3 / 2 + 512) 64 4000000
-    let kidCap = formClampCap (safeAst * 3 + 1024) 128 8000000
-    let unitCap = 2048
+    let safeAst = if astCnt < 16 then 16 else astCnt
+    let rawFormCap = safeAst + (safeAst / 2) + 512
+    let formCap = if rawFormCap < 64 then 64 else rawFormCap
+    let rawKidCap = safeAst * 3 + 1024
+    let kidCap = if rawKidCap < 128 then 128 else rawKidCap
+    let unitCap = 64
     let sideInit = formClampCap (safeAst / 16) 256 131072
     let initSmall = sideInit
     let initMed = sideInit
     let initStd = sideInit
-    let formOfCap = formClampCap (safeAst + 16) 16 4000016
+    let formOfCap = if safeAst + 16 < 16 then 16 else safeAst + 16
     let counts : int array = Array.zeroCreate FC_COUNTS_LEN
     counts.[FC_FORM] <- 1
     counts.[FC_AST_CNT] <- if astCnt < 0 then 0 else astCnt
@@ -1463,8 +1520,11 @@ let formAppendNode (f: FormSoA) (con: int) (flags: int) (tyRow: int) (num: int) 
             cr.Count.[row] <- nodeIndex kidCnt
             cr.From.[row] <- nodeIndex fromAst
             f.Counts.[FC_FORM] <- row + 1
-            if fromAst >= 0 && fromAst < f.FormOfAst.Length then
-                f.FormOfAst.[fromAst] <- nodeIndex row
+            if fromAst >= 0 then
+                let _ = formEnsureFormOfAstCap f (fromAst + 1)
+                let foa = f.FormOfAst
+                if fromAst < foa.Length then
+                    foa.[fromAst] <- nodeIndex row
             row
 
 let formAppendSyntheticAnchor (f: FormSoA) (formRow: int) (srcOff: int) (srcLen: int) : int =
@@ -1636,14 +1696,18 @@ let formInternHashMix (h: int) (v: int) : int =
     ((h ^^^ v) * 16777619) &&& 2147483647
 
 let formInternHashPow2 (want: int) : int =
-    ensure fun r -> r >= 256 && r <= 2097152
+    ensure fun r -> r >= 256
     let mutable p = 256
     let mutable k = 0
-    while p < want && p < 1048576 && k < 20 do
-        invariant (256 <= p && p <= 2097152 && 0 <= k && k <= 20)
-        decreases (20 - k)
-        p <- p * 2
-        k <- k + 1
+    while p < want && k < 50 do
+        invariant (p >= 256 && 0 <= k && k <= 50)
+        decreases (50 - k)
+        let nxt = p + p
+        if nxt > p then
+            p <- nxt
+            k <- k + 1
+        else
+            k <- 50
     p
 
 let formInternHashCreate (initPow2: int) : FormInternHash =
@@ -1688,7 +1752,7 @@ let formHashSlotInit (h: int) (cap: int) : int =
     if p >= 0 && p < cap then p else 0
 
 let formRehashTypeSlots (f: FormSoA) (ih: FormInternHash) (newCap: int) : unit =
-    require (f.Counts.Length = FC_COUNTS_LEN && newCap >= 256 && newCap <= 2097152)
+    require (f.Counts.Length = FC_COUNTS_LEN && newCap >= 256)
     let slots : NodeIndex array = Array.create newCap (nodeIndex (-1))
     let curCnt = f.Counts.[FC_TYPE]
     let lim = if curCnt < 0 then 0 elif curCnt <= f.TypeTbl.Kind.Length then curCnt else f.TypeTbl.Kind.Length
@@ -1717,7 +1781,7 @@ let formInternTypeFast (f: FormSoA) (ih: FormInternHash) (kind: int) (dataId: in
     require (f.Counts.Length = FC_COUNTS_LEN && kind > 0 && argCnt >= 0 && argCnt <= args.Length)
     ensure fun r -> r >= -1 && r < f.TypeTbl.Kind.Length
     let curCnt = f.Counts.[FC_TYPE]
-    if curCnt * 2 + 16 >= ih.TypeSlots.Length && ih.TypeSlots.Length < 2097152 then
+    if curCnt * 2 + 16 >= ih.TypeSlots.Length && ih.TypeSlots.Length <= FORM_MAX_SAFE_INT / 2 then
         let nextC = formInternHashPow2 (ih.TypeSlots.Length * 2)
         formRehashTypeSlots f ih nextC
     let slots = ih.TypeSlots
@@ -1792,7 +1856,7 @@ let formConstHashKey (kind: int) (v0: int) (v1: int) (tyRow: int) : int =
     formInternHashMix h3 ((v1 >>> 32) &&& 2147483647)
 
 let formRehashConstSlots (f: FormSoA) (ih: FormInternHash) (newCap: int) : unit =
-    require (f.Counts.Length = FC_COUNTS_LEN && newCap >= 256 && newCap <= 2097152)
+    require (f.Counts.Length = FC_COUNTS_LEN && newCap >= 256)
     let slots : NodeIndex array = Array.create newCap (nodeIndex (-1))
     let co = f.ConstTbl
     let curCnt = f.Counts.[FC_CONST]
@@ -1823,7 +1887,7 @@ let formInternConstFast (f: FormSoA) (ih: FormInternHash) (kind: int) (v0: int) 
     let normV0 = if kind = FCONST_REAL then formCanonicalRealBits v0 else v0
     let normV1 = if kind = FCONST_REAL && normV0 = 0 then 0 else v1
     let curCnt = f.Counts.[FC_CONST]
-    if curCnt * 2 + 16 >= ih.ConstSlots.Length && ih.ConstSlots.Length < 2097152 then
+    if curCnt * 2 + 16 >= ih.ConstSlots.Length && ih.ConstSlots.Length <= FORM_MAX_SAFE_INT / 2 then
         let nextC = formInternHashPow2 (ih.ConstSlots.Length * 2)
         formRehashConstSlots f ih nextC
     let slots = ih.ConstSlots
@@ -1872,7 +1936,7 @@ let formCtorHashKey (kind: int) (typeId: int) (caseIdx: int) : int =
     formInternHashMix (formInternHashMix (formInternHashMix 2166136261 kind) typeId) caseIdx
 
 let formRehashCtorSlots (f: FormSoA) (ih: FormInternHash) (newCap: int) : unit =
-    require (f.Counts.Length = FC_COUNTS_LEN && newCap >= 256 && newCap <= 2097152)
+    require (f.Counts.Length = FC_COUNTS_LEN && newCap >= 256)
     let slots : NodeIndex array = Array.create newCap (nodeIndex (-1))
     let ct = f.CtorTbl
     let curCnt = f.Counts.[FC_CTOR]
@@ -1901,7 +1965,7 @@ let formInternCtorFast (f: FormSoA) (ih: FormInternHash) (kind: int) (typeId: in
     require (f.Counts.Length = FC_COUNTS_LEN && kind > 0)
     ensure fun r -> r >= 0 && r <= f.CtorTbl.Kind.Length
     let curCnt = f.Counts.[FC_CTOR]
-    if curCnt * 2 + 16 >= ih.CtorSlots.Length && ih.CtorSlots.Length < 2097152 then
+    if curCnt * 2 + 16 >= ih.CtorSlots.Length && ih.CtorSlots.Length <= FORM_MAX_SAFE_INT / 2 then
         let nextC = formInternHashPow2 (ih.CtorSlots.Length * 2)
         formRehashCtorSlots f ih nextC
     let slots = ih.CtorSlots
@@ -2694,45 +2758,49 @@ let formComputeFreezeDigest (f: FormSoA) (outDigest: int array) : unit =
 // 6. Prelude-Stable Unit Boundaries & Cutback (`UnitChain`)
 // -------------------------------------------------------------------------
 
-/// @spec-rule: rule.saturation.revision@0239
+/// @spec-rule: rule.saturation.revision@0239, rule.saturation.unbounded@0239
 let formBeginUnit (f: FormSoA) : int =
     require (f.Counts.Length = FC_COUNTS_LEN)
     ensure fun r -> r >= -1 && r < f.Units.StartRow.Length
-    let us = f.Units
     let u = f.Counts.[FC_UNIT]
-    if f.Counts.[FC_FROZEN] <> 0 || u < 0 || u >= us.StartRow.Length || u >= f.Units.StartRow.Length then
+    if f.Counts.[FC_FROZEN] <> 0 || u < 0 || not (formEnsureUnitCap f (u + 1)) then
         f.Counts.[FC_OVERFLOW] <- 1
         -1
     else
-        let startRow = if u = 0 then 0 else f.Counts.[FC_FORM]
-        us.StartRow.[u] <- startRow
-        us.EndRow.[u] <- f.Counts.[FC_FORM]
-        us.ChainStart.[u] <- f.Counts.[FC_CHAIN]
-        us.ChainCnt.[u] <- 0
-        us.KidStart.[u] <- f.Counts.[FC_KID]
-        us.TypeStart.[u] <- f.Counts.[FC_TYPE]
-        us.TyArgStart.[u] <- f.Counts.[FC_TY_ARG]
-        us.ConstStart.[u] <- f.Counts.[FC_CONST]
-        us.CtorStart.[u] <- f.Counts.[FC_CTOR]
-        us.DeclStart.[u] <- f.Counts.[FC_DECL]
-        us.DeclPartStart.[u] <- f.Counts.[FC_DECL_PART]
-        us.DeclMemStart.[u] <- f.Counts.[FC_DECL_MEM]
-        us.DefStart.[u] <- f.Counts.[FC_DEF]
-        us.DefParamStart.[u] <- f.Counts.[FC_DEF_PARAM]
-        us.PlaceStart.[u] <- f.Counts.[FC_PLACE]
-        us.PlaceTyStart.[u] <- f.Counts.[FC_PLACE_TY]
-        us.WrittenStart.[u] <- f.Counts.[FC_WRITTEN]
-        us.OutsideStart.[u] <- f.Counts.[FC_OUTSIDE]
-        us.OutOpStart.[u] <- f.Counts.[FC_OUT_OP]
-        us.LaterFormStart.[u] <- f.Counts.[FC_LATER_FORM]
-        us.LaterPartStart.[u] <- f.Counts.[FC_LATER_PART]
-        us.WConstStart.[u] <- f.Counts.[FC_WRITTEN_CONST]
-        us.MetaStart.[u] <- f.Counts.[FC_HOST_META]
-        us.InlinedStart.[u] <- f.Counts.[FC_INLINED]
-        us.InferredStart.[u] <- f.Counts.[FC_INFERRED]
-        us.AddedNowStart.[u] <- f.Counts.[FC_ADDED_NOW]
-        f.Counts.[FC_UNIT] <- u + 1
-        u
+        let us = f.Units
+        if u >= us.StartRow.Length || u >= f.Units.StartRow.Length then
+            f.Counts.[FC_OVERFLOW] <- 1
+            -1
+        else
+            let startRow = if u = 0 then 0 else f.Counts.[FC_FORM]
+            us.StartRow.[u] <- startRow
+            us.EndRow.[u] <- f.Counts.[FC_FORM]
+            us.ChainStart.[u] <- f.Counts.[FC_CHAIN]
+            us.ChainCnt.[u] <- 0
+            us.KidStart.[u] <- f.Counts.[FC_KID]
+            us.TypeStart.[u] <- f.Counts.[FC_TYPE]
+            us.TyArgStart.[u] <- f.Counts.[FC_TY_ARG]
+            us.ConstStart.[u] <- f.Counts.[FC_CONST]
+            us.CtorStart.[u] <- f.Counts.[FC_CTOR]
+            us.DeclStart.[u] <- f.Counts.[FC_DECL]
+            us.DeclPartStart.[u] <- f.Counts.[FC_DECL_PART]
+            us.DeclMemStart.[u] <- f.Counts.[FC_DECL_MEM]
+            us.DefStart.[u] <- f.Counts.[FC_DEF]
+            us.DefParamStart.[u] <- f.Counts.[FC_DEF_PARAM]
+            us.PlaceStart.[u] <- f.Counts.[FC_PLACE]
+            us.PlaceTyStart.[u] <- f.Counts.[FC_PLACE_TY]
+            us.WrittenStart.[u] <- f.Counts.[FC_WRITTEN]
+            us.OutsideStart.[u] <- f.Counts.[FC_OUTSIDE]
+            us.OutOpStart.[u] <- f.Counts.[FC_OUT_OP]
+            us.LaterFormStart.[u] <- f.Counts.[FC_LATER_FORM]
+            us.LaterPartStart.[u] <- f.Counts.[FC_LATER_PART]
+            us.WConstStart.[u] <- f.Counts.[FC_WRITTEN_CONST]
+            us.MetaStart.[u] <- f.Counts.[FC_HOST_META]
+            us.InlinedStart.[u] <- f.Counts.[FC_INLINED]
+            us.InferredStart.[u] <- f.Counts.[FC_INFERRED]
+            us.AddedNowStart.[u] <- f.Counts.[FC_ADDED_NOW]
+            f.Counts.[FC_UNIT] <- u + 1
+            u
 
 /// @spec-rule: rule.saturation.revision@0239
 let formEndUnit (f: FormSoA) (u: int) : int =

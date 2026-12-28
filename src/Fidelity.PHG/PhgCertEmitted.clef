@@ -151,15 +151,20 @@ type WorkBitset64 =
     invariant (DirtyCnt.Length = 2 && BitCap >= 0 && DirtyWordBits.Length >= 1)
 
 let wbWordCount (bitCap: int) : int =
-    require (0 <= bitCap && bitCap <= 16777216)
-    ensure fun r -> 0 <= r && r <= 262144
-    if bitCap = 0 then 0 else (bitCap + 63) / 64
+    require (0 <= bitCap)
+    ensure fun r -> 0 <= r
+    if bitCap = 0 then 0
+    else
+        let q = bitCap / 64
+        let rem = bitCap % 64
+        let w = if rem > 0 then q + 1 else q
+        if w >= 0 then w else 0
 
 prove wb_word_count_covers_bits =
     ensure (for n in 1 .. 256 -> ((n + 63) / 64) * 64 >= n)
 
 let wbCreate (bitCap: int) : WorkBitset64 =
-    require (0 <= bitCap && bitCap <= 16777216)
+    require (0 <= bitCap)
     ensure fun r -> r.DirtyCnt.Length = 2 && r.BitCap = bitCap && r.Words.Length >= 1 && r.DirtyWordBits.Length >= 1
     let wc = wbWordCount bitCap
     let allocW = if wc > 0 then wc else 1
@@ -270,10 +275,10 @@ type WorkingScratchSoA =
       Hdr: int array }
     invariant (Hdr.Length = WS_HDR_LEN && NodeAux.Length = DirtyNodes.Length && DirtyNodeBits.Length >= 1)
 
-let literal WS_MAX_SLAB_CAP = 33554432
+let literal CERT_SAFE_INT_LIMIT = 4611686018427387840
 
 let workingScratchCreate (nodeCap: int) (slabCap: int) : WorkingScratchSoA =
-    require (nodeCap >= 1 && nodeCap <= 4194304 && slabCap >= 1 && slabCap <= 4194304)
+    require (nodeCap >= 1 && slabCap >= 1)
     ensure fun r -> r.Hdr.Length = WS_HDR_LEN && r.Slab.Length = slabCap && r.NodeAux.Length = nodeCap && r.DirtyNodeBits.Length >= 1
     let dnb = (nodeCap + 63) / 64
     let allocDnb = if dnb > 0 then dnb else 1
@@ -661,7 +666,7 @@ type CertBufSoA =
         Hdr.Length = CH_HDR_LEN)
 
 let certBufCreate (certCap: int) (i32Cap: int) (i64Cap: int) (byteCap: int) : CertBufSoA =
-    require (certCap >= 1 && certCap <= 2097152 && i32Cap >= 1 && i32Cap <= 33554432 && i64Cap >= 1 && i64Cap <= 33554432 && byteCap >= 1 && byteCap <= 16777216)
+    require (certCap >= 1 && i32Cap >= 1 && i64Cap >= 1 && byteCap >= 1)
     ensure fun r -> r.Hdr.Length = CH_HDR_LEN && r.CertFamily.Length = certCap && r.I32Pool.Length = i32Cap && r.I64Pool.Length = i64Cap && r.BytePool.Length = byteCap
     { CertFamily = Array.zeroCreate certCap
       CertFlags = Array.zeroCreate certCap
@@ -686,18 +691,22 @@ let certBufCreate (certCap: int) (i32Cap: int) (i64Cap: int) (byteCap: int) : Ce
       Scratch = workingScratchCreate 64 16384
       Hdr = Array.zeroCreate CH_HDR_LEN }
 
-/// Pure-Clef demand-growth for `CertBufSoA` (PHG001-PHG003 compliant).
+/// Pure-Clef demand-growth for `CertBufSoA` (PHG001-PHG003 compliant, `rule.saturation.unbounded@0239`).
 let certBufGrow (cb: CertBufSoA) (minCerts: int) (minI32: int) (minI64: int) (minByte: int) : CertBufSoA =
     let curC = cb.CertFamily.Length
     let cur32 = cb.I32Pool.Length
     let cur64 = cb.I64Pool.Length
     let curB = cb.BytePool.Length
-    let wantC = if minCerts <= curC then curC elif curC * 2 >= minCerts then curC * 2 else minCerts
-    let want32 = if minI32 <= cur32 then cur32 elif cur32 * 2 >= minI32 then cur32 * 2 else minI32
-    let want64 = if minI64 <= cur64 then cur64 elif cur64 * 2 >= minI64 then cur64 * 2 else minI64
-    let wantB = if minByte <= curB then curB elif curB * 2 >= minByte then curB * 2 else minByte
+    let dblC = if curC <= CERT_SAFE_INT_LIMIT / 2 then curC * 2 else minCerts
+    let dbl32 = if cur32 <= CERT_SAFE_INT_LIMIT / 2 then cur32 * 2 else minI32
+    let dbl64 = if cur64 <= CERT_SAFE_INT_LIMIT / 2 then cur64 * 2 else minI64
+    let dblB = if curB <= CERT_SAFE_INT_LIMIT / 2 then curB * 2 else minByte
+    let wantC = if minCerts <= curC then curC elif dblC >= minCerts then dblC else minCerts
+    let want32 = if minI32 <= cur32 then cur32 elif dbl32 >= minI32 then dbl32 else minI32
+    let want64 = if minI64 <= cur64 then cur64 elif dbl64 >= minI64 then dbl64 else minI64
+    let wantB = if minByte <= curB then curB elif dblB >= minByte then dblB else minByte
     if wantC = curC && want32 = cur32 && want64 = cur64 && wantB = curB then cb
-    elif wantC < 1 || wantC > 2097152 || want32 < 1 || want32 > 33554432 || want64 < 1 || want64 > 33554432 || wantB < 1 || wantB > 16777216 then
+    elif wantC < 1 || want32 < 1 || want64 < 1 || wantB < 1 then
         cb.Hdr.[CH_OVERFLOW] <- 1
         cb
     else
@@ -943,7 +952,7 @@ let liveCertPushSitePrem (l: LiveCertLedger) (h: int) : int =
     else
         if top >= l.SitePremPool.Length then
             let curL = l.SitePremPool.Length
-            let nextL = if curL < 2048 then 4096 elif curL <= 16777216 then curL * 2 else 33554432
+            let nextL = if curL < 2048 then 4096 elif curL <= CERT_SAFE_INT_LIMIT / 2 then curL * 2 else top + 1
             if nextL > curL then
                 let arr : int array = Array.zeroCreate nextL
                 Array.blit l.SitePremPool 0 arr 0 curL
@@ -1129,7 +1138,7 @@ let certCheckFarkas (cb: CertBufSoA) (ws: WorkingScratchSoA) (i32Off: int) (i32L
         let rowCnt = cb.I32Pool.[i32Off].Idx
         let varCnt = cb.I32Pool.[i32Off + 1].Idx
         let nnz = cb.I32Pool.[i32Off + 2].Idx
-        if rowCnt < 1 || varCnt < 1 || nnz < 0 || varCnt > WS_MAX_SLAB_CAP ||
+        if rowCnt < 1 || varCnt < 1 || nnz < 0 ||
            rowCnt > i32Len - 4 || nnz > i32Len - 4 - rowCnt ||
            i32Len < 4 + rowCnt + nnz || i64Len < nnz + rowCnt + rowCnt then false
         else
@@ -1214,7 +1223,7 @@ let certCheckCut (cb: CertBufSoA) (ws: WorkingScratchSoA) (i32Off: int) (i32Len:
         let stepCnt = cb.I32Pool.[i32Off + 2].Idx
         if inCnt < 1 || varCnt < 1 || stepCnt < 1 ||
            inCnt > i64Len || varCnt > i64Len / inCnt ||
-           stepCnt > (i32Len - 3) / 3 || stepCnt > 16777216 / varCnt then false
+           stepCnt > (i32Len - 3) / 3 || stepCnt > (CERT_SAFE_INT_LIMIT - stepCnt) / varCnt then false
         elif i32Len < 3 + stepCnt * 3 || i64Len < inCnt * varCnt + inCnt + stepCnt * 2 then false
         else
             let inRhsBase = i64Off + inCnt * varCnt
@@ -1224,7 +1233,7 @@ let certCheckCut (cb: CertBufSoA) (ws: WorkingScratchSoA) (i32Off: int) (i32Len:
                 let dALen = stepCnt * varCnt
                 let needLen = dALen + stepCnt
                 let mark = wsMark ws
-                if dALen < 0 || needLen < 1 || needLen > WS_MAX_SLAB_CAP then false
+                if dALen < 0 || needLen < 1 then false
                 else
                     let useWs = mark <= ws.Slab.Length && needLen <= ws.Slab.Length - mark
                     let slab = if useWs then ws.Slab else Array.zeroCreate needLen
@@ -1418,8 +1427,10 @@ let certCheckEquality (cb: CertBufSoA) (ws: WorkingScratchSoA) (flags: int) (i32
             if nodeBase < 0 || nodeBase + nodeCnt * nodeStride > cb.I32Pool.Length || stepBase < 0 || stepBase + stepCnt * 3 > cb.I32Pool.Length then false
             else
                 let mark = wsMark ws
+                if nodeCnt > CERT_SAFE_INT_LIMIT / 2 then false
+                else
                 let needLen = nodeCnt * 2
-                if needLen < 2 || needLen > WS_MAX_SLAB_CAP then false
+                if needLen < 2 then false
                 else
                     let useWs = mark <= ws.Slab.Length && needLen <= ws.Slab.Length - mark
                     let slab = if useWs then ws.Slab else Array.zeroCreate needLen
@@ -1534,106 +1545,109 @@ let certCheckPropLratClause (cb: CertBufSoA) (slab: int array) (nVars: int)
                             (valsOff: int) (trailOff: int) (clStartOff: int) (clLenOff: int)
                             (totalCl: int) (litBase: int) (clLimit: int) (assumeIdx: int)
                             (hintOff: int) (hintCnt: int) : bool =
-    require (nVars >= 1 && nVars <= 1048576 && valsOff >= 0 && valsOff + nVars + 1 <= slab.Length &&
+    require (nVars >= 1 && valsOff >= 0 && valsOff + nVars + 1 <= slab.Length &&
              trailOff >= 0 && trailOff + nVars + 1 <= slab.Length &&
              clStartOff >= 0 && clStartOff + totalCl <= slab.Length &&
              clLenOff >= 0 && clLenOff + totalCl <= slab.Length &&
              clLimit >= 0 && clLimit <= totalCl && litBase >= 0 && hintOff >= 0 && hintCnt >= 0 &&
              hintOff + hintCnt <= cb.I32Pool.Length)
-    let mutable trailTop = 0
-    let mutable confl = false
-    let mutable ok = true
-    if assumeIdx >= 0 && assumeIdx < totalCl then
-        let st0 = slab.[clStartOff + assumeIdx]
-        let ln0 = slab.[clLenOff + assumeIdx]
-        if ln0 < 0 then ok <- false
-        else
-            let mutable k = 0
-            while k < ln0 && ok && not confl do
-                invariant (0 <= k && k <= ln0 && 0 <= trailTop && trailTop <= nVars + 1)
-                decreases (ln0 - k)
-                let p = litBase + st0 + k
-                if p < 0 || p >= cb.I32Pool.Length then ok <- false
-                else
-                    let lit = cb.I32Pool.[p].Idx
-                    let v = if lit < 0 then 0 - lit else lit
-                    let negVal = if lit > 0 then -1 else 1
-                    if v < 1 || v > nVars then ok <- false
-                    elif slab.[valsOff + v] = 0 then
-                        slab.[valsOff + v] <- negVal
-                        if trailTop < nVars + 1 then
-                            slab.[trailOff + trailTop] <- v
-                            trailTop <- trailTop + 1
-                    elif slab.[valsOff + v] <> negVal then confl <- true
-                k <- k + 1
-    let trailInit = if trailTop >= 0 && trailTop <= nVars + 1 then trailTop else 0
-    if trailTop < 0 || trailTop > nVars + 1 then ok <- false
-    trailTop <- trailInit
-    let mutable hi = 0
-    while hi < hintCnt && ok && not confl do
-        invariant (0 <= hi && hi <= hintCnt && 0 <= trailTop && trailTop <= nVars + 1)
-        decreases (hintCnt - hi)
-        let h = cb.I32Pool.[hintOff + hi].Idx
-        if h < 0 || h >= clLimit then
-            ok <- false
-        else
-            let stC = slab.[clStartOff + h]
-            let lnC = slab.[clLenOff + h]
-            if lnC < 0 then ok <- false
+    let trailLim = nVars + 1
+    if trailLim <= 0 then false
+    else
+        let mutable trailTop = 0
+        let mutable confl = false
+        let mutable ok = true
+        if assumeIdx >= 0 && assumeIdx < totalCl then
+            let st0 = slab.[clStartOff + assumeIdx]
+            let ln0 = slab.[clLenOff + assumeIdx]
+            if ln0 < 0 then ok <- false
             else
-                let mutable sat = false
-                let mutable unass = 0
-                let mutable lastLit = 0
                 let mutable k = 0
-                while k < lnC && ok && not sat do
-                    invariant (0 <= k && k <= lnC)
-                    decreases (lnC - k)
-                    let p = litBase + stC + k
+                while k < ln0 && ok && not confl do
+                    invariant (0 <= k && k <= ln0 && 0 <= trailTop && trailTop <= trailLim)
+                    decreases (ln0 - k)
+                    let p = litBase + st0 + k
                     if p < 0 || p >= cb.I32Pool.Length then ok <- false
                     else
                         let lit = cb.I32Pool.[p].Idx
                         let v = if lit < 0 then 0 - lit else lit
+                        let negVal = if lit > 0 then -1 else 1
                         if v < 1 || v > nVars then ok <- false
-                        else
-                            let vv = slab.[valsOff + v]
-                            let lv = if lit > 0 then vv else 0 - vv
-                            if lv > 0 then sat <- true
-                            elif lv = 0 then
-                                unass <- unass + 1
-                                lastLit <- lit
-                    k <- k + 1
-                if ok then
-                    if sat then
-                        // A satisfied clause cannot justify unit propagation or conflict in LRAT.
-                        ok <- false
-                    elif unass = 0 then
-                        confl <- true
-                    elif unass = 1 && lastLit <> 0 then
-                        let uv = if lastLit < 0 then 0 - lastLit else lastLit
-                        let uVal = if lastLit > 0 then 1 else -1
-                        if uv >= 1 && uv <= nVars && slab.[valsOff + uv] = 0 then
-                            slab.[valsOff + uv] <- uVal
-                            if trailTop >= 0 && trailTop < nVars + 1 then
-                                slab.[trailOff + trailTop] <- uv
+                        elif slab.[valsOff + v] = 0 then
+                            slab.[valsOff + v] <- negVal
+                            if trailTop < trailLim then
+                                slab.[trailOff + trailTop] <- v
                                 trailTop <- trailTop + 1
+                        elif slab.[valsOff + v] <> negVal then confl <- true
+                    k <- k + 1
+        let trailInit = if trailTop >= 0 && trailTop <= trailLim then trailTop else 0
+        if trailTop < 0 || trailTop > trailLim then ok <- false
+        trailTop <- trailInit
+        let mutable hi = 0
+        while hi < hintCnt && ok && not confl do
+            invariant (0 <= hi && hi <= hintCnt && 0 <= trailTop && trailTop <= trailLim)
+            decreases (hintCnt - hi)
+            let h = cb.I32Pool.[hintOff + hi].Idx
+            if h < 0 || h >= clLimit then
+                ok <- false
+            else
+                let stC = slab.[clStartOff + h]
+                let lnC = slab.[clLenOff + h]
+                if lnC < 0 then ok <- false
+                else
+                    let mutable sat = false
+                    let mutable unass = 0
+                    let mutable lastLit = 0
+                    let mutable k = 0
+                    while k < lnC && ok && not sat do
+                        invariant (0 <= k && k <= lnC)
+                        decreases (lnC - k)
+                        let p = litBase + stC + k
+                        if p < 0 || p >= cb.I32Pool.Length then ok <- false
                         else
+                            let lit = cb.I32Pool.[p].Idx
+                            let v = if lit < 0 then 0 - lit else lit
+                            if v < 1 || v > nVars then ok <- false
+                            else
+                                let vv = slab.[valsOff + v]
+                                let lv = if lit > 0 then vv else 0 - vv
+                                if lv > 0 then sat <- true
+                                elif lv = 0 then
+                                    unass <- unass + 1
+                                    lastLit <- lit
+                        k <- k + 1
+                    if ok then
+                        if sat then
+                            // A satisfied clause cannot justify unit propagation or conflict in LRAT.
                             ok <- false
-                    else
-                        // Non-unit clause (`unass >= 2`) fails closed in LRAT.
-                        ok <- false
-        hi <- hi + 1
-    // Reject extra unconsumed trailing hints after conflict was already reached.
-    if ok && confl && hi <> hintCnt then
-        ok <- false
-    // O(assigned) undo so `vals` stays clean across all clauses in the certificate.
-    let mutable ui = 0
-    while ui < trailTop do
-        invariant (0 <= ui && ui <= trailTop)
-        decreases (trailTop - ui)
-        let tv = slab.[trailOff + ui]
-        if tv >= 1 && tv <= nVars then slab.[valsOff + tv] <- 0
-        ui <- ui + 1
-    ok && confl
+                        elif unass = 0 then
+                            confl <- true
+                        elif unass = 1 && lastLit <> 0 then
+                            let uv = if lastLit < 0 then 0 - lastLit else lastLit
+                            let uVal = if lastLit > 0 then 1 else -1
+                            if uv >= 1 && uv <= nVars && slab.[valsOff + uv] = 0 then
+                                slab.[valsOff + uv] <- uVal
+                                if trailTop >= 0 && trailTop < trailLim then
+                                    slab.[trailOff + trailTop] <- uv
+                                    trailTop <- trailTop + 1
+                            else
+                                ok <- false
+                        else
+                            // Non-unit clause (`unass >= 2`) fails closed in LRAT.
+                            ok <- false
+            hi <- hi + 1
+        // Reject extra unconsumed trailing hints after conflict was already reached.
+        if ok && confl && hi <> hintCnt then
+            ok <- false
+        // O(assigned) undo so `vals` stays clean across all clauses in the certificate.
+        let mutable ui = 0
+        while ui < trailTop do
+            invariant (0 <= ui && ui <= trailTop)
+            decreases (trailTop - ui)
+            let tv = slab.[trailOff + ui]
+            if tv >= 1 && tv <= nVars then slab.[valsOff + tv] <- 0
+            ui <- ui + 1
+        ok && confl
 
 let certCheckPropRup (cb: CertBufSoA) (ws: WorkingScratchSoA) (i32Off: int) (i32Len: int) (byteOff: int) (byteLen: int) : bool =
     if i32Len < 4 || i32Off < 0 || i32Off + i32Len > cb.I32Pool.Length || byteOff < 0 || byteOff + byteLen > cb.BytePool.Length then false
@@ -1642,13 +1656,13 @@ let certCheckPropRup (cb: CertBufSoA) (ws: WorkingScratchSoA) (i32Off: int) (i32
         let origCnt = cb.I32Pool.[i32Off + 1].Idx
         let learnCnt = cb.I32Pool.[i32Off + 2].Idx
         let total = origCnt + learnCnt
-        if nVars < 1 || nVars > 1048576 || origCnt < 0 || learnCnt < 0 || total < 1 || total > i32Len - 3 then false
+        if nVars < 1 || nVars > CERT_SAFE_INT_LIMIT / 4 || origCnt < 0 || learnCnt < 0 || total < 1 || total > i32Len - 3 || total > CERT_SAFE_INT_LIMIT / 4 then false
         elif byteLen <> 0 && byteLen <> total then false
         elif byteLen = 0 && origCnt < 1 then false
         else
             let mark = wsMark ws
             let needLen = total * 2 + (nVars + 1) * 2
-            if needLen < 4 || needLen > WS_MAX_SLAB_CAP then false
+            if needLen < 4 then false
             else
                 let useWs = mark <= ws.Slab.Length && needLen <= ws.Slab.Length - mark
                 let slab = if useWs then ws.Slab else Array.zeroCreate needLen
@@ -2506,8 +2520,10 @@ let certCheckSequentDag (cb: CertBufSoA) (ws: WorkingScratchSoA) (curIdx: int) (
                 if cb.I32Pool.[mrenBase + mi * 2].Idx < 0 || cb.I32Pool.[mrenBase + mi * 2 + 1].Idx < 0 then ok <- false
                 mi <- mi + 1
             let mark = wsMark ws
+            if not ok || stepCnt > CERT_SAFE_INT_LIMIT / 2 then false
+            else
             let needLen = stepCnt * 2
-            if not ok || needLen < 2 || needLen > WS_MAX_SLAB_CAP then false
+            if needLen < 2 then false
             else
                 let useWs = mark <= ws.Slab.Length && needLen <= ws.Slab.Length - mark
                 let slab = if useWs then ws.Slab else Array.zeroCreate needLen
@@ -2938,7 +2954,7 @@ type EmittedSoA =
         Counts.Length = EC_LEN)
 
 let emittedSoaCreate (rowCap: int) (argCap: int) : EmittedSoA =
-    require (rowCap >= 1 && rowCap <= 4194304 && argCap >= 1 && argCap <= 8388608)
+    require (rowCap >= 1 && argCap >= 1)
     ensure fun r -> r.Counts.Length = EC_LEN && r.Kind.Length = rowCap && r.Args.Length = argCap
     { Kind = Array.zeroCreate rowCap
       Flags = Array.zeroCreate rowCap

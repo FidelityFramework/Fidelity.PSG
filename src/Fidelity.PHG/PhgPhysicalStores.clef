@@ -385,13 +385,45 @@ let phgRepTy (sym: SymStore) (ty: int) : int =
         steps <- steps + 1
     cur
 
-/// True iff `t` is a 1-word (<= 64-bit) pure scalar value type that packs/unpacks to `i64` with zero heap allocation.
-/// @spec-rule: rule.type.representation-fixed@0023, rule.ntu.coeffects-preserved@0232
-let isUnboxedScalarWordTy (sym: SymStore) (t: int) : bool =
+/// True iff `t` is a primitive/enum/handle/bitpacked 1-word (<= 64-bit) pure scalar value type (excluding multi-word structs).
+let isUnboxedBaseScalarWordTy (sym: SymStore) (t: int) : bool =
     let r = phgRepTy sym t
     r = (int PrimType.Int) || r = (int PrimType.Bool) || r = (int PrimType.Unit) || r = (int PrimType.Char) || r = (int PrimType.ParseError) || r = (int PrimType.Comparison) ||
     isFloatTy r || isEnumTy r || isTagOnlyDuTy sym r || isBitPackedTy sym r || isBoundedSingleIntStructTy sym r ||
     isCHandleTy r || isFnPtrTy r || isNicheOptCHandleTy sym r
+
+/// True iff record `ri` is an immutable `: struct` record eligible for pure-value register/vector unboxing
+/// (not `BitPacked`, not `BoundedSingleInt`, not `SoA`, not `RefCell`/`HasMutFld`/`NoCopy`/`HasDispose`).
+let isUnboxedStructCandidateRec (sym: SymStore) (ri: int) : bool =
+    if ri < 0 || ri >= SYM_REC_FLAGS_CAP || ri >= sym.Core.Rec.FldCnt.Length then false
+    else
+        let fl = sym.Raw.[(symSlot SymRegion.RecFlagsBase) + ri]
+        (fl &&& (int RecFlag.Struct)) <> 0 &&
+        (fl &&& ((int RecFlag.RefCell) ||| (int RecFlag.HasMutFld) ||| (int RecFlag.NoCopy) ||| (int RecFlag.HasDispose))) = 0 &&
+        not (isBitPackedRec sym ri) &&
+        not (isBoundedSingleIntStructRec sym ri) &&
+        not (isSoaRec sym ri) &&
+        sym.Core.Rec.FldCnt.[ri] >= 1
+
+/// True iff record `ri` is an immutable single-field `: struct` record whose sole field is a 1-word scalar value
+/// (represented unboxed as a single `i64` word, zero heap/box allocation).
+/// @spec-rule: rule.type.representation-fixed@0023, rule.ntu.coeffects-preserved@0232
+let isSingleScalarWordStructRec (sym: SymStore) (ri: int) : bool =
+    if not (isUnboxedStructCandidateRec sym ri) then false
+    elif sym.Core.Rec.FldCnt.[ri] <> 1 then false
+    else
+        let fStart = sym.Core.Rec.FldStart.[ri]
+        if fStart < 0 || fStart >= SYM_REC_FLD_CAP then false
+        else isUnboxedBaseScalarWordTy sym (symEffRecFldTy sym fStart)
+
+let isSingleScalarWordStructTy (sym: SymStore) (t: int) : bool =
+    let r = phgRepTy sym t
+    r >= (int TypeRange.RecBase) && r < (int TypeRange.DuBase) && isSingleScalarWordStructRec sym (r - (int TypeRange.RecBase))
+
+/// True iff `t` is a 1-word (<= 64-bit) pure scalar value type that packs/unpacks to `i64` with zero heap allocation.
+/// @spec-rule: rule.type.representation-fixed@0023, rule.ntu.coeffects-preserved@0232
+let isUnboxedScalarWordTy (sym: SymStore) (t: int) : bool =
+    isUnboxedBaseScalarWordTy sym t || isSingleScalarWordStructTy sym t
 
 /// True iff `t` is a non-struct payload DU whose every case has at most 1 pure scalar payload word (`vector<2xi64>` `[tag, payload]`).
 /// @spec-rule: rule.type.representation-fixed@0023, rule.ntu.coeffects-preserved@0232
@@ -422,49 +454,124 @@ let isUnboxedScalarDuTy (sym: SymStore) (t: int) : bool =
         else false
     else false
 
-/// True iff `t` is `Result<'T, 'E>` whose both arms are pure unboxed scalars or `isUnboxedScalarDuTy` (`vector<2xi64>` or `vector<4xi64>`).
+/// Recursive unboxed 64-bit word count for pure value types (`0` if boxed/heap/memref, `1` if scalar word,
+/// `>= 2` if represented as `vector<Wxi64>` with zero heap/box allocation).
+/// Covers immutable `: struct` records (arbitrarily nested), `isUnboxedScalarDuTy`, `Result<'T, 'E>`, and `Option<'T>`.
+/// @spec-rule: rule.type.representation-fixed@0023, rule.ntu.coeffects-preserved@0232
+let rec unboxedWordCountRec (sym: SymStore) (t: int) (depth: int) : int =
+    require (0 <= depth && depth <= 16)
+    ensure fun r -> r >= 0
+    decreases (16 - depth)
+    if depth >= 16 then 0
+    else
+        let r = phgRepTy sym t
+        if isUnboxedScalarWordTy sym r then 1
+        elif isUnboxedScalarDuTy sym r then 2
+        elif r >= (int TypeRange.RecBase) && r < (int TypeRange.DuBase) then
+            let ri = r - (int TypeRange.RecBase)
+            if not (isUnboxedStructCandidateRec sym ri) then 0
+            else
+                let fStart = sym.Core.Rec.FldStart.[ri]
+                let fCnt = sym.Core.Rec.FldCnt.[ri]
+                if fStart >= 0 && fCnt >= 1 && fStart + fCnt <= SYM_REC_FLD_CAP then
+                    let mutable tot = 0
+                    let mutable ok = true
+                    let mutable fi = 0
+                    while fi < fCnt && ok do
+                        invariant (0 <= fi && fi <= fCnt && tot >= 0)
+                        decreases (fCnt - fi)
+                        let fw = unboxedWordCountRec sym (symEffRecFldTy sym (fStart + fi)) (depth + 1)
+                        if fw > 0 then
+                            let nxtTot = tot + fw
+                            if nxtTot >= tot then tot <- nxtTot
+                            else ok <- false
+                        else ok <- false
+                        fi <- fi + 1
+                    if ok && tot >= 1 then tot else 0
+                else 0
+        elif r >= (int TypeRange.ResBase) && r < (int TypeRange.FnBase) then
+            let ri = r - (int TypeRange.ResBase)
+            let _sRes = sym.Core.Res
+            if ri >= 0 && ri < _sRes.OkTy.Length && ri < _sRes.ErrTy.Length then
+                let okW = unboxedWordCountRec sym _sRes.OkTy.[ri] (depth + 1)
+                let errW = unboxedWordCountRec sym _sRes.ErrTy.[ri] (depth + 1)
+                if okW > 0 && errW > 0 then
+                    let payW = if okW >= errW then okW else errW
+                    let sumW = 1 + payW
+                    if sumW >= 2 then sumW else 0
+                else 0
+            else 0
+        elif r >= (int TypeRange.OptBase) && r < (int TypeRange.ResBase) && not (isNicheOptCHandleTy sym r) then
+            let oi = r - (int TypeRange.OptBase)
+            if oi >= 0 && (symSlot SymRegion.OptBase) + oi < sym.Raw.Length then
+                let inW = unboxedWordCountRec sym sym.Raw.[(symSlot SymRegion.OptBase) + oi] (depth + 1)
+                if inW > 0 then
+                    let sumW = 1 + inW
+                    if sumW >= 2 then sumW else 0
+                else 0
+            else 0
+        else 0
+
+let unboxedWordCount (sym: SymStore) (t: int) : int =
+    ensure fun r -> r >= 0
+    unboxedWordCountRec sym t 0
+
+/// True iff record `ri` is a multi-word unboxed immutable `: struct` record (`vector<Wxi64>`, `W >= 2`).
+let isUnboxedValueStructRec (sym: SymStore) (ri: int) : bool =
+    if not (isUnboxedStructCandidateRec sym ri) || isSingleScalarWordStructRec sym ri then false
+    else unboxedWordCount sym ((int TypeRange.RecBase) + ri) >= 2
+
+let isUnboxedValueStructTy (sym: SymStore) (t: int) : bool =
+    let r = phgRepTy sym t
+    r >= (int TypeRange.RecBase) && r < (int TypeRange.DuBase) && isUnboxedValueStructRec sym (r - (int TypeRange.RecBase))
+
+/// True iff record `ri` is any unboxed value struct (1-word `i64` or multi-word `vector<Wxi64>`, zero heap allocation).
+let isAnyUnboxedStructRec (sym: SymStore) (ri: int) : bool =
+    isSingleScalarWordStructRec sym ri || isUnboxedValueStructRec sym ri
+
+/// Flattened 64-bit lane offset of field `fIdx` inside unboxed value struct `ri`.
+let recFieldWordOff (sym: SymStore) (ri: int) (fIdx: int) : int =
+    require (fIdx >= 0)
+    ensure fun r -> r >= 0
+    if ri < 0 || ri >= sym.Core.Rec.FldCnt.Length then 0
+    else
+        let fStart = sym.Core.Rec.FldStart.[ri]
+        let fCnt = sym.Core.Rec.FldCnt.[ri]
+        let lim = if fIdx < fCnt then fIdx else fCnt
+        if fStart >= 0 && lim > 0 && fStart + lim <= SYM_REC_FLD_CAP then
+            let mutable off = 0
+            let mutable i = 0
+            while i < lim do
+                invariant (0 <= i && i <= lim && off >= 0)
+                decreases (lim - i)
+                let w = unboxedWordCount sym (symEffRecFldTy sym (fStart + i))
+                let step = if w > 0 then w else 1
+                let nxtOff = off + step
+                if nxtOff >= off then off <- nxtOff
+                i <- i + 1
+            off
+        else 0
+
+/// True iff `t` is `Result<'T, 'E>` whose both arms are pure unboxed value types (`vector<(1 + max(W_T, W_E))xi64>`).
 /// @spec-rule: rule.type.representation-fixed@0023, rule.ntu.coeffects-preserved@0232
 let isUnboxedResTy (sym: SymStore) (t: int) : bool =
     let r = phgRepTy sym t
-    if r >= (int TypeRange.ResBase) && r < (int TypeRange.FnBase) then
-        let ri = r - (int TypeRange.ResBase)
-        let _sRes = sym.Core.Res
-        if ri >= 0 && ri < _sRes.OkTy.Length && ri < _sRes.ErrTy.Length then
-            let okT = _sRes.OkTy.[ri]
-            let errT = _sRes.ErrTy.[ri]
-            (isUnboxedScalarWordTy sym okT || isUnboxedScalarDuTy sym okT) &&
-            (isUnboxedScalarWordTy sym errT || isUnboxedScalarDuTy sym errT)
-        else false
-    else false
+    r >= (int TypeRange.ResBase) && r < (int TypeRange.FnBase) && unboxedWordCount sym r >= 2
 
-/// True iff `t` is `Option<'T>` (non-niche) whose payload is a pure unboxed scalar or `isUnboxedScalarDuTy` (`vector<2xi64>` or `vector<4xi64>`).
+/// True iff `t` is `Option<'T>` (non-niche) whose payload is a pure unboxed value type (`vector<(1 + W_T)xi64>`).
 /// @spec-rule: rule.type.representation-fixed@0023, rule.ntu.coeffects-preserved@0232
 let isUnboxedOptTy (sym: SymStore) (t: int) : bool =
     let r = phgRepTy sym t
-    if r >= (int TypeRange.OptBase) && r < (int TypeRange.ResBase) && not (isNicheOptCHandleTy sym r) then
-        let oi = r - (int TypeRange.OptBase)
-        if oi >= 0 && (symSlot SymRegion.OptBase) + oi < sym.Raw.Length then
-            let inner = sym.Raw.[(symSlot SymRegion.OptBase) + oi]
-            isUnboxedScalarWordTy sym inner || isUnboxedScalarDuTy sym inner
-        else false
-    else false
+    r >= (int TypeRange.OptBase) && r < (int TypeRange.ResBase) && not (isNicheOptCHandleTy sym r) && unboxedWordCount sym r >= 2
 
-/// Portable MLIR vector lane count (`2` or `4`, or `0` if not an unboxed vector DU/Result/Option) for `t`.
+/// Portable MLIR vector lane count (`>= 2`, or `0` if scalar/memref) for unboxed vector DU/Struct/Result/Option `t`.
 let unboxedVecWidth (sym: SymStore) (t: int) : int =
+    ensure fun r -> r >= 0
     let r = phgRepTy sym t
-    if isUnboxedScalarDuTy sym r then 2
-    elif isUnboxedResTy sym r then
-        let ri = r - (int TypeRange.ResBase)
-        let _sRes = sym.Core.Res
-        if ri >= 0 && ri < _sRes.OkTy.Length && ri < _sRes.ErrTy.Length &&
-           (isUnboxedScalarDuTy sym _sRes.OkTy.[ri] || isUnboxedScalarDuTy sym _sRes.ErrTy.[ri]) then 4
-        else 2
-    elif isUnboxedOptTy sym r then
-        let oi = r - (int TypeRange.OptBase)
-        if oi >= 0 && (symSlot SymRegion.OptBase) + oi < sym.Raw.Length &&
-           isUnboxedScalarDuTy sym sym.Raw.[(symSlot SymRegion.OptBase) + oi] then 4
-        else 2
-    else 0
+    if isUnboxedScalarWordTy sym r then 0
+    else
+        let w = unboxedWordCount sym r
+        if w >= 2 then w else 0
 
 /// Pure-NTU settled element storage carrier width in `{8, 16, 32, 64}` bits for any element type in a contiguous container.
 /// Witnessed passively by Alex (`MlirEmitter`) to emit `memref<?xi{8|16|32|64}>` and byte-strided `Arena` sub-allocations.

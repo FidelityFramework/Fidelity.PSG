@@ -1409,9 +1409,44 @@ let symWorkSoaCreate () : SymWorkSoA =
       MatchPlan = mp
       MatchLut = Array.zeroCreate SYM_MATCH_LUT_CAP }
 
+/// Unbounded demand-grown pure-Clef columnar store for signature elements (`SigElem`),
+/// their AST node backlinks (replacing fixed 2,048-slot `SymRegion.SigNodeBase`), and
+/// their closed-set type-parameter slices (replacing fixed 2,048-slot `SymRegion.FnCsMapBase`).
+/// @spec-rule: rule.saturation.unbounded@0239
+type SymSigElemStore =
+    { mutable SigIdx: int array
+      mutable C1: int array
+      mutable C2: int array
+      mutable C3: int array
+      mutable Node1: int array
+      mutable CsTpStart: int array
+      mutable CsTpCnt: int array
+      Count: int array }
+
+let symSigElemStoreCreate () : SymSigElemStore =
+    let initCap = 256
+    { SigIdx = Array.zeroCreate initCap
+      C1 = Array.zeroCreate initCap
+      C2 = Array.zeroCreate initCap
+      C3 = Array.zeroCreate initCap
+      Node1 = Array.zeroCreate initCap
+      CsTpStart = Array.zeroCreate initCap
+      CsTpCnt = Array.zeroCreate initCap
+      Count = Array.zeroCreate 1 }
+
+let symGrowIntCol (src: int array) (used: int) (newCap: int) : int array =
+    require (newCap >= 1)
+    ensure fun r -> r.Length = newCap
+    let dst : int array = Array.zeroCreate newCap
+    let lim = if used <= 0 then 0 elif used <= src.Length then used else src.Length
+    let cp = if lim <= newCap then lim else newCap
+    if cp > 0 then Array.blit src 0 dst 0 cp
+    dst
+
 type SymStore : struct =
     { Raw: int array
       Actors: SymActorStore
+      SigElems: SymSigElemStore
       Core: SymCoreSoA
       Ext: SymExtSoA
       Cs: SymCsSoA
@@ -1424,6 +1459,115 @@ type SymStore : struct =
       Dir: DirState
       Work: SymWorkSoA }
 
+/// Ensure `sym.SigElems` holds at least `need` slots via unbounded doubling (`rule.saturation.unbounded@0239`).
+let symSigElemEnsureCap (sym: SymStore) (need: int) : unit =
+    require (need >= 1)
+    let se = sym.SigElems
+    let cur = se.SigIdx.Length
+    if need > cur then
+        let dbl = if cur <= 2305843009213693951 then cur * 2 else need
+        let nc = if dbl >= need then dbl else need
+        let used = if se.Count.Length > 0 then se.Count.[0] else 0
+        se.SigIdx <- symGrowIntCol se.SigIdx used nc
+        se.C1 <- symGrowIntCol se.C1 used nc
+        se.C2 <- symGrowIntCol se.C2 used nc
+        se.C3 <- symGrowIntCol se.C3 used nc
+        se.Node1 <- symGrowIntCol se.Node1 used nc
+        se.CsTpStart <- symGrowIntCol se.CsTpStart used nc
+        se.CsTpCnt <- symGrowIntCol se.CsTpCnt used nc
+
+let symSigNode1 (sym: SymStore) (ei: int) : int =
+    let nodes = sym.SigElems.Node1
+    if ei >= 0 && ei < nodes.Length then nodes.[ei] else 0
+
+let symSigCsTpStart (sym: SymStore) (ei: int) : int =
+    let a = sym.SigElems.CsTpStart
+    if ei >= 0 && ei < a.Length then a.[ei] else 0
+
+let symSigCsTpCnt (sym: SymStore) (ei: int) : int =
+    let a = sym.SigElems.CsTpCnt
+    if ei >= 0 && ei < a.Length then a.[ei] else 0
+
+let symSigElemCount (sym: SymStore) : int =
+    ensure fun r -> r >= 0
+    let c = sym.SigElems.Count
+    let v = if c.Length > 0 then c.[0] else 0
+    if v >= 0 then v else 0
+
+let symSigElemSigIdx (sym: SymStore) (ei: int) : int =
+    let a = sym.SigElems.SigIdx
+    if ei >= 0 && ei < a.Length then a.[ei] else -1
+
+let symSigElemC1 (sym: SymStore) (ei: int) : int =
+    let a = sym.SigElems.C1
+    if ei >= 0 && ei < a.Length then a.[ei] else 0
+
+let symSigElemC2 (sym: SymStore) (ei: int) : int =
+    let a = sym.SigElems.C2
+    if ei >= 0 && ei < a.Length then a.[ei] else 0
+
+let symSigElemC3 (sym: SymStore) (ei: int) : int =
+    let a = sym.SigElems.C3
+    if ei >= 0 && ei < a.Length then a.[ei] else 0
+
+let symSigElemSetEntry (sym: SymStore) (ei: int) (sigIdx: int) (c1: int) (c2: int) (c3: int) (node1: int) : unit =
+    if ei >= 0 then
+        symSigElemEnsureCap sym (ei + 1)
+        let se = sym.SigElems
+        let c = se.Count
+        if c.Length > 0 && ei + 1 > c.[0] then c.[0] <- ei + 1
+        let a0 = se.SigIdx
+        if ei < a0.Length then a0.[ei] <- sigIdx
+        let a1 = se.C1
+        if ei < a1.Length then a1.[ei] <- c1
+        let a2 = se.C2
+        if ei < a2.Length then a2.[ei] <- c2
+        let a3 = se.C3
+        if ei < a3.Length then a3.[ei] <- c3
+        let a4 = se.Node1
+        if ei < a4.Length then a4.[ei] <- node1
+        let a5 = se.CsTpStart
+        if ei < a5.Length then a5.[ei] <- 0
+        let a6 = se.CsTpCnt
+        if ei < a6.Length then a6.[ei] <- 0
+
+let symSigElemSetCsTp (sym: SymStore) (ei: int) (startIdx: int) (cnt: int) : unit =
+    if ei >= 0 then
+        symSigElemEnsureCap sym (ei + 1)
+        let se = sym.SigElems
+        let a5 = se.CsTpStart
+        if ei < a5.Length then a5.[ei] <- startIdx
+        let a6 = se.CsTpCnt
+        if ei < a6.Length then a6.[ei] <- cnt
+
+/// Rewind `sym.SigElems` to `keepCnt` (used for LSP suffix re-checks and fresh non-suffix compiles).
+let symSigElemResetTo (sym: SymStore) (keepCnt: int) : unit =
+    let se = sym.SigElems
+    let a0 = se.SigIdx
+    let a1 = se.C1
+    let a2 = se.C2
+    let a3 = se.C3
+    let a4 = se.Node1
+    let a5 = se.CsTpStart
+    let a6 = se.CsTpCnt
+    let k = if keepCnt <= 0 then 0 elif keepCnt <= a0.Length then keepCnt else a0.Length
+    let prevRaw = if se.Count.Length > 0 then se.Count.[0] else 0
+    let prev = if prevRaw <= 0 then 0 elif prevRaw <= a0.Length then prevRaw else a0.Length
+    if k >= 0 && k < prev then
+        let mutable i = k
+        while i < prev do
+            invariant (0 <= i && i <= prev)
+            decreases (prev - i)
+            if i < a0.Length then a0.[i] <- 0
+            if i < a1.Length then a1.[i] <- 0
+            if i < a2.Length then a2.[i] <- 0
+            if i < a3.Length then a3.[i] <- 0
+            if i < a4.Length then a4.[i] <- 0
+            if i < a5.Length then a5.[i] <- 0
+            if i < a6.Length then a6.[i] <- 0
+            i <- i + 1
+    if se.Count.Length > 0 then se.Count.[0] <- k
+
 let symStoreCreate (cap: int) : SymStore =
     ensure fun r -> r.Raw.Length >= SYM_CAP
     let n = max cap SYM_CAP
@@ -1431,6 +1575,7 @@ let symStoreCreate (cap: int) : SymStore =
     { Raw = raw
       Actors = { Bodies = symLiveBodies raw (symSlot SymRegion.LiveBodyBase) SYM_LIVE_CAP
                  Waits = symRpcWaits raw (symSlot SymRegion.RpcWaitBase) SYM_RPC_WAIT_CAP }
+      SigElems = symSigElemStoreCreate ()
       Journal = phgNewJournal ()
       Matches = { Current = phgMatchFlow 0 0 }
       Writes = { Current = phgParamEffectsCreate (); Summary = phgFunctionEffects 0; GlobalRoots = Array.zeroCreate 0; GlobalCount = -1; Closed = false }
