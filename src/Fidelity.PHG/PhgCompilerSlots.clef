@@ -5,7 +5,7 @@ open Fidelity.PHG.PhgTypes
 // Compiler Scratch-Region & Table Slot Bases/Caps (SymRegion, ProofKernel,
 // ContractChecker, CE & Closed-Set bounds + structural disjointness proves)
 // =========================================================================
-let literal SYM_CAP = 890000
+let literal SYM_CAP = 920000
 let literal SYM_FN_CAP = 16384
 
 type SymRegion =
@@ -55,7 +55,7 @@ type SymRegion =
     | MonoFnCnt = 379000
     | MonoFnKeyBase = 379004
     | MonoFnMetaBase = 380040
-    | SigNodeBase = 395000
+    | SigNodeBase = 883000
     | TcFlags = 398000
     | MatchPlanCnt = 398100
     | MatchPlanBase = 398104
@@ -95,7 +95,7 @@ type SymRegion =
     | CsMemBase = 488304
     | CsLawCnt = 496600
     | CsLawBase = 496604
-    | FnCsMapBase = 498700
+    | FnCsMapBase = 894000
     | CsMonoArgCnt = 502800
     | CsMonoArgBase = 502804
     | CsAblawCnt = 519200
@@ -196,7 +196,9 @@ prove sym_enum_mod_hash_regions_disjoint =
             && (int SymRegion.LiveBodyCnt) < (int SymRegion.LiveFlag)
             && (int SymRegion.LiveFlag) < (int SymRegion.RpcWaitBase)
             && (int SymRegion.RpcWaitBase) + SYM_RPC_WAIT_CAP * 4 <= (int SymRegion.RpcWaitCnt)
-            && (int SymRegion.RpcWaitCnt) < SYM_CAP)
+            && (int SymRegion.RpcWaitCnt) < (int SymRegion.SigNodeBase)
+            && (int SymRegion.SigNodeBase) + SYM_SIG_NODE_CAP <= (int SymRegion.FnCsMapBase)
+            && (int SymRegion.FnCsMapBase) + SYM_FN_CS_MAP_CAP * 2 <= SYM_CAP)
 // Structured diagnostics table inside `sym` (stride 4: off, len, codeId, aux; cap 256 -> 340000..341023)
 let literal SYM_DIAG_CAP = 256
 // Units-of-Measure & Dimension Vector tables inside `sym`
@@ -241,7 +243,8 @@ let literal SYM_MONO_FN_CAP = 1024
 // Monomorphized concrete function tag bit in `sym.[fo + 7]` (bit 29: disjoint from lamId/cSymTok and lower 16-bit monoIdx)
 // Phase 1 ProofKernel contract tables inside `sym` (disjoint from SYM_MONO_FN_META_BASE..388231)
 // SYM_EXTERN_CT_BASE: indexed by fi (cap SYM_FN_CAP), stores `clauseBlk + 1` (0 = none) for `[<FidelityExtern>] val` contracts
-// SYM_SIG_NODE_BASE: indexed by sigElemIdx (cap 2048), stores `astNodeId + 1` (0 = none) for signature behavioral subtyping
+// SYM_SIG_NODE_BASE: indexed by sigElemIdx (cap SYM_SIG_NODE_CAP), stores `astNodeId + 1` (0 = none) for signature behavioral subtyping
+let literal SYM_SIG_NODE_CAP = 10240
 // SYM_TC_FLAGS: transient TypeChecker flags inside `sym` ([0]=inEnsure, [1]=inTraceTarget)
 // PHG MatchDispatch settled plan & LUT pools inside `sym` (disjoint from SYM_TC_FLAGS..398015; O(1) indexed from PN_SELW bits 28..43)
 let literal SYM_MATCH_PLAN_CAP = 2048
@@ -377,7 +380,7 @@ let literal SYM_CS_MEM_CAP = 2048
 let literal SYM_CS_MEM_STRIDE = 4
 let literal SYM_CS_LAW_CAP = 512
 let literal SYM_CS_LAW_STRIDE = 4
-let literal SYM_FN_CS_MAP_CAP = 2048
+let literal SYM_FN_CS_MAP_CAP = 10240
 let literal SYM_CS_MONO_ARG_CAP = 16384
 let literal SYM_CS_ABLAW_CAP = 460
 let literal SYM_CS_ABLAW_STRIDE = 10
@@ -395,14 +398,13 @@ prove phg_cs_sym_tables_in_bounds =
     ensure ((int SymRegion.AbbrevBase) + SYM_ABBREV_CAP * SYM_ABBREV_STRIDE <= (int SymRegion.CsConstrCnt) &&
             (int SymRegion.CsConstrBase) + SYM_CS_CONSTR_CAP * SYM_CS_CONSTR_STRIDE <= (int SymRegion.CsMemCnt) &&
             (int SymRegion.CsMemBase) + SYM_CS_MEM_CAP * SYM_CS_MEM_STRIDE <= (int SymRegion.CsLawCnt) &&
-            (int SymRegion.CsLawBase) + SYM_CS_LAW_CAP * SYM_CS_LAW_STRIDE <= (int SymRegion.FnCsMapBase) &&
-            (int SymRegion.FnCsMapBase) + SYM_FN_CS_MAP_CAP * 2 <= (int SymRegion.CsMonoArgCnt) &&
+            (int SymRegion.CsLawBase) + SYM_CS_LAW_CAP * SYM_CS_LAW_STRIDE <= (int SymRegion.CsMonoArgCnt) &&
             (int SymRegion.CsMonoArgBase) + SYM_CS_MONO_ARG_CAP <= (int SymRegion.CsAblawCnt) &&
             (int SymRegion.CsAblawBase) + SYM_CS_ABLAW_CAP * SYM_CS_ABLAW_STRIDE <= (int SymRegion.AbbrevOwnerBase) &&
             (int SymRegion.AbbrevOwnerBase) + SYM_ABBREV_CAP <= (int SymRegion.CsCurScope) &&
             (int SymRegion.CsCurScope) + 4 <= 524288)
 prove phg_phase1_sym_tables_in_bounds =
-    ensure ((int SymRegion.MonoFnMetaBase) + SYM_MONO_FN_CAP * 8 <= (int SymRegion.SigNodeBase) && (int SymRegion.SigNodeBase) + 2048 <= (int SymRegion.TcFlags) && (int SymRegion.TcFlags) + 16 <= (int SymRegion.MatchPlanCnt) && (int SymRegion.MatchPlanBase) + SYM_MATCH_PLAN_CAP * MP_STRIDE <= (int SymRegion.MatchLutCnt) && (int SymRegion.MatchLutBase) + SYM_MATCH_LUT_CAP <= (int SymRegion.EnumCnt) && (int SymRegion.EnumBase) + SYM_ENUM_CAP * SYM_ENUM_STRIDE <= (int SymRegion.EnumCaseCnt) && (int SymRegion.EnumCaseBase) + SYM_ENUM_CASE_CAP * SYM_ENUM_CASE_STRIDE <= (int SymRegion.RfnCnt) && (int SymRegion.RfnBase) + SYM_RFN_CAP * SYM_RFN_STRIDE <= (int SymRegion.MutualGrpCnt) && (int SymRegion.MutualGrpCnt) < (int SymRegion.DuFlagsBase) && (int SymRegion.DuFlagsBase) + SYM_DU_FLAGS_CAP <= (int SymRegion.CeModFlagsBase))
+    ensure ((int SymRegion.MonoFnMetaBase) + SYM_MONO_FN_CAP * 8 <= (int SymRegion.TcFlags) && (int SymRegion.TcFlags) + 16 <= (int SymRegion.MatchPlanCnt) && (int SymRegion.MatchPlanBase) + SYM_MATCH_PLAN_CAP * MP_STRIDE <= (int SymRegion.MatchLutCnt) && (int SymRegion.MatchLutBase) + SYM_MATCH_LUT_CAP <= (int SymRegion.EnumCnt) && (int SymRegion.EnumBase) + SYM_ENUM_CAP * SYM_ENUM_STRIDE <= (int SymRegion.EnumCaseCnt) && (int SymRegion.EnumCaseBase) + SYM_ENUM_CASE_CAP * SYM_ENUM_CASE_STRIDE <= (int SymRegion.RfnCnt) && (int SymRegion.RfnBase) + SYM_RFN_CAP * SYM_RFN_STRIDE <= (int SymRegion.MutualGrpCnt) && (int SymRegion.MutualGrpCnt) < (int SymRegion.DuFlagsBase) && (int SymRegion.DuFlagsBase) + SYM_DU_FLAGS_CAP <= (int SymRegion.CeModFlagsBase))
 
 let literal SYM_REC_BITFLD_CAP = 4096
 let literal SYM_ZI_WORDS = 512
