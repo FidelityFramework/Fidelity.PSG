@@ -369,7 +369,7 @@ let formPreMonoCheckMatchMaranget (f: FormSoA) (matchRow: int) : int =
                 ai <- ai + 1
             if hasCatchAll || boolMask = 3 || (tupBoolCol0False = 3 && tupBoolCol0True = 3) then
                 FMATCH_COMPLETE
-            elif sumTypeId >= 0 && sumCaseTotal > 0 && sumCaseTotal <= 65536 then
+            elif sumTypeId >= 0 && sumCaseTotal > 0 then
                 let covMask : ByteTag array = Array.zeroCreate sumCaseTotal
                 ai <- 0
                 while ai < armCnt do
@@ -407,9 +407,9 @@ let formPreMonoComputeTarjanScc
     (sccIdOut: NodeIndex array) (sccOrderOut: NodeIndex array)
     (sccOffOut: NodeIndex array) (sccIsRecOut: ByteTag array) : int =
     require (
-        0 <= fnCnt && fnCnt <= 4194304 &&
+        0 <= fnCnt && fnCnt <= 536870911 &&
         rowOff.Length >= fnCnt + 1 &&
-        colDst.Length <= 33554432 &&
+        colDst.Length <= 536870911 &&
         sccIdOut.Length >= fnCnt &&
         sccOrderOut.Length >= fnCnt &&
         sccOffOut.Length >= fnCnt + 1 &&
@@ -654,11 +654,11 @@ let formPreMonoCompute (f: FormSoA) : FormPreMonoSoA =
     // Pass 3: CSR call-graph degree count, exact prefix sum (`csr_prefix_sum_exact`), and edge fill
     let rowOff : NodeIndex array = Array.zeroCreate (fnCnt + 1)
     let mutable totalEdges = 0
-    if fnCnt > 0 && fnCnt <= 4194304 then
+    if fnCnt > 0 && fnCnt <= 536870911 then
         let deg : int array = Array.zeroCreate fnCnt
         r <- 1
         while r < n do
-            invariant (1 <= r && r <= n && 0 <= totalEdges && totalEdges <= 33554432)
+            invariant (1 <= r && r <= n && 0 <= totalEdges && totalEdges <= 536870911)
             decreases (n - r)
             let c = cr.Con.[r].Val
             if c = FCON_TNAME then
@@ -686,7 +686,7 @@ let formPreMonoCompute (f: FormSoA) : FormPreMonoSoA =
                                 elif bpc = FCON_FUN then
                                     dstFn <- formToFn.[bindPar].Idx
                     if srcFn >= 0 && srcFn < fnCnt && dstFn >= 0 && dstFn < fnCnt then
-                        if totalEdges < 33554432 then
+                        if totalEdges < 536870911 then
                             deg.[srcFn] <- deg.[srcFn] + 1
                             totalEdges <- totalEdges + 1
                         else
@@ -696,16 +696,17 @@ let formPreMonoCompute (f: FormSoA) : FormPreMonoSoA =
         let mutable acc = 0
         let mutable fi = 0
         while fi < fnCnt do
-            invariant (0 <= fi && fi <= fnCnt && 0 <= acc && acc <= 33554432)
+            invariant (0 <= fi && fi <= fnCnt && 0 <= acc && acc <= 536870911)
             decreases (fnCnt - fi)
             rowOff.[fi] <- nodeIndex acc
             let d = deg.[fi]
-            if d > 0 && d <= 33554432 then
-                let nxt = acc + d
-                if nxt <= 33554432 then acc <- nxt
+            if d > 0 && d <= 536870911 then
+                let nextAcc = acc + d
+                if nextAcc >= 0 && nextAcc <= 536870911 then
+                    acc <- nextAcc
             fi <- fi + 1
         rowOff.[fnCnt] <- nodeIndex acc
-        let colCap = if totalEdges > 0 && totalEdges <= 33554432 then totalEdges else 1
+        let colCap = if totalEdges > 0 && totalEdges <= 536870911 then totalEdges else 1
         let colDst : NodeIndex array = Array.create colCap (nodeIndex (-1))
         let cursor : int array = Array.zeroCreate fnCnt
         fi <- 0
@@ -954,46 +955,30 @@ let literal DH_OVERFLOW = 6
 let literal DH_LEN = 8
 
 type DemandHoudiniSoA =
-    { DemandVars: WorkBitset64
-      CandLoopRow: NodeIndex array
-      CandVarId: NodeIndex array
-      CandKind: ByteTag array
-      CandActive: ByteTag array
-      CandLo: int array
-      CandHi: int array
-      CandCertIdx: NodeIndex array
-      HintLoopRow: NodeIndex array
-      HintAddsStart: NodeIndex array
-      HintAddsCnt: NodeIndex array
-      HintVarsStart: NodeIndex array
-      HintVarsCnt: NodeIndex array
-      HintFreeStart: NodeIndex array
-      HintFreeCnt: NodeIndex array
-      HintSteps: NodeIndex array
-      HintVerdict: ByteTag array
-      HintPool: NodeIndex array
+    { mutable DemandVars: WorkBitset64
+      mutable CandLoopRow: NodeIndex array
+      mutable CandVarId: NodeIndex array
+      mutable CandKind: ByteTag array
+      mutable CandActive: ByteTag array
+      mutable CandLo: int array
+      mutable CandHi: int array
+      mutable CandCertIdx: NodeIndex array
+      mutable HintLoopRow: NodeIndex array
+      mutable HintAddsStart: NodeIndex array
+      mutable HintAddsCnt: NodeIndex array
+      mutable HintVarsStart: NodeIndex array
+      mutable HintVarsCnt: NodeIndex array
+      mutable HintFreeStart: NodeIndex array
+      mutable HintFreeCnt: NodeIndex array
+      mutable HintSteps: NodeIndex array
+      mutable HintVerdict: ByteTag array
+      mutable HintPool: NodeIndex array
       Counts: int array }
-    invariant (
-        CandVarId.Length = CandLoopRow.Length &&
-        CandKind.Length = CandLoopRow.Length &&
-        CandActive.Length = CandLoopRow.Length &&
-        CandLo.Length = CandLoopRow.Length &&
-        CandHi.Length = CandLoopRow.Length &&
-        CandCertIdx.Length = CandLoopRow.Length &&
-        HintAddsStart.Length = HintLoopRow.Length &&
-        HintAddsCnt.Length = HintLoopRow.Length &&
-        HintVarsStart.Length = HintLoopRow.Length &&
-        HintVarsCnt.Length = HintLoopRow.Length &&
-        HintFreeStart.Length = HintLoopRow.Length &&
-        HintFreeCnt.Length = HintLoopRow.Length &&
-        HintSteps.Length = HintLoopRow.Length &&
-        HintVerdict.Length = HintLoopRow.Length &&
-        Counts.Length = DH_LEN)
 
 let demandHoudiniCreate (itemCap: int) (varBitCap: int) : DemandHoudiniSoA =
-    require (itemCap >= 1 && itemCap <= 262144 && varBitCap >= 1 && varBitCap <= 4194304)
+    require (itemCap >= 1 && varBitCap >= 1)
     ensure fun r -> r.Counts.Length = DH_LEN && r.CandLoopRow.Length = itemCap && r.HintLoopRow.Length = itemCap
-    let poolCap = if itemCap * 24 <= 4194304 then itemCap * 24 else 4194304
+    let poolCap = if itemCap <= CERT_SAFE_INT_LIMIT / 24 then itemCap * 24 else itemCap
     { DemandVars = wbCreate varBitCap
       CandLoopRow = Array.create itemCap (nodeIndex (-1))
       CandVarId = Array.create itemCap (nodeIndex (-1))
@@ -1014,10 +999,58 @@ let demandHoudiniCreate (itemCap: int) (varBitCap: int) : DemandHoudiniSoA =
       HintPool = Array.create poolCap (nodeIndex (-1))
       Counts = Array.zeroCreate DH_LEN }
 
+let demandHoudiniEnsureCandCap (dh: DemandHoudiniSoA) (need: int) : bool =
+    require (dh.Counts.Length >= DH_LEN && need >= 1)
+    let cur = dh.CandLoopRow.Length
+    if need <= cur then true
+    else
+        let dbl = if cur <= CERT_SAFE_INT_LIMIT / 2 then cur * 2 else need
+        let nc = if dbl >= need then dbl else need
+        let used = dh.Counts.[DH_CAND_CNT]
+        dh.CandLoopRow <- emittedGrowNodeArr dh.CandLoopRow used nc (-1)
+        dh.CandVarId <- emittedGrowNodeArr dh.CandVarId used nc (-1)
+        dh.CandKind <- emittedGrowByteArr dh.CandKind used nc
+        dh.CandActive <- emittedGrowByteArr dh.CandActive used nc
+        dh.CandLo <- symGrowIntCol dh.CandLo used nc
+        dh.CandHi <- symGrowIntCol dh.CandHi used nc
+        dh.CandCertIdx <- emittedGrowNodeArr dh.CandCertIdx used nc (-1)
+        true
+
+let demandHoudiniEnsureHintCap (dh: DemandHoudiniSoA) (need: int) : bool =
+    require (dh.Counts.Length >= DH_LEN && need >= 1)
+    let cur = dh.HintLoopRow.Length
+    if need <= cur then true
+    else
+        let dbl = if cur <= CERT_SAFE_INT_LIMIT / 2 then cur * 2 else need
+        let nc = if dbl >= need then dbl else need
+        let used = dh.Counts.[DH_HINT_CNT]
+        dh.HintLoopRow <- emittedGrowNodeArr dh.HintLoopRow used nc (-1)
+        dh.HintAddsStart <- emittedGrowNodeArr dh.HintAddsStart used nc 0
+        dh.HintAddsCnt <- emittedGrowNodeArr dh.HintAddsCnt used nc 0
+        dh.HintVarsStart <- emittedGrowNodeArr dh.HintVarsStart used nc 0
+        dh.HintVarsCnt <- emittedGrowNodeArr dh.HintVarsCnt used nc 0
+        dh.HintFreeStart <- emittedGrowNodeArr dh.HintFreeStart used nc 0
+        dh.HintFreeCnt <- emittedGrowNodeArr dh.HintFreeCnt used nc 0
+        dh.HintSteps <- emittedGrowNodeArr dh.HintSteps used nc 0
+        dh.HintVerdict <- emittedGrowByteArr dh.HintVerdict used nc
+        true
+
+let demandHoudiniEnsurePoolCap (dh: DemandHoudiniSoA) (need: int) : bool =
+    require (dh.Counts.Length >= DH_LEN && need >= 1)
+    let cur = dh.HintPool.Length
+    if need <= cur then true
+    else
+        let dbl = if cur <= CERT_SAFE_INT_LIMIT / 2 then cur * 2 else need
+        let nc = if dbl >= need then dbl else need
+        dh.HintPool <- emittedGrowNodeArr dh.HintPool dh.Counts.[DH_POOL_TOP] nc (-1)
+        true
+
 let demandHoudiniAddCand (dh: DemandHoudiniSoA) (loopRow: int) (varId: int) (kind: int) (loV: int) (hiV: int) : int =
-    require (kind >= 1 && kind <= 4)
+    require (dh.Counts.Length >= DH_LEN && kind >= 1 && kind <= 4)
     let c = dh.Counts.[DH_CAND_CNT]
-    if c < 0 || c >= dh.CandLoopRow.Length then
+    if c < 0 || not (demandHoudiniEnsureCandCap dh (c + 1)) ||
+       c >= dh.CandLoopRow.Length || c >= dh.CandVarId.Length || c >= dh.CandKind.Length ||
+       c >= dh.CandActive.Length || c >= dh.CandLo.Length || c >= dh.CandHi.Length || c >= dh.CandCertIdx.Length then
         dh.Counts.[DH_OVERFLOW] <- 1
         -1
     else
@@ -1038,7 +1071,10 @@ let demandHoudiniAddCand (dh: DemandHoudiniSoA) (loopRow: int) (varId: int) (kin
 ///   4. Every `free` shared variable MUST be positive and disjoint from fresh `adds` (cannot alias a version binder!).
 let formVerifyVersionHint (dh: DemandHoudiniSoA) (hintIdx: int) : int =
     ensure fun r -> r = FORM_HINT_OK || r = FORM_HINT_REJECTED
-    if hintIdx < 0 || hintIdx >= dh.Counts.[DH_HINT_CNT] || hintIdx >= dh.HintLoopRow.Length then
+    if dh.Counts.Length < DH_LEN || hintIdx < 0 || hintIdx >= dh.Counts.[DH_HINT_CNT] ||
+       hintIdx >= dh.HintLoopRow.Length || hintIdx >= dh.HintAddsStart.Length || hintIdx >= dh.HintAddsCnt.Length ||
+       hintIdx >= dh.HintVarsStart.Length || hintIdx >= dh.HintVarsCnt.Length || hintIdx >= dh.HintFreeStart.Length ||
+       hintIdx >= dh.HintFreeCnt.Length || hintIdx >= dh.HintSteps.Length || hintIdx >= dh.HintVerdict.Length then
         FORM_HINT_REJECTED
     else
         let aStart = dh.HintAddsStart.[hintIdx].Idx

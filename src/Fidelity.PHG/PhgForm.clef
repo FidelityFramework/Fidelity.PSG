@@ -339,32 +339,19 @@ let literal FORM_NEG_ZERO_BITS = -9223372036854775807 - 1
 let literal FORM_REAL_BIG_TAG = 4611686018427387904
 let literal FORM_REAL_BIG_SIGN_BIT = 2305843009213693952
 let literal FORM_REAL_INLINE_MANT_MAX = 999999999999999999
-let literal FORM_REAL_BIG_MAX_LEN = 65535
-let literal FORM_REAL_BIG_MAX_OFF = 33554431
 
 let formIsRealBigVal0 (v0: int) : bool =
     v0 >= FORM_REAL_BIG_TAG
 
-let formPackRealBigVal0 (sign: int) (off: int) (len: int) : int =
-    require ((sign = 0 || sign = 1) && 0 <= off && off <= FORM_REAL_BIG_MAX_OFF && 1 <= len && len <= FORM_REAL_BIG_MAX_LEN)
+let formPackRealBigTag (sign: int) : int =
+    require (sign = 0 || sign = 1)
     ensure fun r -> r >= FORM_REAL_BIG_TAG
-    let sBits = if sign = 1 then FORM_REAL_BIG_SIGN_BIT else 0
-    FORM_REAL_BIG_TAG ||| sBits ||| (off <<< 16) ||| len
+    if sign = 1 then FORM_REAL_BIG_TAG ||| FORM_REAL_BIG_SIGN_BIT else FORM_REAL_BIG_TAG
 
 let formRealBigSign (v0: int) : int =
     require (v0 >= FORM_REAL_BIG_TAG)
     ensure fun r -> r = 0 || r = 1
     if (v0 &&& FORM_REAL_BIG_SIGN_BIT) <> 0 then 1 else 0
-
-let formRealBigOff (v0: int) : int =
-    require (v0 >= FORM_REAL_BIG_TAG)
-    ensure fun r -> r >= 0
-    (v0 >>> 16) &&& 33554431
-
-let formRealBigLen (v0: int) : int =
-    require (v0 >= FORM_REAL_BIG_TAG)
-    ensure fun r -> 0 <= r && r <= FORM_REAL_BIG_MAX_LEN
-    v0 &&& 65535
 
 /// Canonicalize an inline exact decimal `(mant, exp10)` by stripping trailing base-10 zeros
 /// (`while mant <> 0 && mant % 10 = 0 -> mant / 10, exp10 + 1`) and mapping zero/`FORM_NEG_ZERO_BITS` -> `(0, 0)`.
@@ -422,7 +409,7 @@ let formStatedOfBool (b: bool) : int =
     if b then FSTATED_TRUE else FSTATED_FALSE
 
 let formPackMakeOrder (writtenPos: int) (isEager: bool) : int =
-    require (0 <= writtenPos && writtenPos < 1048576)
+    require (0 <= writtenPos && writtenPos <= 536870911)
     ensure fun r -> r >= 0 && r >= writtenPos * 2 && r <= writtenPos * 2 + 1
     let basePos = writtenPos * 2
     if isEager then basePos + 1 else basePos
@@ -548,8 +535,10 @@ type FormConstSlab =
     { Kind: ByteTag array
       Val0: int array
       Val1: int array
-      Ty: NodeIndex array }
-    invariant (Val0.Length = Kind.Length && Val1.Length = Kind.Length && Ty.Length = Kind.Length)
+      Ty: NodeIndex array
+      BigOff: int array
+      BigLen: int array }
+    invariant (Val0.Length = Kind.Length && Val1.Length = Kind.Length && Ty.Length = Kind.Length && BigOff.Length = Kind.Length && BigLen.Length = Kind.Length)
 
 type FormCtorSlab =
     { Kind: ByteTag array
@@ -1013,7 +1002,9 @@ let formEnsureConstCap (f: FormSoA) (need: int) : bool =
         let nV0 = formGrowIntArr old.Val0 used nc 0
         let nV1 = formGrowIntArr old.Val1 used nc 0
         let nTy = formGrowNodeArr old.Ty used nc (-1)
-        f.ConstTbl <- { Kind = nKind; Val0 = nV0; Val1 = nV1; Ty = nTy }
+        let nBigOff = formGrowIntArr old.BigOff used nc 0
+        let nBigLen = formGrowIntArr old.BigLen used nc 0
+        f.ConstTbl <- { Kind = nKind; Val0 = nV0; Val1 = nV1; Ty = nTy; BigOff = nBigOff; BigLen = nBigLen }
         true
 
 let formEnsureCtorCap (f: FormSoA) (need: int) : bool =
@@ -1401,7 +1392,9 @@ let formSoaCreate (astCnt: int) : FormSoA =
         { Kind = Array.zeroCreate initStd
           Val0 = Array.zeroCreate initStd
           Val1 = Array.zeroCreate initStd
-          Ty = Array.create initStd (nodeIndex (-1)) }
+          Ty = Array.create initStd (nodeIndex (-1))
+          BigOff = Array.zeroCreate initStd
+          BigLen = Array.zeroCreate initStd }
       RealDecDigits = Array.zeroCreate 64
       CtorTbl =
         { Kind = Array.zeroCreate initMed
@@ -1747,9 +1740,9 @@ let formRealBigDigitsEq (f: FormSoA) (rowIdx: int) (sign: int) (digits: ByteTag 
     else
         let v0 = co.Val0.[rowIdx]
         if not (formIsRealBigVal0 v0) then false
-        elif formRealBigSign v0 <> sign || formRealBigLen v0 <> dLen then false
+        elif formRealBigSign v0 <> sign || co.BigLen.[rowIdx] <> dLen then false
         else
-            let pOff = formRealBigOff v0
+            let pOff = co.BigOff.[rowIdx]
             let pool = f.RealDecDigits
             if pOff < 0 || pOff + dLen > pool.Length then false
             else
@@ -1766,7 +1759,7 @@ let formRealBigDigitsEq (f: FormSoA) (rowIdx: int) (sign: int) (digits: ByteTag 
 /// Always strips leading/trailing decimal zeros first and downgrades `<= 18` significant digits to inline `FCONST_REAL`
 /// so `FormInternHash` and `UnitDigest0..3` stay 100% canonical across all spellings!
 let formInternRealBig (f: FormSoA) (sign: int) (digits: ByteTag array) (dOff: int) (dLen: int) (exp10: int) (tyRow: int) : int =
-    require (f.Counts.Length = FC_COUNTS_LEN && (sign = 0 || sign = 1) && dOff >= 0 && dLen >= 1 && dLen <= FORM_REAL_BIG_MAX_LEN && dOff + dLen <= digits.Length)
+    require (f.Counts.Length = FC_COUNTS_LEN && (sign = 0 || sign = 1) && dOff >= 0 && dLen >= 1 && dOff + dLen <= digits.Length)
     ensure fun r -> r >= 0 && r <= f.ConstTbl.Kind.Length
     let endIdx = dOff + dLen
     let mutable cOff = dOff
@@ -1797,7 +1790,7 @@ let formInternRealBig (f: FormSoA) (sign: int) (digits: ByteTag array) (dOff: in
             idx <- idx + 1
         let signedMant = if sign = 1 then 0 - mant else mant
         formInternConst f FCONST_REAL signedMant cExp tyRow
-    elif cOff0 >= 0 && cLen <= FORM_REAL_BIG_MAX_LEN && cEnd <= digits.Length then
+    elif cOff0 >= 0 && cEnd <= digits.Length then
         let co0 = f.ConstTbl
         let curCnt = f.Counts.[FC_CONST]
         let lim = if curCnt < 0 then 0 elif curCnt <= co0.Kind.Length then curCnt else co0.Kind.Length
@@ -1813,7 +1806,7 @@ let formInternRealBig (f: FormSoA) (sign: int) (digits: ByteTag array) (dOff: in
         else
             let c = f.Counts.[FC_CONST]
             let pOff = f.Counts.[FC_REAL_DEC_BYTE]
-            if f.Counts.[FC_FROZEN] <> 0 || c < 0 || pOff < 0 || pOff > FORM_REAL_BIG_MAX_OFF ||
+            if f.Counts.[FC_FROZEN] <> 0 || c < 0 || pOff < 0 ||
                not (formEnsureConstCap f (c + 1)) || not (formEnsureRealDecCap f (pOff + cLen)) ||
                c >= f.ConstTbl.Kind.Length || pOff + cLen > f.RealDecDigits.Length then
                 f.Counts.[FC_OVERFLOW] <- 1
@@ -1831,9 +1824,11 @@ let formInternRealBig (f: FormSoA) (sign: int) (digits: ByteTag array) (dOff: in
                 f.Counts.[FC_REAL_DEC_BYTE] <- pOff + cLen
                 let co = f.ConstTbl
                 co.Kind.[c] <- byteTag FCONST_REAL
-                co.Val0.[c] <- formPackRealBigVal0 sign pOff cLen
+                co.Val0.[c] <- formPackRealBigTag sign
                 co.Val1.[c] <- cExp
                 co.Ty.[c] <- nodeIndex tyRow
+                co.BigOff.[c] <- pOff
+                co.BigLen.[c] <- cLen
                 f.Counts.[FC_CONST] <- c + 1
                 c + 1
     else
@@ -2059,9 +2054,9 @@ let formConstHashRow (f: FormSoA) (row: int) : int =
     let v1 = co.Val1.[row]
     let tyRow = co.Ty.[row].Idx
     if ck = FCONST_REAL && formIsRealBigVal0 v0 then
-        let off = formRealBigOff v0
-        let len = formRealBigLen v0
-        if off >= 0 && off + len <= f.RealDecDigits.Length then
+        let off = co.BigOff.[row]
+        let len = co.BigLen.[row]
+        if off >= 0 && len >= 1 && off + len <= f.RealDecDigits.Length then
             formRealBigHashKey (formRealBigSign v0) f.RealDecDigits off len v1 tyRow
         else
             formConstHashKey ck v0 v1 tyRow
@@ -2154,7 +2149,7 @@ let formInternConstFast (f: FormSoA) (ih: FormInternHash) (kind: int) (v0: int) 
                 c + 1
 
 let formInternRealBigFast (f: FormSoA) (ih: FormInternHash) (sign: int) (digits: ByteTag array) (dOff: int) (dLen: int) (exp10: int) (tyRow: int) : int =
-    require (f.Counts.Length = FC_COUNTS_LEN && (sign = 0 || sign = 1) && dOff >= 0 && dLen >= 1 && dLen <= FORM_REAL_BIG_MAX_LEN && dOff + dLen <= digits.Length)
+    require (f.Counts.Length = FC_COUNTS_LEN && (sign = 0 || sign = 1) && dOff >= 0 && dLen >= 1 && dOff + dLen <= digits.Length)
     ensure fun r -> r >= 0 && r <= f.ConstTbl.Kind.Length
     let endIdx = dOff + dLen
     let mutable cOff = dOff
@@ -2187,10 +2182,10 @@ let formInternRealBigFast (f: FormSoA) (ih: FormInternHash) (sign: int) (digits:
         formInternConstFast f ih FCONST_REAL signedMant cExp tyRow
     else
         let curCnt = f.Counts.[FC_CONST]
-        if curCnt * 2 + 16 >= ih.ConstSlots.Length && ih.ConstSlots.Length < 2097152 then
+        if curCnt * 2 + 16 >= ih.ConstSlots.Length && ih.ConstSlots.Length <= FORM_MAX_SAFE_INT / 2 then
             let nextC = formInternHashPow2 (ih.ConstSlots.Length * 2)
             formRehashConstSlots f ih nextC
-        if cOff0 < 0 || cLen > FORM_REAL_BIG_MAX_LEN || cOff0 + cLen > digits.Length then
+        if cOff0 < 0 || cOff0 + cLen > digits.Length then
             f.Counts.[FC_OVERFLOW] <- 1
             0
         else
@@ -2222,7 +2217,7 @@ let formInternRealBigFast (f: FormSoA) (ih: FormInternHash) (sign: int) (digits:
                 else
                     let c = f.Counts.[FC_CONST]
                     let pOff = f.Counts.[FC_REAL_DEC_BYTE]
-                    if f.Counts.[FC_FROZEN] <> 0 || c < 0 || pOff < 0 || pOff > FORM_REAL_BIG_MAX_OFF ||
+                    if f.Counts.[FC_FROZEN] <> 0 || c < 0 || pOff < 0 ||
                        not (formEnsureConstCap f (c + 1)) || not (formEnsureRealDecCap f (pOff + cLen)) ||
                        c >= f.ConstTbl.Kind.Length || pOff + cLen > f.RealDecDigits.Length then
                         f.Counts.[FC_OVERFLOW] <- 1
@@ -2238,9 +2233,11 @@ let formInternRealBigFast (f: FormSoA) (ih: FormInternHash) (sign: int) (digits:
                         f.Counts.[FC_REAL_DEC_BYTE] <- pOff + cLen
                         let co = f.ConstTbl
                         co.Kind.[c] <- byteTag FCONST_REAL
-                        co.Val0.[c] <- formPackRealBigVal0 sign pOff cLen
+                        co.Val0.[c] <- formPackRealBigTag sign
                         co.Val1.[c] <- cExp
                         co.Ty.[c] <- nodeIndex tyRow
+                        co.BigOff.[c] <- pOff
+                        co.BigLen.[c] <- cLen
                         f.Counts.[FC_CONST] <- c + 1
                         if emptyPos >= 0 && emptyPos < slots.Length then
                             slots.[emptyPos] <- nodeIndex c
@@ -2734,13 +2731,13 @@ let formMixUnitDeltaDigest (f: FormSoA) (u: int) (includeChainUsed: bool) (outDi
         phgFreezeMix outDigest ck
         if ck = FCONST_REAL && formIsRealBigVal0 cv0 then
             let bSign = formRealBigSign cv0
-            let bOff = formRealBigOff cv0
-            let bLen = formRealBigLen cv0
+            let bOff = co.BigOff.[i]
+            let bLen = co.BigLen.[i]
             phgFreezeMix outDigest 9199
             phgFreezeMix outDigest bSign
             phgFreezeMix outDigest bLen
             phgFreezeMix outDigest cv1
-            if bOff >= 0 && bOff + bLen <= f.RealDecDigits.Length then
+            if bOff >= 0 && bLen >= 0 && bOff + bLen <= f.RealDecDigits.Length then
                 let mutable dk = 0
                 while dk < bLen do
                     invariant (0 <= dk && dk <= bLen)
@@ -3722,8 +3719,8 @@ let formVerifyStructure (f: FormSoA) (errRowOut: int array) : int =
             if coChk.Kind.[rci].Val = FCONST_REAL then
                 let rv0 = coChk.Val0.[rci]
                 if formIsRealBigVal0 rv0 then
-                    let bOff = formRealBigOff rv0
-                    let bLen = formRealBigLen rv0
+                    let bOff = coChk.BigOff.[rci]
+                    let bLen = coChk.BigLen.[rci]
                     if bLen < 19 || bOff < 0 || bOff + bLen > rdLim || bOff + bLen > rdChk.Length then
                         errRowOut.[0] <- rci
                         code <- FVER_BROKEN_OVERFLOW
@@ -4343,8 +4340,8 @@ let formRealConstToIeee64Bits (f: FormSoA) (constIdx0: int) : int =
         let v1 = co.Val1.[constIdx0]
         if formIsRealBigVal0 v0 then
             let sBit = formRealBigSign v0
-            let off = formRealBigOff v0
-            let len = formRealBigLen v0
+            let off = co.BigOff.[constIdx0]
+            let len = co.BigLen.[constIdx0]
             formRealDigitsToIeee64Bits sBit f.RealDecDigits off len v1 false
         else
             formRealDecToIeee64Bits v0 v1
@@ -4732,7 +4729,7 @@ let formDumpToBuffer (f: FormSoA) (src: int array) (outBuf: int array) : int =
         if co.Kind.[coi].Val = FCONST_REAL then
             formBufWriteStr outBuf pos " f64="; formBufWriteInt outBuf pos (formRealConstToIeee64Bits f coi)
             if cv0 >= FORM_REAL_BIG_TAG then
-                formBufWriteStr outBuf pos " bigdec="; formBufWriteInt outBuf pos (formRealBigLen cv0)
+                formBufWriteStr outBuf pos " bigdec="; formBufWriteInt outBuf pos co.BigLen.[coi]
         formBufWriteStr outBuf pos " ty="; formBufWriteInt outBuf pos co.Ty.[coi].Idx
         formBufWriteStr outBuf pos "\n"
         coi <- coi + 1

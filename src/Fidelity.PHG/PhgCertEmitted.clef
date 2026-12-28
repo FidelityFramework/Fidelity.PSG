@@ -257,6 +257,23 @@ let wbResetDirty (wb: WorkBitset64) : unit =
             i <- i + 1
     wb.DirtyCnt.[0] <- 0
 
+/// Pure-Clef demand-growth for `WorkBitset64` preserving all set bits and dirty-list state (`rule.saturation.unbounded@0239`).
+let wbGrow (wb: WorkBitset64) (newBitCap: int) : WorkBitset64 =
+    require (0 <= newBitCap)
+    if newBitCap <= wb.BitCap then wb
+    else
+        let next = wbCreate newBitCap
+        let copyW = if wb.Words.Length <= next.Words.Length then wb.Words.Length else next.Words.Length
+        if copyW > 0 then Array.blit wb.Words 0 next.Words 0 copyW
+        let copyDw = if wb.DirtyWordBits.Length <= next.DirtyWordBits.Length then wb.DirtyWordBits.Length else next.DirtyWordBits.Length
+        if copyDw > 0 then Array.blit wb.DirtyWordBits 0 next.DirtyWordBits 0 copyDw
+        let rawDc = wb.DirtyCnt.[0]
+        let copyDc = if rawDc <= 0 then 0 elif rawDc <= wb.DirtyWords.Length && rawDc <= next.DirtyWords.Length then rawDc elif wb.DirtyWords.Length <= next.DirtyWords.Length then wb.DirtyWords.Length else next.DirtyWords.Length
+        if copyDc > 0 then Array.blit wb.DirtyWords 0 next.DirtyWords 0 copyDc
+        next.DirtyCnt.[0] <- copyDc
+        next.DirtyCnt.[1] <- wb.DirtyCnt.[1]
+        next
+
 /// Persistent per-pass working scratch with O(1) watermark rewind and O(touched) dirty-list reset.
 let literal WS_SLAB_TOP = 0
 let literal WS_DIRTY_NODE_CNT = 1
@@ -730,7 +747,30 @@ let certBufGrow (cb: CertBufSoA) (minCerts: int) (minI32: int) (minI64: int) (mi
         cb.Hdr.[CH_OVERFLOW] <- 1
         cb
     else
-        let n = certBufCreate wantC want32 want64 wantB
+        // Reuse `cb.Scratch` directly instead of calling `certBufCreate` (prevents 134 KiB leak per doubling!).
+        let n : CertBufSoA =
+            { CertFamily = Array.zeroCreate wantC
+              CertFlags = Array.zeroCreate wantC
+              CertSite = Array.zeroCreate wantC
+              CertOwner = Array.zeroCreate wantC
+              CertNeedId = Array.create wantC (nodeIndex (-1))
+              CertGoalTag = Array.zeroCreate wantC
+              CertPremiseHash = Array.zeroCreate wantC
+              CertGoalHash = Array.zeroCreate wantC
+              CertPremiseOff = Array.zeroCreate wantC
+              CertPremiseLen = Array.zeroCreate wantC
+              CertI32Off = Array.zeroCreate wantC
+              CertI32Len = Array.zeroCreate wantC
+              CertI64Off = Array.zeroCreate wantC
+              CertI64Len = Array.zeroCreate wantC
+              CertByteOff = Array.zeroCreate wantC
+              CertByteLen = Array.zeroCreate wantC
+              CertVerdict = Array.zeroCreate wantC
+              I32Pool = Array.zeroCreate want32
+              I64Pool = Array.zeroCreate want64
+              BytePool = Array.zeroCreate wantB
+              Scratch = cb.Scratch
+              Hdr = Array.zeroCreate CH_HDR_LEN }
         let c0 = cb.Hdr.[CH_CERT_CNT]
         let copyC = if c0 < 0 then 0 elif c0 <= curC && c0 <= wantC then c0 elif curC <= wantC then curC else wantC
         let c32 = cb.Hdr.[CH_I32_TOP]
@@ -776,6 +816,7 @@ let certBufReset (cb: CertBufSoA) : unit =
     cb.Hdr.[CH_NOT_YET] <- 0
     cb.Hdr.[CH_FAM_MASK] <- 0
     cb.Hdr.[CH_BOUND_ACCEPTED] <- 0
+    wsResetFunction cb.Scratch 0
 
 let certTopI32 (cb: CertBufSoA) : int =
     ensure fun r -> r >= 0
@@ -953,6 +994,83 @@ let liveCertResetLast (l: LiveCertLedger) : unit =
         l.LastState.[LCL_LAST_PREM_LEN] <- 0
         l.LastState.[LCL_LAST_FAM] <- 0
         l.LastState.[LCL_LAST_SITE] <- -1
+
+/// O(1) zero-allocation reset for reusing a scratch `LiveCertLedger` across solver audits.
+let liveCertLedgerReset (l: LiveCertLedger) : unit =
+    certBufReset l.Buf
+    if l.SitePremTop.Length >= 1 then l.SitePremTop.[0] <- 0
+    liveCertResetLast l
+    let fcLen = l.FamCounts.Length
+    let mutable fi = 0
+    while fi < fcLen do
+        invariant (0 <= fi && fi <= fcLen)
+        decreases (fcLen - fi)
+        l.FamCounts.[fi] <- 0
+        fi <- fi + 1
+
+/// Reusable per-compilation-unit witness-auditor scratch (eliminates non-GC per-proof slab leaks in ProofWitnessChecker).
+type PkAuditScratch =
+    { mutable Buf: CertBufSoA
+      Ledger: LiveCertLedger
+      StOp: int array
+      StA: int array
+      StB: int array
+      StM1: int array
+      StM2: int array
+      CurRows: int array
+      CurRhs: int array
+      CurSid: int array
+      NxtRows: int array
+      NxtRhs: int array
+      NxtSid: int array
+      DRows: int array
+      DRhs: int array
+      Elim: int array
+      StateBox: int array
+      PremOut: int array
+      ClOff: int array
+      ClLen: int array
+      ResArena: int array }
+
+let pkAuditScratchCreate () : PkAuditScratch =
+    let cpCap = 2048
+    { Buf = certBufCreate 8 4096 4096 1024
+      Ledger = liveCertLedgerCreate 16 16
+      StOp = Array.zeroCreate cpCap
+      StA = Array.zeroCreate cpCap
+      StB = Array.zeroCreate cpCap
+      StM1 = Array.zeroCreate cpCap
+      StM2 = Array.zeroCreate cpCap
+      CurRows = Array.zeroCreate 512
+      CurRhs = Array.zeroCreate 64
+      CurSid = Array.zeroCreate 64
+      NxtRows = Array.zeroCreate 512
+      NxtRhs = Array.zeroCreate 64
+      NxtSid = Array.zeroCreate 64
+      DRows = Array.zeroCreate (cpCap * 8)
+      DRhs = Array.zeroCreate cpCap
+      Elim = Array.zeroCreate 8
+      StateBox = Array.zeroCreate 3
+      PremOut = Array.zeroCreate 3
+      ClOff = Array.zeroCreate 256
+      ClLen = Array.zeroCreate 256
+      ResArena = Array.zeroCreate 4096 }
+
+let pkAuditScratchEnsureBuf (sc: PkAuditScratch) (minC: int) (min32: int) (min64: int) (minB: int) : CertBufSoA =
+    certBufReset sc.Buf
+    let cb = sc.Buf
+    let wantC = if minC >= 1 then minC else 1
+    let want32 = if min32 >= 1 then min32 else 1
+    let want64 = if min64 >= 1 then min64 else 1
+    let wantB = if minB >= 1 then minB else 1
+    if wantC > cb.CertFamily.Length || want32 > cb.I32Pool.Length || want64 > cb.I64Pool.Length || wantB > cb.BytePool.Length then
+        sc.Buf <- certBufGrow cb wantC want32 want64 wantB
+    sc.Buf
+
+let pkAuditScratchResetLedger (sc: PkAuditScratch) : LiveCertLedger =
+    liveCertLedgerReset sc.Ledger
+    if sc.Ledger.Enabled.Length >= 1 then sc.Ledger.Enabled.[0] <- 1
+    sc.Ledger
 
 let liveCertEnsureBuf (l: LiveCertLedger) (addCerts: int) (addI32: int) (addI64: int) (addBytes: int) : bool =
     let cb = l.Buf
@@ -3149,38 +3267,24 @@ let literal EMIT_VER_UNBOUND_CHECK_CERT = 8
 let literal EMIT_VER_BAD_ARGS = 9
 
 type EmittedSoA =
-    { Kind: ByteTag array
-      Flags: Flags16 array
-      OriginFormRow: NodeIndex array
-      MonoInstanceId: NodeIndex array
-      TypeId: NodeIndex array
-      ArgStart: NodeIndex array
-      ArgCount: NodeIndex array
-      Args: NodeIndex array
-      Widths: WidthByte array
-      ProvenWidth: WidthByte array
-      ProvenCertIdx: NodeIndex array
-      CheckCertIdx: NodeIndex array
-      ElidedCheckBits: WorkBitset64
-      CheckDischargedBits: WorkBitset64
-      ConstRealEmRow: NodeIndex array
-      ConstRealFmt: ByteTag array
-      ConstRealBits: int array
+    { mutable Kind: ByteTag array
+      mutable Flags: Flags16 array
+      mutable OriginFormRow: NodeIndex array
+      mutable MonoInstanceId: NodeIndex array
+      mutable TypeId: NodeIndex array
+      mutable ArgStart: NodeIndex array
+      mutable ArgCount: NodeIndex array
+      mutable Args: NodeIndex array
+      mutable Widths: WidthByte array
+      mutable ProvenWidth: WidthByte array
+      mutable ProvenCertIdx: NodeIndex array
+      mutable CheckCertIdx: NodeIndex array
+      mutable ElidedCheckBits: WorkBitset64
+      mutable CheckDischargedBits: WorkBitset64
+      mutable ConstRealEmRow: NodeIndex array
+      mutable ConstRealFmt: ByteTag array
+      mutable ConstRealBits: int array
       Counts: int array }
-    invariant (
-        Flags.Length = Kind.Length &&
-        OriginFormRow.Length = Kind.Length &&
-        MonoInstanceId.Length = Kind.Length &&
-        TypeId.Length = Kind.Length &&
-        ArgStart.Length = Kind.Length &&
-        ArgCount.Length = Kind.Length &&
-        Widths.Length = Kind.Length &&
-        ProvenWidth.Length = Kind.Length &&
-        ProvenCertIdx.Length = Kind.Length &&
-        CheckCertIdx.Length = Kind.Length &&
-        ConstRealFmt.Length = ConstRealEmRow.Length &&
-        ConstRealBits.Length = ConstRealEmRow.Length &&
-        Counts.Length = EC_LEN)
 
 let emittedSoaCreate (rowCap: int) (argCap: int) : EmittedSoA =
     require (rowCap >= 1 && argCap >= 1)
@@ -3205,12 +3309,91 @@ let emittedSoaCreate (rowCap: int) (argCap: int) : EmittedSoA =
       ConstRealBits = Array.zeroCreate realCap
       Counts = Array.zeroCreate EC_LEN }
 
+let emittedGrowByteArr (src: ByteTag array) (used: int) (nc: int) : ByteTag array =
+    require (nc >= 1)
+    let dst : ByteTag array = Array.zeroCreate nc
+    let lim = if used <= 0 then 0 elif used <= src.Length then used else src.Length
+    let cp = if lim <= nc then lim else nc
+    if cp > 0 then Array.blit src 0 dst 0 cp
+    dst
+
+let emittedGrowFlagsArr (src: Flags16 array) (used: int) (nc: int) : Flags16 array =
+    require (nc >= 1)
+    let dst : Flags16 array = Array.zeroCreate nc
+    let lim = if used <= 0 then 0 elif used <= src.Length then used else src.Length
+    let cp = if lim <= nc then lim else nc
+    if cp > 0 then Array.blit src 0 dst 0 cp
+    dst
+
+let emittedGrowNodeArr (src: NodeIndex array) (used: int) (nc: int) (fillV: int) : NodeIndex array =
+    require (nc >= 1)
+    let dst : NodeIndex array = Array.create nc (nodeIndex fillV)
+    let lim = if used <= 0 then 0 elif used <= src.Length then used else src.Length
+    let cp = if lim <= nc then lim else nc
+    if cp > 0 then Array.blit src 0 dst 0 cp
+    dst
+
+let emittedGrowWidthArr (src: WidthByte array) (used: int) (nc: int) : WidthByte array =
+    require (nc >= 1)
+    let dst : WidthByte array = Array.create nc (widthByteUnsettled ())
+    let lim = if used <= 0 then 0 elif used <= src.Length then used else src.Length
+    let cp = if lim <= nc then lim else nc
+    if cp > 0 then Array.blit src 0 dst 0 cp
+    dst
+
+let emittedEnsureRowCap (em: EmittedSoA) (need: int) : bool =
+    require (em.Counts.Length >= EC_LEN && need >= 1)
+    let cur = em.Kind.Length
+    if need <= cur then true
+    else
+        let dbl = if cur <= CERT_SAFE_INT_LIMIT / 2 then cur * 2 else need
+        let nc = if dbl >= need then dbl else need
+        let used = em.Counts.[EC_CNT]
+        em.Kind <- emittedGrowByteArr em.Kind used nc
+        em.Flags <- emittedGrowFlagsArr em.Flags used nc
+        em.OriginFormRow <- emittedGrowNodeArr em.OriginFormRow used nc (-1)
+        em.MonoInstanceId <- emittedGrowNodeArr em.MonoInstanceId used nc 0
+        em.TypeId <- emittedGrowNodeArr em.TypeId used nc 0
+        em.ArgStart <- emittedGrowNodeArr em.ArgStart used nc 0
+        em.ArgCount <- emittedGrowNodeArr em.ArgCount used nc 0
+        em.Widths <- emittedGrowWidthArr em.Widths used nc
+        em.ProvenWidth <- emittedGrowWidthArr em.ProvenWidth used nc
+        em.ProvenCertIdx <- emittedGrowNodeArr em.ProvenCertIdx used nc (-1)
+        em.CheckCertIdx <- emittedGrowNodeArr em.CheckCertIdx used nc (-1)
+        em.ElidedCheckBits <- wbGrow em.ElidedCheckBits nc
+        em.CheckDischargedBits <- wbGrow em.CheckDischargedBits nc
+        true
+
+let emittedEnsureArgCap (em: EmittedSoA) (need: int) : bool =
+    require (em.Counts.Length >= EC_LEN && need >= 1)
+    let cur = em.Args.Length
+    if need <= cur then true
+    else
+        let dbl = if cur <= CERT_SAFE_INT_LIMIT / 2 then cur * 2 else need
+        let nc = if dbl >= need then dbl else need
+        em.Args <- emittedGrowNodeArr em.Args em.Counts.[EC_ARG_TOP] nc (-1)
+        true
+
+let emittedEnsureRealCap (em: EmittedSoA) (need: int) : bool =
+    require (em.Counts.Length >= EC_LEN && need >= 1)
+    let cur = em.ConstRealEmRow.Length
+    if need <= cur then true
+    else
+        let dbl = if cur <= CERT_SAFE_INT_LIMIT / 2 then cur * 2 else need
+        let nc = if dbl >= need then dbl else need
+        let used = em.Counts.[EC_REAL_CNT]
+        em.ConstRealEmRow <- emittedGrowNodeArr em.ConstRealEmRow used nc (-1)
+        em.ConstRealFmt <- emittedGrowByteArr em.ConstRealFmt used nc
+        em.ConstRealBits <- symGrowIntCol em.ConstRealBits used nc
+        true
+
 /// Record a format-selected realized real-constant bit pattern (e.g. `CREAL_FMT_IEEE64`, 0-ULP)
-/// in `EmittedSoA`'s sparse real-constant table. Fails closed (`EC_OVERFLOW <- 1`) if capacity is exceeded.
+/// in `EmittedSoA`'s sparse real-constant table (grows unboundedly on demand, `rule.saturation.unbounded@0239`).
 let emittedRecordRealConst (em: EmittedSoA) (emRow: int) (realFmtTag: int) (bits: int) : int =
-    require (emRow >= 0 && realFmtTag >= 1 && realFmtTag <= 5)
+    require (em.Counts.Length >= EC_LEN && emRow >= 0 && realFmtTag >= 1 && realFmtTag <= 5)
     let c = em.Counts.[EC_REAL_CNT]
-    if c >= 0 && c < em.ConstRealEmRow.Length then
+    if c >= 0 && emittedEnsureRealCap em (c + 1) &&
+       c < em.ConstRealEmRow.Length && c < em.ConstRealFmt.Length && c < em.ConstRealBits.Length then
         em.ConstRealEmRow.[c] <- nodeIndex emRow
         em.ConstRealFmt.[c] <- byteTag realFmtTag
         em.ConstRealBits.[c] <- bits
@@ -3221,9 +3404,10 @@ let emittedRecordRealConst (em: EmittedSoA) (emRow: int) (realFmtTag: int) (bits
         -1
 
 let emittedAppendArg (em: EmittedSoA) (childRow: int) : int =
+    require (em.Counts.Length >= EC_LEN)
     ensure fun r -> r >= -1 && r < em.Args.Length
     let top = em.Counts.[EC_ARG_TOP]
-    if top >= 0 && top < em.Args.Length then
+    if top >= 0 && emittedEnsureArgCap em (top + 1) && top < em.Args.Length then
         em.Args.[top] <- nodeIndex childRow
         em.Counts.[EC_ARG_TOP] <- top + 1
         top
@@ -3234,10 +3418,15 @@ let emittedAppendArg (em: EmittedSoA) (childRow: int) : int =
 let emittedAppendNode (em: EmittedSoA) (kind: int) (flags: int) (originFormRow: int) (monoInstanceId: int)
                       (typeId: int) (argStart: int) (argCount: int) (w: WidthByte) (provenW: WidthByte)
                       (elidedCheck: bool) (checkDischarged: bool) : int =
-    require (kind >= 1 && kind <= 255 && flags >= 0 && flags <= 65535 && argStart >= 0 && argCount >= 0 && monoInstanceId >= 0)
+    require (em.Counts.Length >= EC_LEN && kind >= 1 && kind <= 255 && flags >= 0 && flags <= 65535 && argStart >= 0 && argCount >= 0 && monoInstanceId >= 0)
     ensure fun r -> r >= -1 && r < em.Kind.Length
     let row = em.Counts.[EC_CNT]
-    if row < 0 || row >= em.Kind.Length || argStart + argCount > em.Args.Length then
+    if row < 0 || not (emittedEnsureRowCap em (row + 1)) ||
+       row >= em.Kind.Length || row >= em.Flags.Length || row >= em.OriginFormRow.Length ||
+       row >= em.MonoInstanceId.Length || row >= em.TypeId.Length || row >= em.ArgStart.Length ||
+       row >= em.ArgCount.Length || row >= em.Widths.Length || row >= em.ProvenWidth.Length ||
+       row >= em.ProvenCertIdx.Length || row >= em.CheckCertIdx.Length ||
+       argStart + argCount > em.Args.Length then
         em.Counts.[EC_OVERFLOW] <- 1
         -1
     else
@@ -3259,7 +3448,7 @@ let emittedAppendNode (em: EmittedSoA) (kind: int) (flags: int) (originFormRow: 
 
 /// Bind verified `CertBufSoA` indices for proven width narrowing and check elision on `em` row `row` (`N7`).
 let emittedBindCerts (em: EmittedSoA) (row: int) (provenCertIdx: int) (checkCertIdx: int) : unit =
-    if row >= 0 && row < em.Counts.[EC_CNT] && row < em.Kind.Length then
+    if em.Counts.Length >= EC_LEN && row >= 0 && row < em.Counts.[EC_CNT] && row < em.ProvenCertIdx.Length && row < em.CheckCertIdx.Length then
         em.ProvenCertIdx.[row] <- nodeIndex provenCertIdx
         em.CheckCertIdx.[row] <- nodeIndex checkCertIdx
 
@@ -3267,7 +3456,7 @@ let emittedBindCerts (em: EmittedSoA) (row: int) (provenCertIdx: int) (checkCert
 /// and any elided `check` site on `EmittedSoA` are backed by `CERT_VERDICT_ACCEPTED` certificates in `cb` (`N7`),
 /// AND that bound certificates match `em.OriginFormRow.[i]` (rejecting cross-site cert reuse fail-closed!).
 let emittedVerifyCertBindings (em: EmittedSoA) (cb: CertBufSoA) (errRowOut: int array) : int =
-    require (errRowOut.Length >= 1)
+    require (em.Counts.Length >= EC_LEN && errRowOut.Length >= 1)
     ensure fun r -> r >= EMIT_VER_OK && r <= EMIT_VER_BAD_ARGS
     errRowOut.[0] <- -1
     if em.Counts.[EC_OVERFLOW] <> 0 || cb.Hdr.[CH_OVERFLOW] <> 0 then EMIT_VER_OVERFLOW
@@ -3275,7 +3464,11 @@ let emittedVerifyCertBindings (em: EmittedSoA) (cb: CertBufSoA) (errRowOut: int 
         let certCnt = cb.Hdr.[CH_CERT_CNT]
         let certLim = if certCnt <= 0 then 0 elif certCnt <= cb.CertVerdict.Length then certCnt else cb.CertVerdict.Length
         let rawCnt = em.Counts.[EC_CNT]
-        let cnt = if rawCnt <= 0 then 0 elif rawCnt <= em.Kind.Length then rawCnt else em.Kind.Length
+        let cnt0 = if rawCnt <= 0 then 0 elif rawCnt <= em.Kind.Length then rawCnt else em.Kind.Length
+        let cnt1 = if cnt0 <= em.Widths.Length then cnt0 else em.Widths.Length
+        let cnt2 = if cnt1 <= em.OriginFormRow.Length then cnt1 else em.OriginFormRow.Length
+        let cnt3 = if cnt2 <= em.ProvenCertIdx.Length then cnt2 else em.ProvenCertIdx.Length
+        let cnt = if cnt3 <= em.CheckCertIdx.Length then cnt3 else em.CheckCertIdx.Length
         let mutable code = EMIT_VER_OK
         let mutable i = 0
         while i < cnt && code = EMIT_VER_OK do
@@ -3310,7 +3503,7 @@ let emittedVerifyCertBindings (em: EmittedSoA) (cb: CertBufSoA) (errRowOut: int 
 ///   5. No eliding a `check` guard unless `CheckDischargedBits` proves `Yes` standing.
 /// @spec-rule: rule.width-inference.no-silent-overflow@0234, rule.check.backstopped@0034
 let emittedVerifyAgainstForm (em: EmittedSoA) (f: FormSoA) (errRowOut: int array) : int =
-    require (f.Counts.Length = FC_COUNTS_LEN && errRowOut.Length >= 1)
+    require (em.Counts.Length >= EC_LEN && f.Counts.Length = FC_COUNTS_LEN && errRowOut.Length >= 1)
     ensure fun r -> r >= EMIT_VER_OK && r <= EMIT_VER_BAD_ARGS
     errRowOut.[0] <- -1
     if em.Counts.[EC_OVERFLOW] <> 0 then EMIT_VER_OVERFLOW
@@ -3320,7 +3513,13 @@ let emittedVerifyAgainstForm (em: EmittedSoA) (f: FormSoA) (errRowOut: int array
         let rawArgTop = em.Counts.[EC_ARG_TOP]
         let argLim = if rawArgTop <= 0 then 0 elif rawArgTop <= em.Args.Length then rawArgTop else em.Args.Length
         let rawCnt = em.Counts.[EC_CNT]
-        let cnt = if rawCnt <= 0 then 0 elif rawCnt <= em.Kind.Length then rawCnt else em.Kind.Length
+        let cnt0 = if rawCnt <= 0 then 0 elif rawCnt <= em.Kind.Length then rawCnt else em.Kind.Length
+        let cnt1 = if cnt0 <= em.Flags.Length then cnt0 else em.Flags.Length
+        let cnt2 = if cnt1 <= em.OriginFormRow.Length then cnt1 else em.OriginFormRow.Length
+        let cnt3 = if cnt2 <= em.ArgStart.Length then cnt2 else em.ArgStart.Length
+        let cnt4 = if cnt3 <= em.ArgCount.Length then cnt3 else em.ArgCount.Length
+        let cnt5 = if cnt4 <= em.Widths.Length then cnt4 else em.Widths.Length
+        let cnt = if cnt5 <= em.ProvenWidth.Length then cnt5 else em.ProvenWidth.Length
         let mutable code = EMIT_VER_OK
         let mutable i = 0
         while i < cnt && code = EMIT_VER_OK do
@@ -3369,7 +3568,7 @@ let emittedVerifyAgainstForm (em: EmittedSoA) (f: FormSoA) (errRowOut: int array
 /// Strict Gate 2 bound certificate binding check for `EmittedSoA`:
 /// rejects BOTH unbound (`CertGoalTag = CGOAL_NONE`) certificates AND cross-site (`CertSite <> OriginFormRow`) reuse fail-closed!
 let emittedVerifyBoundCertBindings (em: EmittedSoA) (cb: CertBufSoA) (errRowOut: int array) : int =
-    require (errRowOut.Length >= 1)
+    require (em.Counts.Length >= EC_LEN && errRowOut.Length >= 1)
     ensure fun r -> r >= EMIT_VER_OK && r <= EMIT_VER_BAD_ARGS
     errRowOut.[0] <- -1
     if em.Counts.[EC_OVERFLOW] <> 0 || cb.Hdr.[CH_OVERFLOW] <> 0 then EMIT_VER_OVERFLOW
@@ -3377,7 +3576,14 @@ let emittedVerifyBoundCertBindings (em: EmittedSoA) (cb: CertBufSoA) (errRowOut:
         let certCnt = cb.Hdr.[CH_CERT_CNT]
         let certLim = if certCnt <= 0 then 0 elif certCnt <= cb.CertVerdict.Length then certCnt else cb.CertVerdict.Length
         let rawCnt = em.Counts.[EC_CNT]
-        let cnt = if rawCnt <= 0 then 0 elif rawCnt <= em.Kind.Length then rawCnt else em.Kind.Length
+        let cnt0 = if rawCnt <= 0 then 0 elif rawCnt <= em.Kind.Length then rawCnt else em.Kind.Length
+        let cnt1 = if cnt0 <= em.Flags.Length then cnt0 else em.Flags.Length
+        let cnt2 = if cnt1 <= em.OriginFormRow.Length then cnt1 else em.OriginFormRow.Length
+        let cnt3 = if cnt2 <= em.ArgStart.Length then cnt2 else em.ArgStart.Length
+        let cnt4 = if cnt3 <= em.ArgCount.Length then cnt3 else em.ArgCount.Length
+        let cnt5 = if cnt4 <= em.Widths.Length then cnt4 else em.Widths.Length
+        let cnt6 = if cnt5 <= em.ProvenCertIdx.Length then cnt5 else em.ProvenCertIdx.Length
+        let cnt = if cnt6 <= em.CheckCertIdx.Length then cnt6 else em.CheckCertIdx.Length
         let mutable code = EMIT_VER_OK
         let mutable i = 0
         while i < cnt && code = EMIT_VER_OK do
@@ -3406,7 +3612,7 @@ let emittedVerifyBoundCertBindings (em: EmittedSoA) (cb: CertBufSoA) (errRowOut:
 
 /// Full trust-boundary audit combining structural `Form` verification AND strict bound `CertBufSoA` `ProvenCertIdx`/`CheckCertIdx` audit.
 let emittedVerifyFull (em: EmittedSoA) (f: FormSoA) (cb: CertBufSoA) (errRowOut: int array) : int =
-    require (f.Counts.Length = FC_COUNTS_LEN && errRowOut.Length >= 1)
+    require (em.Counts.Length >= EC_LEN && f.Counts.Length = FC_COUNTS_LEN && errRowOut.Length >= 1)
     ensure fun r -> r >= EMIT_VER_OK && r <= EMIT_VER_BAD_ARGS
     let c1 = emittedVerifyAgainstForm em f errRowOut
     if c1 <> EMIT_VER_OK then c1
