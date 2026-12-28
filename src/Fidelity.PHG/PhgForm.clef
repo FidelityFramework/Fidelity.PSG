@@ -2495,6 +2495,19 @@ let formConstKindName (k: int) : string =
     | 6 -> "CUnit"
     | _ -> "CNone"
 
+let formMemKindName (k: int) : string =
+    match k with
+    | 1 -> "Dispose"
+    | 2 -> "OpEquals"
+    | 3 -> "CompareTo"
+    | 4 -> "ForbiddenOp"
+    | _ -> "Other"
+
+/// O(1) single-word `FrontChecks` completeness test (Spec 6 Rule 2).
+let formFrontChecksComplete (mask: int) : bool =
+    (mask &&& (FORM_FRONT_CHECKS_STATED_BIT ||| FORM_FRONT_CHECKS_ALL_MASK)) =
+    (FORM_FRONT_CHECKS_STATED_BIT ||| FORM_FRONT_CHECKS_ALL_MASK)
+
 let formClauseKindName (k: int) : string =
     match k with
     | 0 -> "C_REQUIRE"
@@ -2930,6 +2943,19 @@ let formDumpToBuffer (f: FormSoA) (src: int array) (outBuf: int array) : int =
         formBufWriteStr outBuf pos " ty="; formBufWriteInt outBuf pos f.PartTy.[dpi]
         formBufWriteStr outBuf pos "\n"
         dpi <- dpi + 1
+
+    formBufWriteStr outBuf pos "DeclMems:\n"
+    let dmLim = formClampLim f.Counts.[FC_DECL_MEM] f.MemStatic.Length
+    let mutable dmi = 0
+    while dmi < dmLim do
+        invariant (0 <= dmi && dmi <= dmLim)
+        decreases (dmLim - dmi)
+        formBufWriteStr outBuf pos "  dm"; formBufWriteInt outBuf pos dmi
+        formBufWriteStr outBuf pos ": static="; formBufWriteStr outBuf pos (formStatedName f.MemStatic.[dmi])
+        formBufWriteStr outBuf pos " kind="; formBufWriteStr outBuf pos (formMemKindName f.MemKind.[dmi])
+        formBufWriteStr outBuf pos " bind="; formBufWriteInt outBuf pos f.MemBindRow.[dmi]
+        formBufWriteStr outBuf pos "\n"
+        dmi <- dmi + 1
 
     formBufWriteStr outBuf pos "TyArgs:\n"
     let taLim = formClampLim f.Counts.[FC_TY_ARG] f.TyArgs.Length

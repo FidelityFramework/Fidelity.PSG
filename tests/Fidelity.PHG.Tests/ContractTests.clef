@@ -6,6 +6,7 @@ open Fidelity.PHG.PhgByteHelpers
 open Fidelity.PHG.PhgPhysicalStores
 open Fidelity.PHG.PhgScopeDelta
 open Fidelity.PHG.PhgForm
+open Fidelity.PHG.PhgCertEmitted
 open Fidelity.Data.Json
 
 let endpointRoundTrip (value: IntrinsicWriteEndpoint) : bool =
@@ -848,6 +849,512 @@ let formPreludeCutbackHostMetaAndFreeze () : bool =
     if f.Counts.[FC_OVERFLOW] = 0 then ok <- false
     ok
 
+let testSetI64 (cb: CertBufSoA) (idx: int) (v: int) : unit =
+    if idx >= 0 && idx < cb.I64Pool.Length then cb.I64Pool.[idx] <- v
+
+let testSetI32 (cb: CertBufSoA) (idx: int) (v: int) : unit =
+    if idx >= 0 && idx < cb.I32Pool.Length then cb.I32Pool.[idx] <- nodeIndex v
+
+let testSetByte (cb: CertBufSoA) (idx: int) (v: int) : unit =
+    if idx >= 0 && idx < cb.BytePool.Length && v >= 0 && v <= 255 then cb.BytePool.[idx] <- byteTag v
+
+/// Stage 2A: All 16 certificate families accept valid proofs and reject tampered proofs fail-closed,
+/// plus SearchLimits stoppage (`rule.saturation.incomplete`) vs unbounded `Derivation.check`.
+let stage2aCertTamperAllFamilies () : bool =
+    let cb = certBufCreate 64 2048 2048 512
+    let mutable ok = true
+
+    // 1. Linear Farkas: x <= 3 && -x <= -5 with m = [1, 1] -> 0 <= -2 (valid)
+    let f32 = certTopI32 cb
+    let _ = certPushI32 cb 2; let _ = certPushI32 cb 1
+    let f64 = certTopI64 cb
+    let _ = certPushI64 cb 1; let _ = certPushI64 cb (-1) // A
+    let _ = certPushI64 cb 3; let _ = certPushI64 cb (-5) // b
+    let _ = certPushI64 cb 1; let _ = certPushI64 cb 1    // m
+    let cFarkas = certCommit cb CFAM_LINEAR_FARKAS 0 1 0 f32 2 f64 6 0 0
+    if cFarkas < 0 || certCheckOne cb cFarkas <> CERT_VERDICT_ACCEPTED then ok <- false
+    // Tamper: negative multiplier -> reject; non-zero col sum -> reject; non-negative rhs -> reject
+    testSetI64 cb (f64 + 4) (-1)
+    if certCheckOne cb cFarkas <> CERT_VERDICT_REJECTED then ok <- false
+    testSetI64 cb (f64 + 4) 1
+    testSetI64 cb (f64 + 1) 1
+    if certCheckOne cb cFarkas <> CERT_VERDICT_REJECTED then ok <- false
+    testSetI64 cb (f64 + 1) (-1)
+    testSetI64 cb (f64 + 2) 5
+    if certCheckOne cb cFarkas <> CERT_VERDICT_REJECTED then ok <- false
+    testSetI64 cb (f64 + 2) 3
+    if certCheckOne cb cFarkas <> CERT_VERDICT_ACCEPTED then ok <- false
+
+    // 2. Linear Cut (Chvatal-Gomory): 2x <= 1, -2x <= -1 -> cut x <= 0, -x <= -1 -> 0 <= -1
+    let cut32 = certTopI32 cb
+    let _ = certPushI32 cb 2; let _ = certPushI32 cb 1; let _ = certPushI32 cb 5
+    // Steps: s0=copy 0, s1=copy 1, s2=cut(s0,/2), s3=cut(s1,/2), s4=comb(1*s2 + 1*s3)
+    let _ = certPushI32 cb 1; let _ = certPushI32 cb 0; let _ = certPushI32 cb 0
+    let _ = certPushI32 cb 1; let _ = certPushI32 cb 1; let _ = certPushI32 cb 0
+    let _ = certPushI32 cb 3; let _ = certPushI32 cb 0; let _ = certPushI32 cb 0
+    let _ = certPushI32 cb 3; let _ = certPushI32 cb 1; let _ = certPushI32 cb 0
+    let _ = certPushI32 cb 2; let _ = certPushI32 cb 2; let _ = certPushI32 cb 3
+    let cut64 = certTopI64 cb
+    let _ = certPushI64 cb 2; let _ = certPushI64 cb (-2)
+    let _ = certPushI64 cb 1; let _ = certPushI64 cb (-1)
+    let _ = certPushI64 cb 0; let _ = certPushI64 cb 0
+    let _ = certPushI64 cb 0; let _ = certPushI64 cb 0
+    let _ = certPushI64 cb 2; let _ = certPushI64 cb 0
+    let _ = certPushI64 cb 2; let _ = certPushI64 cb 0
+    let _ = certPushI64 cb 1; let _ = certPushI64 cb 1
+    let cCut = certCommit cb CFAM_LINEAR_CUT 0 2 0 cut32 18 cut64 14 0 0
+    if cCut < 0 || certCheckOne cb cCut <> CERT_VERDICT_ACCEPTED then ok <- false
+    // Tamper: non-dividing divisor 3 on coeff 2 -> rejected
+    testSetI64 cb (cut64 + 8) 3
+    if certCheckOne cb cCut <> CERT_VERDICT_REJECTED then ok <- false
+    testSetI64 cb (cut64 + 8) 2
+    if certCheckOne cb cCut <> CERT_VERDICT_ACCEPTED then ok <- false
+
+    // 3. Octagon negative cycle: 1->2 (w=2, le), 2->1 (w=-2, strict lt) => sum=0 & strict -> valid
+    let oct32 = certTopI32 cb
+    let _ = certPushI32 cb 2
+    let _ = certPushI32 cb 1; let _ = certPushI32 cb 2; let _ = certPushI32 cb 1
+    let _ = certPushI32 cb 2; let _ = certPushI32 cb 1; let _ = certPushI32 cb 3
+    let oct64 = certTopI64 cb
+    let _ = certPushI64 cb 2; let _ = certPushI64 cb (-2)
+    let cOct = certCommit cb CFAM_LINEAR_OCTAGON 0 3 0 oct32 7 oct64 2 0 0
+    if cOct < 0 || certCheckOne cb cOct <> CERT_VERDICT_ACCEPTED then ok <- false
+    // Tamper: non-strict tag on 0-weight cycle -> reject; open cycle -> reject
+    testSetI32 cb (oct32 + 6) 1
+    if certCheckOne cb cOct <> CERT_VERDICT_REJECTED then ok <- false
+    testSetI32 cb (oct32 + 6) 3
+    testSetI32 cb (oct32 + 5) 9
+    if certCheckOne cb cOct <> CERT_VERDICT_REJECTED then ok <- false
+    testSetI32 cb (oct32 + 5) 1
+
+    // 4. Equality / Congruence: nodes 0=x, 1=y, 2=f(x), 3=f(y); step0=base(0,1), step1=cong(2,3)
+    let eq32 = certTopI32 cb
+    let _ = certPushI32 cb 4; let _ = certPushI32 cb 2; let _ = certPushI32 cb 3; let _ = certPushI32 cb 2
+    let _ = certPushI32 cb 10; let _ = certPushI32 cb (-1); let _ = certPushI32 cb (-1)
+    let _ = certPushI32 cb 11; let _ = certPushI32 cb (-1); let _ = certPushI32 cb (-1)
+    let _ = certPushI32 cb 99; let _ = certPushI32 cb 0; let _ = certPushI32 cb (-1)
+    let _ = certPushI32 cb 99; let _ = certPushI32 cb 1; let _ = certPushI32 cb (-1)
+    let _ = certPushI32 cb 1; let _ = certPushI32 cb 0; let _ = certPushI32 cb 1
+    let _ = certPushI32 cb 2; let _ = certPushI32 cb 2; let _ = certPushI32 cb 3
+    let eqB = certTopByte cb
+    let _ = certPushByte cb 1; let _ = certPushByte cb 0
+    let cEq = certCommit cb CFAM_EQUALITY_EGRAPH 0 4 0 eq32 22 0 0 eqB 2
+    if cEq < 0 || certCheckOne cb cEq <> CERT_VERDICT_ACCEPTED then ok <- false
+    // Tamper: unbacked base edge -> reject; mismatched function symbol -> reject
+    testSetByte cb eqB 0
+    if certCheckOne cb cEq <> CERT_VERDICT_REJECTED then ok <- false
+    testSetByte cb eqB 1
+    testSetI32 cb (eq32 + 4 + 3 * 3) 77
+    if certCheckOne cb cEq <> CERT_VERDICT_REJECTED then ok <- false
+    testSetI32 cb (eq32 + 4 + 3 * 3) 99
+
+    // 5. Prop / CDCL RUP: (1 v 2), (-1 v 2), (1 v -2), (-1 v -2) + learned (2)
+    let rup32 = certTopI32 cb
+    let _ = certPushI32 cb 2; let _ = certPushI32 cb 4; let _ = certPushI32 cb 1
+    let _ = certPushI32 cb 2; let _ = certPushI32 cb 2; let _ = certPushI32 cb 2; let _ = certPushI32 cb 2; let _ = certPushI32 cb 1
+    let _ = certPushI32 cb 1; let _ = certPushI32 cb 2
+    let _ = certPushI32 cb (-1); let _ = certPushI32 cb 2
+    let _ = certPushI32 cb 1; let _ = certPushI32 cb (-2)
+    let _ = certPushI32 cb (-1); let _ = certPushI32 cb (-2)
+    let _ = certPushI32 cb 2
+    let cRup = certCommit cb CFAM_PROP_RUP 0 5 0 rup32 17 0 0 0 0
+    if cRup < 0 || certCheckOne cb cRup <> CERT_VERDICT_ACCEPTED then ok <- false
+    // Tamper: break 4th clause so formula is SAT -> reject
+    testSetI32 cb (rup32 + 15) 2
+    if certCheckOne cb cRup <> CERT_VERDICT_REJECTED then ok <- false
+    testSetI32 cb (rup32 + 15) (-2)
+
+    // 6. BitsFamily: mask AND `x &&& 7 in [0..7]` & shift `0 <= sh <= 63 < 64`
+    let b64 = certTopI64 cb
+    let _ = certPushI64 cb 7; let _ = certPushI64 cb 0; let _ = certPushI64 cb 7
+    let cBits = certCommit cb CFAM_BITS CBITS_MASK_AND 6 0 0 0 b64 3 0 0
+    if cBits < 0 || certCheckOne cb cBits <> CERT_VERDICT_ACCEPTED then ok <- false
+    testSetI64 cb (b64 + 2) 6
+    if certCheckOne cb cBits <> CERT_VERDICT_REJECTED then ok <- false
+    testSetI64 cb (b64 + 2) 7
+
+    // 7. SeqFamily: read-over-write different index + slice len
+    let sq64 = certTopI64 cb
+    let _ = certPushI64 cb 10; let _ = certPushI64 cb 2; let _ = certPushI64 cb 5; let _ = certPushI64 cb 42; let _ = certPushI64 cb 42
+    let cSeq = certCommit cb CFAM_SEQ CSEQ_READ_OVER_WRITE_DIFF 7 0 0 0 sq64 5 0 0
+    if cSeq < 0 || certCheckOne cb cSeq <> CERT_VERDICT_ACCEPTED then ok <- false
+    // Tamper: aliased index (`wIdx = rIdx = 2`) claimed as diff -> reject!
+    testSetI64 cb (sq64 + 2) 2
+    if certCheckOne cb cSeq <> CERT_VERDICT_REJECTED then ok <- false
+    testSetI64 cb (sq64 + 2) 5
+
+    // 8. Measures: [1, -1] + [0, -1] = [1, -2]
+    let m32 = certTopI32 cb
+    let _ = certPushI32 cb 2
+    let m64 = certTopI64 cb
+    let _ = certPushI64 cb 1; let _ = certPushI64 cb (-1)
+    let _ = certPushI64 cb 0; let _ = certPushI64 cb (-1)
+    let _ = certPushI64 cb 1; let _ = certPushI64 cb (-2)
+    let cMeas = certCommit cb CFAM_MEASURES 0 8 0 m32 1 m64 6 0 0
+    if cMeas < 0 || certCheckOne cb cMeas <> CERT_VERDICT_ACCEPTED then ok <- false
+    testSetI64 cb (m64 + 5) (-1)
+    if certCheckOne cb cMeas <> CERT_VERDICT_REJECTED then ok <- false
+    testSetI64 cb (m64 + 5) (-2)
+
+    // 9. Scales: (1000/1) * (1/100) = (10/1)
+    let sc64 = certTopI64 cb
+    let _ = certPushI64 cb 1000; let _ = certPushI64 cb 1; let _ = certPushI64 cb 1; let _ = certPushI64 cb 100; let _ = certPushI64 cb 10; let _ = certPushI64 cb 1
+    let cSc = certCommit cb CFAM_SCALES 0 9 0 0 0 sc64 6 0 0
+    if cSc < 0 || certCheckOne cb cSc <> CERT_VERDICT_ACCEPTED then ok <- false
+    testSetI64 cb (sc64 + 4) 11
+    if certCheckOne cb cSc <> CERT_VERDICT_REJECTED then ok <- false
+    testSetI64 cb (sc64 + 4) 10
+
+    // 10. Axes: rank 3, distinct axes [1,2,3], extents [2,3,4], total 24
+    let ax32 = certTopI32 cb
+    let _ = certPushI32 cb 3; let _ = certPushI32 cb 1; let _ = certPushI32 cb 2; let _ = certPushI32 cb 3
+    let ax64 = certTopI64 cb
+    let _ = certPushI64 cb 2; let _ = certPushI64 cb 3; let _ = certPushI64 cb 4; let _ = certPushI64 cb 24
+    let cAx = certCommit cb CFAM_AXES 0 10 0 ax32 4 ax64 4 0 0
+    if cAx < 0 || certCheckOne cb cAx <> CERT_VERDICT_ACCEPTED then ok <- false
+    testSetI32 cb (ax32 + 3) 1 // duplicate axis!
+    if certCheckOne cb cAx <> CERT_VERDICT_REJECTED then ok <- false
+    testSetI32 cb (ax32 + 3) 3
+
+    // 11. Frames: 1 -> 2 -> 3
+    let fr32 = certTopI32 cb
+    let _ = certPushI32 cb 2; let _ = certPushI32 cb 1; let _ = certPushI32 cb 3
+    let _ = certPushI32 cb 1; let _ = certPushI32 cb 2; let _ = certPushI32 cb 2; let _ = certPushI32 cb 3
+    let cFr = certCommit cb CFAM_FRAMES 0 11 0 fr32 7 0 0 0 0
+    if cFr < 0 || certCheckOne cb cFr <> CERT_VERDICT_ACCEPTED then ok <- false
+    testSetI32 cb (fr32 + 5) 9 // broken chain!
+    if certCheckOne cb cFr <> CERT_VERDICT_REJECTED then ok <- false
+    testSetI32 cb (fr32 + 5) 2
+
+    // 12. Algebra: Cl(3,0,0), e1 (bit 1 -> mask 2) * e2 (bit 2 -> mask 4) -> e12 (bit 3 -> mask 8)
+    let al32 = certTopI32 cb
+    let _ = certPushI32 cb 3; let _ = certPushI32 cb 0; let _ = certPushI32 cb 0
+    let al64 = certTopI64 cb
+    let _ = certPushI64 cb 2; let _ = certPushI64 cb 4; let _ = certPushI64 cb 8
+    let cAlg = certCommit cb CFAM_ALGEBRA 0 12 0 al32 3 al64 3 0 0
+    if cAlg < 0 || certCheckOne cb cAlg <> CERT_VERDICT_ACCEPTED then ok <- false
+    testSetI64 cb (al64 + 2) 4 // missing e12 blade!
+    if certCheckOne cb cAlg <> CERT_VERDICT_REJECTED then ok <- false
+    testSetI64 cb (al64 + 2) 8
+
+    // 13. Packed Tensors: 4x4 upper-triangular, (row=1, col=2) -> idx=5, storedLen=10
+    let pt64 = certTopI64 cb
+    let _ = certPushI64 cb 4; let _ = certPushI64 cb 1; let _ = certPushI64 cb 2; let _ = certPushI64 cb 5; let _ = certPushI64 cb 10
+    let cPt = certCommit cb CFAM_PACKED_TENSORS 0 13 0 0 0 pt64 5 0 0
+    if cPt < 0 || certCheckOne cb cPt <> CERT_VERDICT_ACCEPTED then ok <- false
+    testSetI64 cb (pt64 + 3) 6
+    if certCheckOne cb cPt <> CERT_VERDICT_REJECTED then ok <- false
+    testSetI64 cb (pt64 + 3) 5
+
+    // 14. Linear Use: 100 = 40 + 60
+    let lu32 = certTopI32 cb
+    let _ = certPushI32 cb 2
+    let lu64 = certTopI64 cb
+    let _ = certPushI64 cb 100; let _ = certPushI64 cb 40; let _ = certPushI64 cb 60
+    let cLu = certCommit cb CFAM_LINEAR_USE 0 14 0 lu32 1 lu64 3 0 0
+    if cLu < 0 || certCheckOne cb cLu <> CERT_VERDICT_ACCEPTED then ok <- false
+    testSetI64 cb (lu64 + 2) 59 // leaked share!
+    if certCheckOne cb cLu <> CERT_VERDICT_REJECTED then ok <- false
+    testSetI64 cb (lu64 + 2) 60
+
+    // 15a. Extension A (Euclidean Div/Mod): 17 = 3 * 5 + 2
+    let eu64 = certTopI64 cb
+    let _ = certPushI64 cb 17; let _ = certPushI64 cb 5; let _ = certPushI64 cb 3; let _ = certPushI64 cb 2
+    let cEu = certCommit cb CFAM_EUCLIDEAN_NONLINEAR CEUCLID_DIVMOD 15 0 0 0 eu64 4 0 0
+    if cEu < 0 || certCheckOne cb cEu <> CERT_VERDICT_ACCEPTED then ok <- false
+    testSetI64 cb (eu64 + 3) 5 // r >= |b| -> reject!
+    if certCheckOne cb cEu <> CERT_VERDICT_REJECTED then ok <- false
+    testSetI64 cb (eu64 + 1) 0 // b = 0 -> reject!
+    if certCheckOne cb cEu <> CERT_VERDICT_REJECTED then ok <- false
+    testSetI64 cb (eu64 + 1) 5; testSetI64 cb (eu64 + 3) 2
+
+    // 15b. Extension A (SOS Identity): 1 + 2x + x^2 = 1 * (1 + 1*x)^2
+    let sos32 = certTopI32 cb
+    let _ = certPushI32 cb 1
+    let sos64 = certTopI64 cb
+    let _ = certPushI64 cb 1; let _ = certPushI64 cb 2; let _ = certPushI64 cb 1
+    let _ = certPushI64 cb 1; let _ = certPushI64 cb 1; let _ = certPushI64 cb 1
+    let cSos = certCommit cb CFAM_EUCLIDEAN_NONLINEAR CEUCLID_SOS_IDENTITY 15 0 sos32 1 sos64 6 0 0
+    if cSos < 0 || certCheckOne cb cSos <> CERT_VERDICT_ACCEPTED then ok <- false
+    testSetI64 cb (sos64 + 3) (-1) // negative SOS weight -> reject!
+    if certCheckOne cb cSos <> CERT_VERDICT_REJECTED then ok <- false
+    testSetI64 cb (sos64 + 3) 1
+
+    // 16. Extension B (Float Envelope & Relational Coupling)
+    let fl32 = certTopI32 cb
+    let _ = certPushI32 cb 3 // non-zero divisor guard
+    let fl64 = certTopI64 cb
+    let _ = certPushI64 cb 100; let _ = certPushI64 cb 200; let _ = certPushI64 cb 10; let _ = certPushI64 cb 20; let _ = certPushI64 cb 1; let _ = certPushI64 cb 5; let _ = certPushI64 cb 21
+    let cFl = certCommit cb CFAM_FLOAT_RELATIONAL CFLOAT_ENVELOPE 16 0 fl32 1 fl64 7 0 0
+    if cFl < 0 || certCheckOne cb cFl <> CERT_VERDICT_ACCEPTED then ok <- false
+    // Tamper: divisor interval [-10..20] crosses zero -> reject!
+    testSetI64 cb (fl64 + 2) (-10)
+    if certCheckOne cb cFl <> CERT_VERDICT_REJECTED then ok <- false
+    testSetI64 cb (fl64 + 2) 10
+
+    // All 17 committed valid certs pass `certCheckAll` together!
+    if not (certCheckAll cb) || cb.Hdr.[CH_ACCEPTED] <> 17 || cb.Hdr.[CH_REJECTED] <> 0 then ok <- false
+
+    // Additional adversarial & sub-rule coverage across all newly hardened checkers:
+    let cb2 = certBufCreate 32 8192 8192 512
+
+    // A1. BitsFamily sub-rules: CBITS_TNUM_RANGE & CBITS_SHIFT_SAFE (positive + tamper)
+    let bt64 = certTopI64 cb2
+    let _ = certPushI64 cb2 (9223372036854775807 ^^^ 7); let _ = certPushI64 cb2 1; let _ = certPushI64 cb2 1; let _ = certPushI64 cb2 7
+    let cBt = certCommit cb2 CFAM_BITS CBITS_TNUM_RANGE 20 0 0 0 bt64 4 0 0
+    if cBt < 0 || certCheckOne cb2 cBt <> CERT_VERDICT_ACCEPTED then ok <- false
+    testSetI64 cb2 (bt64 + 3) 5 // hiClaim < maxPos(7) -> reject!
+    if certCheckOne cb2 cBt <> CERT_VERDICT_REJECTED then ok <- false
+    testSetI64 cb2 (bt64 + 3) 7
+
+    let bs64 = certTopI64 cb2
+    let _ = certPushI64 cb2 0; let _ = certPushI64 cb2 63; let _ = certPushI64 cb2 64
+    let cBs = certCommit cb2 CFAM_BITS CBITS_SHIFT_SAFE 21 0 0 0 bs64 3 0 0
+    if cBs < 0 || certCheckOne cb2 cBs <> CERT_VERDICT_ACCEPTED then ok <- false
+    testSetI64 cb2 (bs64 + 1) 64 // shHi >= widthBits -> reject!
+    if certCheckOne cb2 cBs <> CERT_VERDICT_REJECTED then ok <- false
+    testSetI64 cb2 (bs64 + 1) 63
+
+    // A2. SeqFamily sub-rules: CSEQ_READ_OVER_WRITE_SAME & CSEQ_SLICE_LEN
+    let ss64 = certTopI64 cb2
+    let _ = certPushI64 cb2 10; let _ = certPushI64 cb2 4; let _ = certPushI64 cb2 4; let _ = certPushI64 cb2 99; let _ = certPushI64 cb2 99
+    let cSs = certCommit cb2 CFAM_SEQ CSEQ_READ_OVER_WRITE_SAME 22 0 0 0 ss64 5 0 0
+    if cSs < 0 || certCheckOne cb2 cSs <> CERT_VERDICT_ACCEPTED then ok <- false
+    testSetI64 cb2 (ss64 + 4) 98 // value mismatch -> reject!
+    if certCheckOne cb2 cSs <> CERT_VERDICT_REJECTED then ok <- false
+    testSetI64 cb2 (ss64 + 4) 99
+
+    let sl64 = certTopI64 cb2
+    let _ = certPushI64 cb2 10; let _ = certPushI64 cb2 2; let _ = certPushI64 cb2 7; let _ = certPushI64 cb2 5
+    let cSl = certCommit cb2 CFAM_SEQ CSEQ_SLICE_LEN 23 0 0 0 sl64 4 0 0
+    if cSl < 0 || certCheckOne cb2 cSl <> CERT_VERDICT_ACCEPTED then ok <- false
+    testSetI64 cb2 (sl64 + 3) 6 // wrong slice len -> reject!
+    if certCheckOne cb2 cSl <> CERT_VERDICT_REJECTED then ok <- false
+    testSetI64 cb2 (sl64 + 3) 5
+
+    // A3. FloatRelational sub-rules: CFLOAT_ENVELOPE add/sub + CFLOAT_RELATIONAL_COUPLE
+    let fa32 = certTopI32 cb2
+    let _ = certPushI32 cb2 1
+    let fa64 = certTopI64 cb2
+    let _ = certPushI64 cb2 10; let _ = certPushI64 cb2 20; let _ = certPushI64 cb2 3; let _ = certPushI64 cb2 5; let _ = certPushI64 cb2 1; let _ = certPushI64 cb2 12; let _ = certPushI64 cb2 26
+    let cFa = certCommit cb2 CFAM_FLOAT_RELATIONAL CFLOAT_ENVELOPE 24 0 fa32 1 fa64 7 0 0
+    if cFa < 0 || certCheckOne cb2 cFa <> CERT_VERDICT_ACCEPTED then ok <- false
+    testSetI64 cb2 (fa64 + 5) 13 // tighter than loA+loB-ulp -> reject!
+    if certCheckOne cb2 cFa <> CERT_VERDICT_REJECTED then ok <- false
+    testSetI64 cb2 (fa64 + 5) 12
+
+    let rc64 = certTopI64 cb2
+    let _ = certPushI64 cb2 5; let _ = certPushI64 cb2 3; let _ = certPushI64 cb2 2; let _ = certPushI64 cb2 17
+    let cRc = certCommit cb2 CFAM_FLOAT_RELATIONAL CFLOAT_RELATIONAL_COUPLE 25 0 0 0 rc64 4 0 0
+    if cRc < 0 || certCheckOne cb2 cRc <> CERT_VERDICT_ACCEPTED then ok <- false
+    testSetI64 cb2 (rc64 + 3) 16 // epsOut < k*epsIn + c -> reject!
+    if certCheckOne cb2 cRc <> CERT_VERDICT_REJECTED then ok <- false
+    testSetI64 cb2 (rc64 + 3) 17
+
+    // A4. Clifford Algebra n=6 pseudoscalar blade 63 (sign bit of int64!) + n=3 out-of-range tamper
+    let a6_32 = certTopI32 cb2
+    let _ = certPushI32 cb2 6; let _ = certPushI32 cb2 0; let _ = certPushI32 cb2 0
+    let a6_64 = certTopI64 cb2
+    let _ = certPushI64 cb2 (1 <<< 31); let _ = certPushI64 cb2 (1 <<< 32); let _ = certPushI64 cb2 (1 <<< 63)
+    let cAlg6 = certCommit cb2 CFAM_ALGEBRA 0 26 0 a6_32 3 a6_64 3 0 0
+    if cAlg6 < 0 || certCheckOne cb2 cAlg6 <> CERT_VERDICT_ACCEPTED then ok <- false
+    testSetI64 cb2 (a6_64 + 2) 0 // missing blade 63 -> reject!
+    if certCheckOne cb2 cAlg6 <> CERT_VERDICT_REJECTED then ok <- false
+    testSetI64 cb2 (a6_64 + 2) (1 <<< 63)
+
+    // A5. Equality CEQ_FULL_ARITY4: out-of-order LCA congruence + commutative 2-ary + distinct (Kind,Sym) anti-collision!
+    // Nodes: 0=x, 1=y, 2=add(x,y) [comm=1], 3=add(y,x) [comm=1], 4=g(x,y) [kind=0,sym=65537] vs 5=h(x,y) [kind=1,sym=0]
+    let eq4_32 = certTopI32 cb2
+    let _ = certPushI32 cb2 4; let _ = certPushI32 cb2 2; let _ = certPushI32 cb2 3; let _ = certPushI32 cb2 2
+    // node 0: kind=1, sym=10, ar=0, comm=0
+    let _ = certPushI32 cb2 1; let _ = certPushI32 cb2 10; let _ = certPushI32 cb2 0; let _ = certPushI32 cb2 0; let _ = certPushI32 cb2 (-1); let _ = certPushI32 cb2 (-1); let _ = certPushI32 cb2 (-1); let _ = certPushI32 cb2 (-1)
+    // node 1: kind=1, sym=11, ar=0, comm=0
+    let _ = certPushI32 cb2 1; let _ = certPushI32 cb2 11; let _ = certPushI32 cb2 0; let _ = certPushI32 cb2 0; let _ = certPushI32 cb2 (-1); let _ = certPushI32 cb2 (-1); let _ = certPushI32 cb2 (-1); let _ = certPushI32 cb2 (-1)
+    // node 2: kind=2, sym=42, ar=2, comm=1, args=(0,1)
+    let _ = certPushI32 cb2 2; let _ = certPushI32 cb2 42; let _ = certPushI32 cb2 2; let _ = certPushI32 cb2 1; let _ = certPushI32 cb2 0; let _ = certPushI32 cb2 1; let _ = certPushI32 cb2 (-1); let _ = certPushI32 cb2 (-1)
+    // node 3: kind=2, sym=42, ar=2, comm=1, args=(1,0) (swapped commutative!)
+    let _ = certPushI32 cb2 2; let _ = certPushI32 cb2 42; let _ = certPushI32 cb2 2; let _ = certPushI32 cb2 1; let _ = certPushI32 cb2 1; let _ = certPushI32 cb2 0; let _ = certPushI32 cb2 (-1); let _ = certPushI32 cb2 (-1)
+    // Steps intentionally OUT-OF-ORDER: congruence (2,3) BEFORE base (0,0) (actually comm doesn't even need base, test 1->0 too)
+    let _ = certPushI32 cb2 2; let _ = certPushI32 cb2 2; let _ = certPushI32 cb2 3
+    let _ = certPushI32 cb2 1; let _ = certPushI32 cb2 0; let _ = certPushI32 cb2 1
+    let eq4_B = certTopByte cb2
+    let _ = certPushByte cb2 0; let _ = certPushByte cb2 1
+    let cEq4 = certCommit cb2 CFAM_EQUALITY_EGRAPH CEQ_FULL_ARITY4 27 0 eq4_32 (4 + 4 * 8 + 2 * 3) 0 0 eq4_B 2
+    if cEq4 < 0 || certCheckOne cb2 cEq4 <> CERT_VERDICT_ACCEPTED then ok <- false
+    // Tamper: collide XOR `(kind*65537)^^^sym`: node2=(kind=1,sym=0), node3=(kind=0,sym=65537) -> MUST REJECT!
+    testSetI32 cb2 (eq4_32 + 4 + 2 * 8) 1; testSetI32 cb2 (eq4_32 + 4 + 2 * 8 + 1) 0
+    testSetI32 cb2 (eq4_32 + 4 + 3 * 8) 0; testSetI32 cb2 (eq4_32 + 4 + 3 * 8 + 1) 65537
+    if certCheckOne cb2 cEq4 <> CERT_VERDICT_REJECTED then ok <- false
+    testSetI32 cb2 (eq4_32 + 4 + 2 * 8) 2; testSetI32 cb2 (eq4_32 + 4 + 2 * 8 + 1) 42
+    testSetI32 cb2 (eq4_32 + 4 + 3 * 8) 2; testSetI32 cb2 (eq4_32 + 4 + 3 * 8 + 1) 42
+
+    // A6. Prop RUP with non-prefix `isOrig` in BytePool: orig=[1,2], orig=[-1,2], learned=[2], orig=[-2]
+    let nr32 = certTopI32 cb2
+    let _ = certPushI32 cb2 2; let _ = certPushI32 cb2 3; let _ = certPushI32 cb2 1
+    let _ = certPushI32 cb2 2; let _ = certPushI32 cb2 2; let _ = certPushI32 cb2 1; let _ = certPushI32 cb2 1
+    let _ = certPushI32 cb2 1; let _ = certPushI32 cb2 2
+    let _ = certPushI32 cb2 (-1); let _ = certPushI32 cb2 2
+    let _ = certPushI32 cb2 2
+    let _ = certPushI32 cb2 (-2)
+    let nrB = certTopByte cb2
+    let _ = certPushByte cb2 1; let _ = certPushByte cb2 1; let _ = certPushByte cb2 0; let _ = certPushByte cb2 1
+    let cNr = certCommit cb2 CFAM_PROP_RUP 0 28 0 nr32 13 0 0 nrB 4
+    if cNr < 0 || certCheckOne cb2 cNr <> CERT_VERDICT_ACCEPTED then ok <- false
+    // Tamper: mark clause 3 (`[-2]`) as learned (`0`) when it is NOT RUP -> reject!
+    testSetByte cb2 (nrB + 3) 0
+    if certCheckOne cb2 cNr <> CERT_VERDICT_REJECTED then ok <- false
+    testSetByte cb2 (nrB + 3) 1
+
+    // A7. Unbounded Cut (`varCnt = 260 > 256` proves zero discretionary cap in `certCheckCut`!)
+    let bigV = 260
+    let bc32 = certTopI32 cb2
+    let _ = certPushI32 cb2 2; let _ = certPushI32 cb2 bigV; let _ = certPushI32 cb2 3
+    let _ = certPushI32 cb2 1; let _ = certPushI32 cb2 0; let _ = certPushI32 cb2 0
+    let _ = certPushI32 cb2 1; let _ = certPushI32 cb2 1; let _ = certPushI32 cb2 0
+    let _ = certPushI32 cb2 2; let _ = certPushI32 cb2 0; let _ = certPushI32 cb2 1
+    let bc64 = certTopI64 cb2
+    let mutable bv = 0
+    while bv < bigV do
+        let _ = certPushI64 cb2 (if bv = 0 then 1 else 0)
+        bv <- bv + 1
+    bv <- 0
+    while bv < bigV do
+        let _ = certPushI64 cb2 (if bv = 0 then -1 else 0)
+        bv <- bv + 1
+    let _ = certPushI64 cb2 3; let _ = certPushI64 cb2 (-5)
+    let _ = certPushI64 cb2 0; let _ = certPushI64 cb2 0
+    let _ = certPushI64 cb2 0; let _ = certPushI64 cb2 0
+    let _ = certPushI64 cb2 1; let _ = certPushI64 cb2 1
+    let cBigCut = certCommit cb2 CFAM_LINEAR_CUT 0 29 0 bc32 12 bc64 (bigV * 2 + 2 + 6) 0 0
+    if cBigCut < 0 || certCheckOne cb2 cBigCut <> CERT_VERDICT_ACCEPTED then ok <- false
+
+    if not (certCheckAll cb2) || cb2.Hdr.[CH_ACCEPTED] <> 10 || cb2.Hdr.[CH_REJECTED] <> 0 then ok <- false
+
+    // SearchLimits separation: configured limit records `rule.saturation.incomplete`,
+    // while `searchLimitsUnbounded` never stops search prematurely.
+    let slim = searchLimitsConfigured 4 0 0 0
+    if searchLimitHit slim SLIM_STEPS 3 || not (searchLimitHit slim SLIM_STEPS 4) ||
+       slim.[SL_STOP_KIND] <> SLIM_STEPS || slim.[SL_STOP_VAL] <> 4 || slim.[SL_STOP_CNT] <> 1 then
+        ok <- false
+    let sunb = searchLimitsUnbounded ()
+    if searchLimitHit sunb SLIM_STEPS 1000000 || sunb.[SL_STOP_KIND] <> SLIM_NONE then
+        ok <- false
+    ok
+
+/// Stage 2A: Narrow `EmittedSoA`, 1-byte post-monomorphization `Widths` (two distinct widths for one generic Form row),
+/// structural `emitted -> Form` audit, `WorkBitset64`, `WorkingScratchSoA`, and single-word `FrontChecks` mask.
+let stage2aEmittedWidthsAndScratch () : bool =
+    let mutable ok = true
+    let f = formSoaCreate 16
+    let u0 = formBeginUnit f
+    let rConst = formAppendNode f FCON_TCONST 0 0 1 0 0 0
+    let rPrim = formAppendNode f FCON_TPRIM_AS 0 0 1 0 0 1
+    if u0 >= 0 then let _ = formEndUnit f u0 in ()
+    formPopulateValidFooter f
+    formFreeze f
+
+    // Single generic Form row `rConst` instantiated at TWO distinct 1-byte Widths:
+    //   MonoInstanceId=1 -> unsigned i8 [0..255]
+    //   MonoInstanceId=2 -> signed i16 [-32768..32767]
+    let em = emittedSoaCreate 8 8
+    let wU8 = widthByteFromIntRange 0 255 WOVF_EXACT_NO_OVF
+    let wI16 = widthByteFromIntRange (-32768) 32767 WOVF_EXACT_NO_OVF
+    let wI16Chk = widthByteMake true WCLASS_I16 WOVF_CHECKED true
+    let wI32 = widthByteMake true WCLASS_I32 WOVF_EXACT_NO_OVF true
+    let wU32 = widthByteMake false WCLASS_I32 WOVF_EXACT_NO_OVF true
+    let wU16 = widthByteMake false WCLASS_I16 WOVF_EXACT_NO_OVF true
+    let wI8 = widthByteMake true WCLASS_I8 WOVF_EXACT_NO_OVF true
+    let wI64 = widthByteMake true WCLASS_I64 WOVF_CHECKED true
+    let wVoid = widthByteMake false WCLASS_VOID WOVF_CHECKED true
+    let wUnset = widthByteUnsettled ()
+    let e0 = emittedAppendNode em EKIND_CONST EFLAG_EAGER rConst 1 1 0 0 wU8 wU8 false false
+    let e1 = emittedAppendNode em EKIND_CONST EFLAG_EAGER rConst 2 2 0 0 wI16 wI16 false false
+    let e2 = emittedAppendNode em EKIND_PRIM EFLAG_PARTIAL_OP rPrim 0 1 0 0 wI16Chk wI64 false false
+    let e3 = emittedAppendNode em EKIND_CHECK EFLAG_CHECK_SITE rConst 0 1 0 0 wU8 wU8 true true
+    let errRow : int array = Array.create 1 (-1)
+    if e0 <> 0 || e1 <> 1 || e2 <> 2 || e3 <> 3 then
+        ok <- false
+    else
+        if em.OriginFormRow.[e0].Idx <> em.OriginFormRow.[e1].Idx ||
+           em.MonoInstanceId.[e0].Idx = em.MonoInstanceId.[e1].Idx ||
+           widthByteEncodeU8 em.Widths.[e0] = widthByteEncodeU8 em.Widths.[e1] ||
+           widthByteBitWidth em.Widths.[e0] <> 8 || widthByteBitWidth em.Widths.[e1] <> 16 then
+            ok <- false
+        if emittedVerifyAgainstForm em f errRow <> EMIT_VER_OK then ok <- false
+
+        // Soundness boundary checks on `widthByteWithinProven`:
+        //   u32 [0..2^32-1] NOT within i32 [-2^31..2^31-1]
+        //   i8 [-128..127] NOT within u16 [0..65535]
+        //   u8 [0..255] IS within i16 [-32768..32767]
+        //   WCLASS_VOID NOT within i32
+        //   EXACT_NO_OVF NOT within CHECKED (unproven overflow elision!)
+        //   settled NOT within unsettled
+        //   CHECKED IS within EXACT_NO_OVF (redundant runtime check is safe)
+        if widthByteWithinProven wU32 wI32 ||
+           widthByteWithinProven wI8 wU16 ||
+           not (widthByteWithinProven wU8 wI16) ||
+           widthByteWithinProven wVoid wI32 ||
+           widthByteWithinProven wI16 wI64 ||
+           widthByteWithinProven wU8 wUnset ||
+           not (widthByteWithinProven wUnset wUnset) ||
+           not (widthByteWithinProven wI16Chk wI16) then
+            ok <- false
+
+        // Structural audit rejects bound widening (emitted i64 > proven u8)
+        em.Widths.[e0] <- wI64
+        if emittedVerifyAgainstForm em f errRow <> EMIT_VER_WIDENED_BOUND || errRow.[0] <> e0 then ok <- false
+        em.Widths.[e0] <- wU8
+
+        // Structural audit rejects fabricated partial op on non-partial Form row (`FCON_TCONST`)
+        em.Flags.[e0] <- flags16 EFLAG_PARTIAL_OP
+        if emittedVerifyAgainstForm em f errRow <> EMIT_VER_UNVERIFIED_PARTIAL_OP || errRow.[0] <> e0 then ok <- false
+        em.Flags.[e0] <- flags16 EFLAG_EAGER
+
+        // Structural audit rejects eliding a `check` that was NOT discharged (`CheckDischargedBits = false`)
+        wbClear em.CheckDischargedBits e3
+        if emittedVerifyAgainstForm em f errRow <> EMIT_VER_UNPROVED_CHECK_ELISION || errRow.[0] <> e3 then ok <- false
+        wbSet em.CheckDischargedBits e3
+        if emittedVerifyAgainstForm em f errRow <> EMIT_VER_OK then ok <- false
+
+    // Watermark + dirty-list O(touched) `WorkingScratchSoA` reset + dirty-list overflow & bit-63 stress test
+    let ws = workingScratchCreate 1024 256
+    let mark0 = wsMark ws
+    let _ = wsPushSlab ws 111
+    let _ = wsPushSlab ws 222
+    wsSetNodeAux ws 500 77
+    wbSet ws.FlagsBoundsConflict 700
+    wbSet ws.FlagsVisited 63 // high sign bit of word 0!
+    if ws.NodeAux.[500].Idx <> 77 || not (wbGet ws.FlagsBoundsConflict 700) || not (wbGet ws.FlagsVisited 63) then
+        ok <- false
+    wsResetFunction ws mark0
+    if wsMark ws <> mark0 || ws.NodeAux.[500].Idx <> 0 || wbGet ws.FlagsBoundsConflict 700 || wbGet ws.FlagsVisited 63 then
+        ok <- false
+
+    // Dirty-list duplicate/overflow soundness: repeated set/clear on word 0 must NOT leak bit 64 across reset!
+    let wbSmall = wbCreate 128
+    wbSet wbSmall 0; wbClear wbSmall 0
+    wbSet wbSmall 0; wbClear wbSmall 0
+    wbSet wbSmall 0; wbClear wbSmall 0
+    wbSet wbSmall 64
+    wbResetDirty wbSmall
+    if wbGet wbSmall 64 then ok <- false
+
+    // Same dirty-list overflow test on `WorkingScratchSoA.NodeAux`:
+    let wsSmall = workingScratchCreate 4 4
+    let mS = wsMark wsSmall
+    wsSetNodeAux wsSmall 0 1; wsSetNodeAux wsSmall 0 0
+    wsSetNodeAux wsSmall 0 1; wsSetNodeAux wsSmall 0 0
+    wsSetNodeAux wsSmall 0 1; wsSetNodeAux wsSmall 0 0
+    wsSetNodeAux wsSmall 0 1; wsSetNodeAux wsSmall 0 0
+    wsSetNodeAux wsSmall 1 99
+    wsResetFunction wsSmall mS
+    if wsSmall.NodeAux.[1].Idx <> 0 then ok <- false
+
+    if not (formFrontChecksComplete (FORM_FRONT_CHECKS_STATED_BIT ||| FORM_FRONT_CHECKS_ALL_MASK)) ||
+       formFrontChecksComplete (FORM_FRONT_CHECKS_STATED_BIT ||| (FORM_FRONT_CHECKS_ALL_MASK ^^^ 4)) then
+        ok <- false
+    ok
+
 [<EntryPoint>]
 let main (_argv: string array) : int =
     if not (writeEndpoints ()) then
@@ -889,6 +1396,13 @@ let main (_argv: string array) : int =
     elif not (formPreludeCutbackHostMetaAndFreeze ()) then
         Console.ewriteln "Stage 1B Form prelude cutback, BackendHostMeta & freeze contract failed"
         13
+    elif not (stage2aCertTamperAllFamilies ()) then
+        Console.ewriteln "Stage 2A 16-family certificate tamper rejection failed"
+        14
+    elif not (stage2aEmittedWidthsAndScratch ()) then
+        Console.ewriteln "Stage 2A EmittedSoA, 1-byte post-mono Widths & watermark scratch failed"
+        15
     else
         Console.writeln "PHG contracts passed"
+        Console.writeln "Stage 2A certificates, EmittedSoA, Widths & scratch passed"
         0

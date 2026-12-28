@@ -8,7 +8,8 @@ open Fidelity.PHG.PhgSoaLayout
 // =========================================================================
 let phgAddEdge (phgHdr: int array) (phgEdges: PhgEdgesSoA) (cro: int) (target: int) (srcStart: int) (srcCount: int) : int =
     let idx = phgHdr.[(phgHdrSlot PhgHdrSlot.EdgeCnt)]
-    check (phgEdgeSlotValid phgEdges idx) then
+    if 0 <= idx && idx < phgEdges.Cro.Length then
+        prove (phgEdgeSlotValid phgEdges idx)
         phgEdges.Cro.[idx] <- nodeIndex cro
         phgEdges.Target.[idx] <- nodeIndex target
         phgEdges.SrcStart.[idx] <- nodeIndex srcStart
@@ -65,9 +66,10 @@ let phgResetObligationLinks (obs: PhgObsSoA) (retained: int) : unit =
 let phgAddObligation (phgHdr: int array) (phgObs: PhgObsSoA) (siteNodeId: int) (kind: int) (status: int) (lo: int) (hi: int) (auxBits: int) : int =
     let idx = phgHdr.[(phgHdrSlot PhgHdrSlot.ObCnt)]
     let count = phgHdr.[phgHdrSlot PhgHdrSlot.NodeCnt]
-    check (phgObsSlotValid phgObs idx && siteNodeId > 0 && siteNodeId < count &&
+    if 0 <= idx && idx < phgObs.Site.Length && siteNodeId > 0 && siteNodeId < count &&
            kind > int ObligationKind.None && kind <= int ObligationKind.LiteralConstant &&
-           status >= int ObligationStatus.Static && status <= int ObligationStatus.Violated) then
+           status >= int ObligationStatus.Static && status <= int ObligationStatus.Violated then
+        prove (phgObsSlotValid phgObs idx)
         phgObs.Site.[idx] <- nodeIndex siteNodeId
         phgObs.CheckRow.[idx] <- nodeIndex 0
         phgObs.IndexSign.[idx] <- 0
@@ -308,8 +310,9 @@ let phgPublishContract (ast: AstSoA) (origin: PhgInference) (phgHdr: int array) 
             elif discharge = int ContractDischarge.Kernel then
                 phgKernelPremises ast phgHdr phgCts idx ownerId (clauseId - 1) (predId - 1) clauseKind (int origin) false
             else idx
-        check (phgCtsSlotValid rows idx && shaped && first >= 0 && first <= idx &&
-               idx >= 0 && idx < phgCts.Support.Length / PHG_SUPPORT_WORDS) then
+        if 0 <= idx && idx < rows.Owner.Length && shaped && first >= 0 && first <= idx &&
+               idx >= 0 && idx < phgCts.Support.Length / PHG_SUPPORT_WORDS then
+            prove (phgCtsSlotValid rows idx)
             rows.Owner.[idx] <- nodeIndex ownerId
             rows.Clause.[idx] <- nodeIndex clauseId
             rows.Pred.[idx] <- nodeIndex predId

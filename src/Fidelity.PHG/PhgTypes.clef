@@ -947,6 +947,17 @@ type FnFlag =
     | TupleParamMember = 288230376151711744
     | ModuleMutable = 576460752303423488
 
+/// Mutual `let rec ... and ...` function declaration flags (bits 60..61, disjoint from all `FnFlag` bits).
+let literal FN_FLAG_MUTUAL_HEAD = 1152921504606846976
+let literal FN_FLAG_MUTUAL_SIBLING = 2305843009213693952
+
+prove phg_mutual_fn_flags_disjoint =
+    ensure (
+        (FN_FLAG_MUTUAL_HEAD &&& (int FnFlag.ModuleMutable)) = 0 &&
+        (FN_FLAG_MUTUAL_SIBLING &&& (int FnFlag.ModuleMutable)) = 0 &&
+        (FN_FLAG_MUTUAL_HEAD &&& FN_FLAG_MUTUAL_SIBLING) = 0
+    )
+
 /// Extract 4-bit `AbiRetKind` (`bits 8..11`) from `FnFlag` word (disjoint from `GradeZero..JsGlobal` at bits `12..15`).
 let externRetAbiOf (flags: int) : int = (flags >>> 8) &&& 15
 

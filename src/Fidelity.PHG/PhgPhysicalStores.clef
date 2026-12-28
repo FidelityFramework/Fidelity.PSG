@@ -865,15 +865,15 @@ let phgCsUnivIntern (u: PhgCsUnivSoA) (univCntBox: int array) (canonHash: int) (
     else
         let existing = phgCsUnivFind u cnt canonHash resolvedTy
         if existing >= 0 then existing
+        elif cnt >= u.Hash.Length then -1
         else
-            check (csUnivSlotValid u cnt) then
-                u.Hash.[cnt] <- canonHash
-                u.Outer.[cnt] <- outerBits
-                u.Ty.[cnt] <- resolvedTy
-                u.Fp.[cnt] <- structFp
-                univCntBox.[0] <- cnt + 1
-                cnt
-            else -1
+            prove (csUnivSlotValid u cnt)
+            u.Hash.[cnt] <- canonHash
+            u.Outer.[cnt] <- outerBits
+            u.Ty.[cnt] <- resolvedTy
+            u.Fp.[cnt] <- structFp
+            univCntBox.[0] <- cnt + 1
+            cnt
 
 let phgThmSoaWriteRow (t: PhgTheoremSoA) (slot: int) (thmId: int) (premiseFp: int) (bodyFp: int) (verdict: int) (kind: int) (owner: int) (flags: int) : unit =
     require (thmSoaSlotValid t slot)
@@ -923,26 +923,34 @@ let phgThmInsert (phgHdr: int array) (soa: PhgTheoremSoA) (thmId: int) (premiseF
     if thmId <> 0 then
         let hMix = thmId ^^^ (premiseFp * 1099511628211)
         let b0 = ((hMix ^^^ (Bits.shrUnsigned hMix 17) ^^^ (Bits.shrUnsigned hMix 33)) &&& 1023) * 4
+        let safeB0 = if b0 >= 0 && b0 <= THM_CAP - 4 then b0 else 0
         let mutable slot = -1
         let mutable p = 0
         while p < 16 && slot < 0 do
-            invariant (0 <= p && p <= 16)
+            invariant (0 <= p && p <= 16 && -1 <= slot && slot < THM_CAP)
             decreases (16 - p)
-            let bp = (b0 + p * 4) &&& 4095
+            let bp = (safeB0 + p * 4) &&& 4095
             let mp = Simd.matchEq4 soa.Id bp 0
             if mp <> 0 then
                 let lp = Bits.ctz mp
-                if lp >= 0 && lp < 4 then slot <- bp + lp
+                if bp >= 0 && lp >= 0 && lp < 4 then
+                    let cand = bp + lp
+                    if cand >= 0 && cand < THM_CAP then slot <- cand
             p <- p + 1
         let isNew = slot >= 0
         if not isNew then
             phgHdr.[(phgHdrSlot PhgHdrSlot.SatCnt)] <- phgHdr.[(phgHdrSlot PhgHdrSlot.SatCnt)] + 1
             phgHdr.[(phgHdrSlot PhgHdrSlot.SatMask)] <- phgHdr.[(phgHdrSlot PhgHdrSlot.SatMask)] ||| (int SatMaskBit.Thm)
-            slot <- b0 + (phgHdr.[(phgHdrSlot PhgHdrSlot.ThmCnt)] &&& 3)
-        check (thmSoaSlotValid soa slot) then
-            phgThmSoaWriteRow soa slot thmId premiseFp bodyFp verdict kind owner flags
-            if isNew then phgHdr.[(phgHdrSlot PhgHdrSlot.ThmCnt)] <- phgHdr.[(phgHdrSlot PhgHdrSlot.ThmCnt)] + 1
-        else ()
+        let laneOff = phgHdr.[(phgHdrSlot PhgHdrSlot.ThmCnt)] &&& 3
+        let fallback = safeB0 + (if laneOff >= 0 && laneOff < 4 then laneOff else 0)
+        let finalSlot =
+            if slot >= 0 && slot < THM_CAP then slot
+            elif fallback >= 0 && fallback < THM_CAP then fallback
+            else 0
+        prove (0 <= finalSlot && finalSlot < THM_CAP)
+        prove (thmSoaSlotValid soa finalSlot)
+        phgThmSoaWriteRow soa finalSlot thmId premiseFp bodyFp verdict kind owner flags
+        if isNew then phgHdr.[(phgHdrSlot PhgHdrSlot.ThmCnt)] <- phgHdr.[(phgHdrSlot PhgHdrSlot.ThmCnt)] + 1
 
 /// Preserve the pristine behavior before lowering splits it at an RPC cut.
 /// @spec-rule: rule.saturation.unbounded@0239
