@@ -20,7 +20,7 @@ open Fidelity.PHG.PhgForm
 // =========================================================================
 
 // -------------------------------------------------------------------------
-// 1. Spec 6 Narrow Scalar Carriers (Zero `SYM_ENUM_CAP` Pressure)
+// 1. Spec 6 Narrow Scalar Carriers (Zero Enum Pressure)
 //    Pure-NTU invariant-settled storage carriers:
 //      ByteTag   -> 8-bit  (i8, 1 byte; defined in PhgTypes)
 //      Flags16   -> 16-bit (i16, 2 bytes; defined in PhgTypes)

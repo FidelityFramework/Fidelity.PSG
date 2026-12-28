@@ -89,26 +89,36 @@ let actorTags () : bool =
     && toDiagKind 225 = DiagKind.Unknown && toDiagKind (-1) = DiagKind.Unknown
     && toCallKind 229 = CallKind.User
 
+let setAt (a: int array) (i: int) (v: int) : unit =
+    if i >= 0 && i < a.Length then a.[i] <- v
+
+let getAt (a: int array) (i: int) : int =
+    if i >= 0 && i < a.Length then a.[i] else 0
+
+let setNiAt (a: NodeIndex array) (i: int) (v: int) : unit =
+    if i >= 0 && i < a.Length then a.[i] <- nodeIndex v
+
 /// @spec-test: rule.saturation.unbounded@0239, rule.rpc.unresolved-supervised@0173
 let actorTables () : bool =
     let sym = symStoreCreate 0
-    let lastPattern = symSlot SymRegion.ActivePatBase + 256 * 8 - 1
-    sym.Raw.[lastPattern] <- 737
+    symEnsureActivePatCap sym 257
+    let lastPattern = 256 * 8 - 1
+    setAt sym.Aux.ActivePat lastPattern 737
     sym.Raw.[symSlot SymRegion.LiveFlag] <- 2
     let mutable valid = true
-    for i = 0 to SYM_LIVE_CAP do
+    for i = 0 to 150 do
         if liveBodyAdd sym i (i + 1) (i + 2) <> i then valid <- false
-    for i = 0 to SYM_RPC_WAIT_CAP * 2 do
+    for i = 0 to 2048 do
         if rpcWaitAdd sym i RpcWaitClass.OrderedCyclic (i + 2) (i + 3) <> i then valid <- false
-    for i = 0 to SYM_LIVE_CAP do
+    for i = 0 to 150 do
         let bodies = sym.Actors.Bodies
         if i >= bodies.NameTok.Length || i >= bodies.DeclNode.Length || i >= bodies.Pristine.Length ||
            bodies.NameTok.[i] <> i || bodies.DeclNode.[i] <> i + 1 || bodies.Pristine.[i] <> i + 2 then valid <- false
-    for i = 0 to SYM_RPC_WAIT_CAP * 2 do
+    for i = 0 to 2048 do
         let waits = sym.Actors.Waits
         if i >= waits.CallNode.Length || waits.CallNode.[i] <> i || rpcWaitClassAt sym i <> RpcWaitClass.OrderedCyclic
            || rpcWaitPayloadAt sym i <> i + 2 || rpcWaitAnchorAt sym i <> i + 3 then valid <- false
-    if rpcWaitTotal sym <> SYM_RPC_WAIT_CAP * 2 + 1 || rpcWaitCnt sym <> rpcWaitTotal sym then valid <- false
+    if rpcWaitTotal sym <> 2049 || rpcWaitCnt sym <> rpcWaitTotal sym then valid <- false
     rpcWaitDemote sym 1 RpcWaitReason.DynamicHandle
     if rpcWaitClassAt sym 1 <> RpcWaitClass.Unresolved || rpcWaitPayloadAt sym 1 <> int RpcWaitReason.DynamicHandle
        || rpcWaitAnchorAt sym 1 <> 4 || rpcWaitClassAt sym 2 <> RpcWaitClass.OrderedCyclic then valid <- false
@@ -121,7 +131,7 @@ let actorTables () : bool =
         rpcWaitReset sym
         rpcWaitDemote sym 0 RpcWaitReason.RequestedSupervision
         if waitClasses.[0] <> 99 then valid <- false
-    valid && sym.Raw.[lastPattern] = 737 && sym.Raw.[symSlot SymRegion.LiveFlag] = 2
+    valid && getAt sym.Aux.ActivePat lastPattern = 737 && sym.Raw.[symSlot SymRegion.LiveFlag] = 2
     && rpcWaitCnt sym = 0 && rpcWaitAnchorAt sym 0 = -1
     && rpcWaitClassAt sym (-1) = RpcWaitClass.Unresolved && rpcWaitClassAt sym 0 = RpcWaitClass.Unresolved
     && rpcWaitAdd sym 8 RpcWaitClass.AcyclicStatic 0 11 = 0 && rpcWaitAnchorAt sym 0 = 11
@@ -280,17 +290,15 @@ let forStepRoundTrip () : bool =
 
 let duFlagsCapAligned () : bool =
     let sym = symStoreCreate 0
-    let ceBase = symSlot SymRegion.CeModFlagsBase
-    sym.Raw.[ceBase] <- 4242
-    let du512 = symSlot SymRegion.DuFlagsBase + 512
-    let du679 = symSlot SymRegion.DuFlagsBase + 679
-    sym.Raw.[du512] <- (int DuFlag.TagOnly) ||| (int DuFlag.RequireQualifiedAccess)
-    sym.Raw.[du679] <- (int DuFlag.Struct) ||| (int DuFlag.TagOnly)
-    SYM_DU_FLAGS_CAP = SYM_DU_CAP && SYM_DU_FLAGS_CAP = 680 &&
-    sym.Raw.[ceBase] = 4242 &&
+    symEnsureModCap sym 4
+    symEnsureDuCap sym 3001
+    setAt sym.Core.Mod.CeFlags 0 4242
+    setAt sym.Core.Du.Flags 512 ((int DuFlag.TagOnly) ||| (int DuFlag.RequireQualifiedAccess))
+    setAt sym.Core.Du.Flags 3000 ((int DuFlag.Struct) ||| (int DuFlag.TagOnly))
+    getAt sym.Core.Mod.CeFlags 0 = 4242 &&
     isTagOnlyDuTy sym ((int TypeRange.DuBase) + 512) &&
-    isStructDuTy sym ((int TypeRange.DuBase) + 679) &&
-    isTagOnlyDuTy sym ((int TypeRange.DuBase) + 679)
+    isStructDuTy sym ((int TypeRange.DuBase) + 3000) &&
+    isTagOnlyDuTy sym ((int TypeRange.DuBase) + 3000)
 
 let freezeBarrierTamper () : bool =
     let ast = astSoaCreate 32
@@ -313,8 +321,8 @@ let freezeBarrierTamper () : bool =
     st.[stSlotIdx StateSlot.StrCnt] <- 1
     sym.Raw.[symSlot SymRegion.CapCnt] <- 1
     sym.Raw.[symSlot SymRegion.EnumCnt] <- 1
-    sym.Raw.[symSlot SymRegion.OptBase] <- int PrimType.Int
-    sym.Raw.[symSlot SymRegion.DimBase + SYM_DIM_STRIDE] <- 1
+    setAt sym.Aux.Opt 0 (int PrimType.Int)
+    setAt sym.Aux.Dim SYM_DIM_STRIDE 1
     ast.Kind.[0] <- NodeKind.Check
     ast.F3.[0] <- nodeIndex 17
     ast.F5.[0] <- 23
@@ -323,13 +331,13 @@ let freezeBarrierTamper () : bool =
     ast.Extent.[0] <- 12
     ast.BoundsConflict.[0] <- false
     ex.[0] <- 99
-    sym.Core.Fn.Flags.[0] <- int FnFlag.Rec
-    sym.Core.Fn.RetTy.[0] <- int PrimType.IntArr
-    sym.Core.FnSig.Flags.[0] <- 3
-    sym.Core.RecFld.Ty.[0] <- int PrimType.IntArr
-    sym.Raw.[symSlot SymRegion.DuFlagsBase] <- int DuFlag.Struct
-    sym.Ext.Cap.Ty.[0] <- int PrimType.IntArr
-    sym.Core.Str.Len.[0] <- 7
+    setAt sym.Core.Fn.Flags 0 (int FnFlag.Rec)
+    setAt sym.Core.Fn.RetTy 0 (int PrimType.IntArr)
+    setAt sym.Core.FnSig.Flags 0 3
+    setAt sym.Core.RecFld.Ty 0 (int PrimType.IntArr)
+    setAt sym.Core.Du.Flags 0 (int DuFlag.Struct)
+    setAt sym.Ext.Cap.Ty 0 (int PrimType.IntArr)
+    setAt sym.Core.Str.Len 0 7
     phgFreezeStated true ast ex sym st
     let mutable ok = phgVerifyFreezeDigest ast ex sym st actual
     // Post-freeze writes strictly to working/scratch tables must preserve the stated digest.
@@ -342,8 +350,8 @@ let freezeBarrierTamper () : bool =
     wk.ParamAbiTag.[0] <- nodeIndex 2
     wk.Extent.[0] <- 77
     wk.BoundsConflict.[0] <- true
-    sym.Work.FnFlags.[0] <- int FnFlag.Unreachable
-    sym.Work.FnRetTy.[0] <- int PrimType.OctetArr
+    setAt sym.Work.FnFlags 0 (int FnFlag.Unreachable)
+    setAt sym.Work.FnRetTy 0 (int PrimType.OctetArr)
     let wRow = astAllocWorkRow ast st (int NodeKind.Var) 1 0 0 2 (-1)
     let wEx = astAllocWorkEx ast ex st 2
     if wRow <> 4 || wEx <> 4 then ok <- false
@@ -376,27 +384,27 @@ let freezeBarrierTamper () : bool =
     ex.[0] <- 100
     if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
     ex.[0] <- 99
-    sym.Core.Fn.Flags.[0] <- (int FnFlag.Rec) ||| (int FnFlag.Unreachable)
+    setAt sym.Core.Fn.Flags 0 ((int FnFlag.Rec) ||| (int FnFlag.Unreachable))
     if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
-    sym.Core.Fn.Flags.[0] <- int FnFlag.Rec
-    sym.Core.Fn.RetTy.[0] <- int PrimType.OctetArr
+    setAt sym.Core.Fn.Flags 0 (int FnFlag.Rec)
+    setAt sym.Core.Fn.RetTy 0 (int PrimType.OctetArr)
     if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
-    sym.Core.Fn.RetTy.[0] <- int PrimType.IntArr
-    sym.Core.FnSig.Flags.[0] <- 4
+    setAt sym.Core.Fn.RetTy 0 (int PrimType.IntArr)
+    setAt sym.Core.FnSig.Flags 0 4
     if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
-    sym.Core.FnSig.Flags.[0] <- 3
-    sym.Core.RecFld.Ty.[0] <- int PrimType.OctetArr
+    setAt sym.Core.FnSig.Flags 0 3
+    setAt sym.Core.RecFld.Ty 0 (int PrimType.OctetArr)
     if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
-    sym.Core.RecFld.Ty.[0] <- int PrimType.IntArr
-    sym.Raw.[symSlot SymRegion.DuFlagsBase] <- int DuFlag.TagOnly
+    setAt sym.Core.RecFld.Ty 0 (int PrimType.IntArr)
+    setAt sym.Core.Du.Flags 0 (int DuFlag.TagOnly)
     if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
-    sym.Raw.[symSlot SymRegion.DuFlagsBase] <- int DuFlag.Struct
-    sym.Ext.Cap.Ty.[0] <- int PrimType.OctetArr
+    setAt sym.Core.Du.Flags 0 (int DuFlag.Struct)
+    setAt sym.Ext.Cap.Ty 0 (int PrimType.OctetArr)
     if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
-    sym.Ext.Cap.Ty.[0] <- int PrimType.IntArr
-    sym.Core.Str.Len.[0] <- 8
+    setAt sym.Ext.Cap.Ty 0 (int PrimType.IntArr)
+    setAt sym.Core.Str.Len 0 8
     if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
-    sym.Core.Str.Len.[0] <- 7
+    setAt sym.Core.Str.Len 0 7
     st.[stSlotIdx StateSlot.AstCnt] <- 5
     if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
     st.[stSlotIdx StateSlot.AstCnt] <- 4
@@ -407,27 +415,27 @@ let freezeBarrierTamper () : bool =
     st.[stSlotIdx StateSlot.OptCnt] <- 2
     if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
     st.[stSlotIdx StateSlot.OptCnt] <- 1
-    sym.Raw.[symSlot SymRegion.OptBase] <- int PrimType.OctetView
+    setAt sym.Aux.Opt 0 (int PrimType.OctetView)
     if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
-    sym.Raw.[symSlot SymRegion.OptBase] <- int PrimType.Int
-    sym.Core.Rec.FldCnt.[0] <- 3
+    setAt sym.Aux.Opt 0 (int PrimType.Int)
+    setAt sym.Core.Rec.FldCnt 0 3
     if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
-    sym.Core.Rec.FldCnt.[0] <- 0
-    sym.Core.DuCase.PayCnt.[0] <- 2
+    setAt sym.Core.Rec.FldCnt 0 0
+    setAt sym.Core.DuCase.PayCnt 0 2
     if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
-    sym.Core.DuCase.PayCnt.[0] <- 0
-    sym.Core.Tup.Arity.[0] <- 2
+    setAt sym.Core.DuCase.PayCnt 0 0
+    setAt sym.Core.Tup.Arity 0 2
     if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
-    sym.Core.Tup.Arity.[0] <- 0
-    sym.Core.Res.OkTy.[0] <- int PrimType.Str
+    setAt sym.Core.Tup.Arity 0 0
+    setAt sym.Core.Res.OkTy 0 (int PrimType.Str)
     if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
-    sym.Core.Res.OkTy.[0] <- 0
-    sym.Raw.[symSlot SymRegion.DimBase + SYM_DIM_STRIDE] <- 2
+    setAt sym.Core.Res.OkTy 0 0
+    setAt sym.Aux.Dim SYM_DIM_STRIDE 2
     if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
-    sym.Raw.[symSlot SymRegion.DimBase + SYM_DIM_STRIDE] <- 1
-    sym.Ext.Enum.CaseCnt.[0] <- 4
+    setAt sym.Aux.Dim SYM_DIM_STRIDE 1
+    setAt sym.Ext.Enum.CaseCnt 0 4
     if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
-    sym.Ext.Enum.CaseCnt.[0] <- 0
+    setAt sym.Ext.Enum.CaseCnt 0 0
     sym.Raw.[mlirFlagIdx MlirFlagSlot.UseBoxOctetView] <- 1
     if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
     sym.Raw.[mlirFlagIdx MlirFlagSlot.UseBoxOctetView] <- 0
@@ -443,8 +451,8 @@ let freezeBarrierTamper () : bool =
     sym.Work.State.[SYM_WORK_PHG_NODE_CNT] <- 9
     sym.Work.State.[SYM_WORK_MATCH_PLAN_CNT] <- 2
     sym.Work.State.[SYM_WORK_MATCH_LUT_CNT] <- 4
-    sym.Work.MatchPlan.Kind.[0] <- 3
-    sym.Work.MatchLut.[0] <- 42
+    setAt sym.Work.MatchPlan.Kind 0 3
+    setAt sym.Work.MatchLut 0 42
     if not (symUseBoxOctetView sym && symUseEmptyI8Global sym && symPhgNodeCnt sym = 9) then ok <- false
     if not (phgVerifyFreezeDigest ast ex sym st actual) then ok <- false
     // Stated MatchPlanCnt / MatchLutCnt in sym.Raw MUST trip the freeze digest if mutated.
@@ -457,7 +465,7 @@ let freezeBarrierTamper () : bool =
     // Suffix unfreeze + reset helper clears suffix working slots cleanly.
     astUnfreezeForSuffix ast 0
     symWorkResetForSuffix sym 0 0 0
-    if wk.State.[AST_WORK_FROZEN] <> 0 || wk.WidthTy.[0].Idx <> 0 || sym.Work.FnFlags.[0] <> 0 || symUseBoxOctetView sym then ok <- false
+    if wk.State.[AST_WORK_FROZEN] <> 0 || wk.WidthTy.[0].Idx <> 0 || getAt sym.Work.FnFlags 0 <> 0 || symUseBoxOctetView sym then ok <- false
     phgFreezeStated true ast ex sym st
     ok && phgVerifyFreezeDigest ast ex sym st actual
 
@@ -1944,11 +1952,11 @@ let gate3ExactDecimalsRealCertsAndFswStores () : bool =
     let rB1 = formAppendNode fB FCON_TCONST 0 rTyB cB1 0 0 1
     if uA >= 0 && rA1 >= 1 then let _ = formAppendChain fA rA1 1 uA FSTATED_FALSE 0 0 in ()
     if uB >= 0 && rB1 >= 1 then let _ = formAppendChain fB rB1 1 uB FSTATED_FALSE 0 0 in ()
-    if uA >= 0 then let _ = formEndUnit fA uA in ()
-    if uB >= 0 then let _ = formEndUnit fB uB in ()
+    if uA >= 0 && uA < fA.Units.StartRow.Length then let _ = formEndUnit fA uA in ()
+    if uB >= 0 && uB < fB.Units.StartRow.Length then let _ = formEndUnit fB uB in ()
     if cA1 <> cA2 || cA1 <> cA3 || cA1 < 1 || fA.ConstTbl.Val0.[cA1 - 1] <> 1 || fA.ConstTbl.Val1.[cA1 - 1] <> 0 then ok <- false
-    if fA.Units.Digest0.[0] <> fB.Units.Digest0.[0] || fA.Units.Digest1.[0] <> fB.Units.Digest1.[0] ||
-       fA.Units.Digest2.[0] <> fB.Units.Digest2.[0] || fA.Units.Digest3.[0] <> fB.Units.Digest3.[0] then ok <- false
+    if getAt fA.Units.Digest0 0 <> getAt fB.Units.Digest0 0 || getAt fA.Units.Digest1 0 <> getAt fB.Units.Digest1 0 ||
+       getAt fA.Units.Digest2 0 <> getAt fB.Units.Digest2 0 || getAt fA.Units.Digest3 0 <> getAt fB.Units.Digest3 0 then ok <- false
     // >18-digit big-decimal `0.10000000000000000555111512312578` stays DISTINCT from `0.1`, BOTH realize to exact 0-ULP f64!
     let cP1 = formInternConstFast fA ihA FCONST_REAL 1 (-1) rTyA
     let bigDigits : ByteTag array =
@@ -2168,20 +2176,20 @@ let gate3ExactDecimalsRealCertsAndFswStores () : bool =
 
     // DemandHoudiniSoA: `formVerifyVersionHint` positive & tamper rejection
     let dh = demandHoudiniCreate 8 64
-    dh.HintPool.[0] <- nodeIndex 10; dh.HintPool.[1] <- nodeIndex 11
-    dh.HintPool.[2] <- nodeIndex 10
-    dh.HintPool.[3] <- nodeIndex 20
-    dh.HintLoopRow.[0] <- nodeIndex 1
-    dh.HintAddsStart.[0] <- nodeIndex 0; dh.HintAddsCnt.[0] <- nodeIndex 2
-    dh.HintVarsStart.[0] <- nodeIndex 2; dh.HintVarsCnt.[0] <- nodeIndex 1
-    dh.HintFreeStart.[0] <- nodeIndex 3; dh.HintFreeCnt.[0] <- nodeIndex 1
-    dh.HintSteps.[0] <- nodeIndex 40
-    dh.Counts.[DH_HINT_CNT] <- 1
+    setNiAt dh.HintPool 0 10; setNiAt dh.HintPool 1 11
+    setNiAt dh.HintPool 2 10
+    setNiAt dh.HintPool 3 20
+    setNiAt dh.HintLoopRow 0 1
+    setNiAt dh.HintAddsStart 0 0; setNiAt dh.HintAddsCnt 0 2
+    setNiAt dh.HintVarsStart 0 2; setNiAt dh.HintVarsCnt 0 1
+    setNiAt dh.HintFreeStart 0 3; setNiAt dh.HintFreeCnt 0 1
+    setNiAt dh.HintSteps 0 40
+    setAt dh.Counts DH_HINT_CNT 1
     if formVerifyVersionHint dh 0 <> FORM_HINT_OK then ok <- false
-    dh.HintPool.[2] <- nodeIndex 99 // var 99 not in adds -> REJECTED!
+    setNiAt dh.HintPool 2 99 // var 99 not in adds -> REJECTED!
     if formVerifyVersionHint dh 0 <> FORM_HINT_REJECTED then ok <- false
-    dh.HintPool.[2] <- nodeIndex 10
-    dh.HintPool.[3] <- nodeIndex 11 // free 11 collides with adds -> REJECTED!
+    setNiAt dh.HintPool 2 10
+    setNiAt dh.HintPool 3 11 // free 11 collides with adds -> REJECTED!
     if formVerifyVersionHint dh 0 <> FORM_HINT_REJECTED then ok <- false
     ok
 

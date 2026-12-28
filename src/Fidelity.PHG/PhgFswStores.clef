@@ -840,7 +840,7 @@ type MonoSummarySoA =
         Counts.Length = MS_LEN)
 
 let monoSummaryCompute (em: EmittedSoA) (f: FormSoA) : MonoSummarySoA =
-    require (f.Counts.Length = FC_COUNTS_LEN)
+    require (em.Counts.Length = EC_LEN && f.Counts.Length = FC_COUNTS_LEN)
     ensure fun r -> r.Counts.Length = MS_LEN
     let rawCnt = em.Counts.[EC_CNT]
     let cnt = if rawCnt <= 0 then 0 elif rawCnt <= em.Kind.Length then rawCnt else em.Kind.Length

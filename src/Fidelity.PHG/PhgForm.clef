@@ -14,7 +14,7 @@ open Fidelity.PHG.PhgScopeDelta
 // - `docs/plans/spec-1-form-emitted-widths.md` (§2 Prelude-Stable Form, §3 Schema Precision)
 // - `docs/plans/spec-4-backends-toolchain-wire-diagnostics.md` (§1 BackendHostMeta)
 //
-// Wire tags use `let literal` constants (zero `SYM_ENUM_CAP` pressure) and direct
+// Wire tags use `let literal` constants (zero enum pressure) and direct
 // zero-cost inline Clef contracts enforcing Rule 2 (`child < parent`), Rule 3
 // (row 0 sentinel unused), Point 158 consistency, Point 159 zero-silent-mark,
 // Point 160 `FrontChecks` (23/23), prelude prefix cutback monotonicity,

@@ -826,29 +826,31 @@ type TypeKind =
     | CHandle = 21
     | FnPtr = 22
 
+let literal TYPE_RANGE_STRIDE = 16777216
+
 type TypeRange =
-    | RecBase = 1000
-    | DuBase = 2000
-    | TupBase = 3000
-    | OptBase = 4000
-    | ResBase = 5000
-    | FnBase = 6000
-    | TvarBase = 7000
-    | FloatDimBase = 8000
-    | JsRefBase = 9000
-    | ArrBase = 10000
-    | EnumBase = 11000
-    | ViewBase = 12000
-    | RoViewBase = 13000
-    | ListBase = 14000
-    | InRefBase = 15000
-    | OutRefBase = 16000
-    | ByRefBase = 17000
-    | WoViewBase = 18000
-    | RoJsRefBase = 19000
-    | IntDimBase = 20000
-    | CHandleBase = 21000
-    | FnPtrBase = 22000
+    | RecBase = 16777216
+    | DuBase = 33554432
+    | TupBase = 50331648
+    | OptBase = 67108864
+    | ResBase = 83886080
+    | FnBase = 100663296
+    | TvarBase = 117440512
+    | FloatDimBase = 134217728
+    | JsRefBase = 150994944
+    | ArrBase = 167772160
+    | EnumBase = 184549376
+    | ViewBase = 201326592
+    | RoViewBase = 218103808
+    | ListBase = 234881024
+    | InRefBase = 251658240
+    | OutRefBase = 268435456
+    | ByRefBase = 285212672
+    | WoViewBase = 301989888
+    | RoJsRefBase = 318767104
+    | IntDimBase = 335544320
+    | CHandleBase = 352321536
+    | FnPtrBase = 369098752
 
 type StateSlot =
     | TokCnt = 0
@@ -1183,13 +1185,13 @@ let astSlotOff (nid: int) (slot: AstSlot) : int =
     nid * 8 + int slot
 
 let makeTypeId (r: TypeRange) (id: int) : int =
-    require (id >= 0 && id < 1000)
-    ensure fun res -> res >= int r && res < int r + 1000 && res - int r = id
+    require (id >= 0 && id < TYPE_RANGE_STRIDE)
+    ensure fun res -> res >= int r && res < int r + TYPE_RANGE_STRIDE && res - int r = id
     int r + id
 
 let typePayload (ty: int) (r: TypeRange) : int =
-    require (ty >= int r && ty < int r + 1000)
-    ensure fun id -> id >= 0 && id < 1000 && int r + id = ty
+    require (ty >= int r && ty < int r + TYPE_RANGE_STRIDE)
+    ensure fun id -> id >= 0 && id < TYPE_RANGE_STRIDE && int r + id = ty
     ty - int r
 
 let classifyType (ty: int) : TypeKind =
@@ -1216,7 +1218,7 @@ let classifyType (ty: int) : TypeKind =
     elif ty < int TypeRange.IntDimBase then TypeKind.RoJsRef
     elif ty < int TypeRange.CHandleBase then TypeKind.Prim
     elif ty < int TypeRange.FnPtrBase then TypeKind.CHandle
-    elif ty < int TypeRange.FnPtrBase + 1000 then TypeKind.FnPtr
+    elif ty < int TypeRange.FnPtrBase + TYPE_RANGE_STRIDE then TypeKind.FnPtr
     else TypeKind.Unknown
 
 let arrCompExCount (k: ArrCompKind) (varTokOrCnt: int) : int =
@@ -1236,7 +1238,7 @@ let arrCompExCount (k: ArrCompKind) (varTokOrCnt: int) : int =
     | _ -> if varTokOrCnt > 0 then varTokOrCnt else 0
 
 prove phg_type_id_roundtrip (id: int) =
-    require (id >= 0 && id < 1000)
+    require (id >= 0 && id < TYPE_RANGE_STRIDE)
     ensure (typePayload (makeTypeId TypeRange.RecBase id) TypeRange.RecBase = id &&
             typePayload (makeTypeId TypeRange.DuBase id) TypeRange.DuBase = id &&
             typePayload (makeTypeId TypeRange.ArrBase id) TypeRange.ArrBase = id &&
@@ -1526,28 +1528,28 @@ type PrimType =
     | Arena = 12
     | ParseError = 13
     | Comparison = 14
-    | Float = 8000
+    | Float = 134217728
 
 type TypeRangeMax =
-    | FloatDimMax = 8999
-    | JsRefMax = 9999
-    | ArrMax = 10999
-    | EnumMax = 11999
-    | ViewMax = 12999
-    | RoViewMax = 13999
-    | ListMax = 14999
-    | InRefMax = 15999
-    | OutRefMax = 16999
-    | ByRefMax = 17999
-    | WoViewMax = 18999
-    | RoJsRefMax = 19999
-    | IntDimMax = 20999
-    | CHandleMax = 21999
-    | FnPtrMax = 22999
+    | FloatDimMax = 150994943
+    | JsRefMax = 167772159
+    | ArrMax = 184549375
+    | EnumMax = 201326591
+    | ViewMax = 218103807
+    | RoViewMax = 234881023
+    | ListMax = 251658239
+    | InRefMax = 268435455
+    | OutRefMax = 285212671
+    | ByRefMax = 301989887
+    | WoViewMax = 318767103
+    | RoJsRefMax = 335544319
+    | IntDimMax = 352321535
+    | CHandleMax = 369098751
+    | FnPtrMax = 385875967
 
 let toPrimType (raw: int) : PrimType =
     if raw >= 0 && raw <= 14 then enum<PrimType>(raw)
-    elif raw = 8000 then PrimType.Float
+    elif raw = int PrimType.Float then PrimType.Float
     else PrimType.Unknown
 
 // Live Clef proof guards for PHG SoA contract disjointness (zero runtime MLIR ops).
@@ -1563,9 +1565,9 @@ prove phg_contract_type_ranges_disjoint =
         && (int TypeRangeMax.ListMax) < (int TypeRange.InRefBase) && (int TypeRangeMax.InRefMax) < (int TypeRange.OutRefBase)
         && (int TypeRangeMax.OutRefMax) < (int TypeRange.ByRefBase) && (int TypeRangeMax.ByRefMax) < (int TypeRange.WoViewBase)
         && (int TypeRangeMax.WoViewMax) < (int TypeRange.RoJsRefBase) && (int TypeRangeMax.RoJsRefMax) < (int TypeRange.IntDimBase)
-        && (int TypeRange.IntDimBase) + 999 = (int TypeRangeMax.IntDimMax) && (int TypeRangeMax.IntDimMax) < (int TypeRange.CHandleBase)
-        && (int TypeRange.CHandleBase) + 999 = (int TypeRangeMax.CHandleMax) && (int TypeRangeMax.CHandleMax) < (int TypeRange.FnPtrBase)
-        && (int TypeRange.FnPtrBase) + 999 = (int TypeRangeMax.FnPtrMax) && (int TypeRangeMax.FnPtrMax) < 32768
+        && (int TypeRange.IntDimBase) + TYPE_RANGE_STRIDE - 1 = (int TypeRangeMax.IntDimMax) && (int TypeRangeMax.IntDimMax) < (int TypeRange.CHandleBase)
+        && (int TypeRange.CHandleBase) + TYPE_RANGE_STRIDE - 1 = (int TypeRangeMax.CHandleMax) && (int TypeRangeMax.CHandleMax) < (int TypeRange.FnPtrBase)
+        && (int TypeRange.FnPtrBase) + TYPE_RANGE_STRIDE - 1 = (int TypeRangeMax.FnPtrMax) && (int TypeRangeMax.FnPtrMax) < 1073741824
     )
 
 // Live Clef proof guard for flat closure layout (slot 0 = selector, slots 1..capCnt = captures; Rocq closure_capture_layout_sound).

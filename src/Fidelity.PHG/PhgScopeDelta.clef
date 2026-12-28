@@ -450,7 +450,7 @@ let decodeFphgIdx4 (data: int array) (dataLen: int) (expectedFp: int) (phgHdr: i
             else
                 phgCts.Operands <- phgOperandGraph 0 (Array.zeroCreate 0)
                 phgCts.Support <- Array.zeroCreate 0
-                phgCts.ProofFns <- Array.zeroCreate 0
+                phgCts.ProofSym <- phgEmptyProofSym
                 phgCts.ProofTokens <- tokenSoaCreate 0
                 phgCts.ProofSource <- Array.zeroCreate 0
                 phgCts.Dependents <- Array.zeroCreate 0
@@ -529,6 +529,10 @@ let phgFreezeMix (lanes: int array) (word: int) : unit =
     lanes.[2] <- h2 ^^^ (h1 >>> 31)
     lanes.[3] <- h3 ^^^ (h2 >>> 29)
 
+let phgFreezeMixAt (lanes: int array) (a: int array) (i: int) : unit =
+    require (lanes.Length >= FREEZE_DIGEST_WORDS)
+    if i >= 0 && i < a.Length then phgFreezeMix lanes a.[i]
+
 let phgFreezeFinalize (lanes: int array) : unit =
     require (lanes.Length >= FREEZE_DIGEST_WORDS)
     let mutable round = 0
@@ -590,14 +594,14 @@ let phgComputeFreezeDigest (ast: AstSoA) (ex: int array) (sym: SymStore) (st: in
     while i < fnLim do
         invariant (0 <= i && i <= fnLim)
         decreases (fnLim - i)
-        phgFreezeMix outDigest sym.Core.Fn.NameOff.[i]
-        phgFreezeMix outDigest sym.Core.Fn.NameLen.[i]
-        phgFreezeMix outDigest sym.Core.Fn.DeclNode.[i]
-        phgFreezeMix outDigest sym.Core.Fn.ParamStart.[i]
-        phgFreezeMix outDigest sym.Core.Fn.ParamCnt.[i]
-        phgFreezeMix outDigest sym.Core.Fn.RetTy.[i]
-        phgFreezeMix outDigest sym.Core.Fn.Flags.[i]
-        phgFreezeMix outDigest sym.Core.Fn.Aux.[i]
+        phgFreezeMixAt outDigest sym.Core.Fn.NameOff i
+        phgFreezeMixAt outDigest sym.Core.Fn.NameLen i
+        phgFreezeMixAt outDigest sym.Core.Fn.DeclNode i
+        phgFreezeMixAt outDigest sym.Core.Fn.ParamStart i
+        phgFreezeMixAt outDigest sym.Core.Fn.ParamCnt i
+        phgFreezeMixAt outDigest sym.Core.Fn.RetTy i
+        phgFreezeMixAt outDigest sym.Core.Fn.Flags i
+        phgFreezeMixAt outDigest sym.Core.Fn.Aux i
         i <- i + 1
     phgFreezeMix outDigest 4004
     let fsCnt = st.[stSlotIdx StateSlot.FnSigCnt]
@@ -607,13 +611,13 @@ let phgComputeFreezeDigest (ast: AstSoA) (ex: int array) (sym: SymStore) (st: in
     while i < fsLim do
         invariant (0 <= i && i <= fsLim)
         decreases (fsLim - i)
-        phgFreezeMix outDigest sym.Core.FnSig.ParamCnt.[i]
-        phgFreezeMix outDigest sym.Core.FnSig.RetTy.[i]
-        phgFreezeMix outDigest sym.Core.FnSig.P0.[i]
-        phgFreezeMix outDigest sym.Core.FnSig.P1.[i]
-        phgFreezeMix outDigest sym.Core.FnSig.P2.[i]
-        phgFreezeMix outDigest sym.Core.FnSig.P3.[i]
-        phgFreezeMix outDigest sym.Core.FnSig.Flags.[i]
+        phgFreezeMixAt outDigest sym.Core.FnSig.ParamCnt i
+        phgFreezeMixAt outDigest sym.Core.FnSig.RetTy i
+        phgFreezeMixAt outDigest sym.Core.FnSig.P0 i
+        phgFreezeMixAt outDigest sym.Core.FnSig.P1 i
+        phgFreezeMixAt outDigest sym.Core.FnSig.P2 i
+        phgFreezeMixAt outDigest sym.Core.FnSig.P3 i
+        phgFreezeMixAt outDigest sym.Core.FnSig.Flags i
         i <- i + 1
     phgFreezeMix outDigest 5005
     let rfCnt = st.[stSlotIdx StateSlot.RecFldCnt]
@@ -623,22 +627,21 @@ let phgComputeFreezeDigest (ast: AstSoA) (ex: int array) (sym: SymStore) (st: in
     while i < rfLim do
         invariant (0 <= i && i <= rfLim)
         decreases (rfLim - i)
-        phgFreezeMix outDigest sym.Core.RecFld.NameOff.[i]
-        phgFreezeMix outDigest sym.Core.RecFld.NameLen.[i]
-        phgFreezeMix outDigest sym.Core.RecFld.Ty.[i]
-        phgFreezeMix outDigest sym.Core.RecFld.Flags.[i]
+        phgFreezeMixAt outDigest sym.Core.RecFld.NameOff i
+        phgFreezeMixAt outDigest sym.Core.RecFld.NameLen i
+        phgFreezeMixAt outDigest sym.Core.RecFld.Ty i
+        phgFreezeMixAt outDigest sym.Core.RecFld.Flags i
         i <- i + 1
     phgFreezeMix outDigest 6006
     let duCnt = st.[stSlotIdx StateSlot.DuCnt]
-    let duLim = phgFreezeClamp duCnt SYM_DU_FLAGS_CAP
-    let duFlagsBase = symSlot SymRegion.DuFlagsBase
+    let duFlags = sym.Core.Du.Flags
+    let duLim = phgFreezeClamp duCnt duFlags.Length
     phgFreezeMix outDigest duCnt
     i <- 0
     while i < duLim do
         invariant (0 <= i && i <= duLim)
         decreases (duLim - i)
-        if duFlagsBase + i < sym.Raw.Length then
-            phgFreezeMix outDigest sym.Raw.[duFlagsBase + i]
+        phgFreezeMix outDigest duFlags.[i]
         i <- i + 1
     phgFreezeMix outDigest 7007
     let capSlot = symSlot SymRegion.CapCnt
@@ -649,10 +652,10 @@ let phgComputeFreezeDigest (ast: AstSoA) (ex: int array) (sym: SymStore) (st: in
     while i < capLim do
         invariant (0 <= i && i <= capLim)
         decreases (capLim - i)
-        phgFreezeMix outDigest sym.Ext.Cap.Off.[i]
-        phgFreezeMix outDigest sym.Ext.Cap.Len.[i]
-        phgFreezeMix outDigest sym.Ext.Cap.Ty.[i]
-        phgFreezeMix outDigest sym.Ext.Cap.Flags.[i]
+        phgFreezeMixAt outDigest sym.Ext.Cap.Off i
+        phgFreezeMixAt outDigest sym.Ext.Cap.Len i
+        phgFreezeMixAt outDigest sym.Ext.Cap.Ty i
+        phgFreezeMixAt outDigest sym.Ext.Cap.Flags i
         i <- i + 1
     phgFreezeMix outDigest 8008
     let strCnt = st.[stSlotIdx StateSlot.StrCnt]
@@ -662,26 +665,25 @@ let phgComputeFreezeDigest (ast: AstSoA) (ex: int array) (sym: SymStore) (st: in
     while i < strLim do
         invariant (0 <= i && i <= strLim)
         decreases (strLim - i)
-        phgFreezeMix outDigest sym.Core.Str.Off.[i]
-        phgFreezeMix outDigest sym.Core.Str.Len.[i]
+        phgFreezeMixAt outDigest sym.Core.Str.Off i
+        phgFreezeMixAt outDigest sym.Core.Str.Len i
         i <- i + 1
     phgFreezeMix outDigest 9009
     let recCnt = st.[stSlotIdx StateSlot.RecCnt]
     let recLim = phgFreezeClamp recCnt sym.Core.Rec.NameOff.Length
-    let recFlagsBase = symSlot SymRegion.RecFlagsBase
+    let recFlags = sym.Core.Rec.Flags
     phgFreezeMix outDigest recCnt
     i <- 0
     while i < recLim do
         invariant (0 <= i && i <= recLim)
         decreases (recLim - i)
-        phgFreezeMix outDigest sym.Core.Rec.NameOff.[i]
-        phgFreezeMix outDigest sym.Core.Rec.NameLen.[i]
-        phgFreezeMix outDigest sym.Core.Rec.FldStart.[i]
-        phgFreezeMix outDigest sym.Core.Rec.FldCnt.[i]
-        phgFreezeMix outDigest sym.Core.Rec.DeclNode.[i]
-        phgFreezeMix outDigest sym.Core.Rec.OwnerMod.[i]
-        if i < SYM_REC_FLAGS_CAP && recFlagsBase + i < sym.Raw.Length then
-            phgFreezeMix outDigest sym.Raw.[recFlagsBase + i]
+        phgFreezeMixAt outDigest sym.Core.Rec.NameOff i
+        phgFreezeMixAt outDigest sym.Core.Rec.NameLen i
+        phgFreezeMixAt outDigest sym.Core.Rec.FldStart i
+        phgFreezeMixAt outDigest sym.Core.Rec.FldCnt i
+        phgFreezeMixAt outDigest sym.Core.Rec.DeclNode i
+        phgFreezeMixAt outDigest sym.Core.Rec.OwnerMod i
+        phgFreezeMixAt outDigest recFlags i
         i <- i + 1
     phgFreezeMix outDigest 10010
     let duRowLim = phgFreezeClamp duCnt sym.Core.Du.NameOff.Length
@@ -689,12 +691,12 @@ let phgComputeFreezeDigest (ast: AstSoA) (ex: int array) (sym: SymStore) (st: in
     while i < duRowLim do
         invariant (0 <= i && i <= duRowLim)
         decreases (duRowLim - i)
-        phgFreezeMix outDigest sym.Core.Du.NameOff.[i]
-        phgFreezeMix outDigest sym.Core.Du.NameLen.[i]
-        phgFreezeMix outDigest sym.Core.Du.CaseStart.[i]
-        phgFreezeMix outDigest sym.Core.Du.CaseCnt.[i]
-        phgFreezeMix outDigest sym.Core.Du.DeclNode.[i]
-        phgFreezeMix outDigest sym.Core.Du.OwnerMod.[i]
+        phgFreezeMixAt outDigest sym.Core.Du.NameOff i
+        phgFreezeMixAt outDigest sym.Core.Du.NameLen i
+        phgFreezeMixAt outDigest sym.Core.Du.CaseStart i
+        phgFreezeMixAt outDigest sym.Core.Du.CaseCnt i
+        phgFreezeMixAt outDigest sym.Core.Du.DeclNode i
+        phgFreezeMixAt outDigest sym.Core.Du.OwnerMod i
         i <- i + 1
     let duCaseCnt = st.[stSlotIdx StateSlot.DuCaseCnt]
     let duCaseLim = phgFreezeClamp duCaseCnt sym.Core.DuCase.NameOff.Length
@@ -703,14 +705,14 @@ let phgComputeFreezeDigest (ast: AstSoA) (ex: int array) (sym: SymStore) (st: in
     while i < duCaseLim do
         invariant (0 <= i && i <= duCaseLim)
         decreases (duCaseLim - i)
-        phgFreezeMix outDigest sym.Core.DuCase.NameOff.[i]
-        phgFreezeMix outDigest sym.Core.DuCase.NameLen.[i]
-        phgFreezeMix outDigest sym.Core.DuCase.DuId.[i]
-        phgFreezeMix outDigest sym.Core.DuCase.Tag.[i]
-        phgFreezeMix outDigest sym.Core.DuCase.PayCnt.[i]
-        phgFreezeMix outDigest sym.Core.DuCase.P0.[i]
-        phgFreezeMix outDigest sym.Core.DuCase.P1.[i]
-        phgFreezeMix outDigest sym.Core.DuCase.P2.[i]
+        phgFreezeMixAt outDigest sym.Core.DuCase.NameOff i
+        phgFreezeMixAt outDigest sym.Core.DuCase.NameLen i
+        phgFreezeMixAt outDigest sym.Core.DuCase.DuId i
+        phgFreezeMixAt outDigest sym.Core.DuCase.Tag i
+        phgFreezeMixAt outDigest sym.Core.DuCase.PayCnt i
+        phgFreezeMixAt outDigest sym.Core.DuCase.P0 i
+        phgFreezeMixAt outDigest sym.Core.DuCase.P1 i
+        phgFreezeMixAt outDigest sym.Core.DuCase.P2 i
         i <- i + 1
     phgFreezeMix outDigest 11011
     let tupCnt = st.[stSlotIdx StateSlot.TupCnt]
@@ -720,25 +722,24 @@ let phgComputeFreezeDigest (ast: AstSoA) (ex: int array) (sym: SymStore) (st: in
     while i < tupLim do
         invariant (0 <= i && i <= tupLim)
         decreases (tupLim - i)
-        phgFreezeMix outDigest sym.Core.Tup.Arity.[i]
-        phgFreezeMix outDigest sym.Core.Tup.E0.[i]
-        phgFreezeMix outDigest sym.Core.Tup.E1.[i]
-        phgFreezeMix outDigest sym.Core.Tup.E2.[i]
-        phgFreezeMix outDigest sym.Core.Tup.E3.[i]
-        phgFreezeMix outDigest sym.Core.Tup.ExOff.[i]
-        phgFreezeMix outDigest sym.Core.Tup.Kind.[i]
+        phgFreezeMixAt outDigest sym.Core.Tup.Arity i
+        phgFreezeMixAt outDigest sym.Core.Tup.E0 i
+        phgFreezeMixAt outDigest sym.Core.Tup.E1 i
+        phgFreezeMixAt outDigest sym.Core.Tup.E2 i
+        phgFreezeMixAt outDigest sym.Core.Tup.E3 i
+        phgFreezeMixAt outDigest sym.Core.Tup.ExOff i
+        phgFreezeMixAt outDigest sym.Core.Tup.Kind i
         i <- i + 1
     phgFreezeMix outDigest 12012
     let optCnt = st.[stSlotIdx StateSlot.OptCnt]
-    let optLim = phgFreezeClamp optCnt SYM_OPT_CAP
-    let optBase = symSlot SymRegion.OptBase
+    let optArr = sym.Aux.Opt
+    let optLim = phgFreezeClamp optCnt optArr.Length
     phgFreezeMix outDigest optCnt
     i <- 0
     while i < optLim do
         invariant (0 <= i && i <= optLim)
         decreases (optLim - i)
-        if optBase + i < sym.Raw.Length then
-            phgFreezeMix outDigest sym.Raw.[optBase + i]
+        phgFreezeMix outDigest optArr.[i]
         i <- i + 1
     phgFreezeMix outDigest 13013
     let resCnt = st.[stSlotIdx StateSlot.ResCnt]
@@ -748,58 +749,60 @@ let phgComputeFreezeDigest (ast: AstSoA) (ex: int array) (sym: SymStore) (st: in
     while i < resLim do
         invariant (0 <= i && i <= resLim)
         decreases (resLim - i)
-        phgFreezeMix outDigest sym.Core.Res.OkTy.[i]
-        phgFreezeMix outDigest sym.Core.Res.ErrTy.[i]
+        phgFreezeMixAt outDigest sym.Core.Res.OkTy i
+        phgFreezeMixAt outDigest sym.Core.Res.ErrTy i
         i <- i + 1
     phgFreezeMix outDigest 14014
     let arrCntSlot = symSlot SymRegion.ArrCnt
     let rawArrCnt = if arrCntSlot < sym.Raw.Length then sym.Raw.[arrCntSlot] else 0
-    let arrLim = phgFreezeClamp rawArrCnt SYM_ARR_CAP
-    let arrBase = symSlot SymRegion.ArrBase
+    let arrArr = sym.Aux.Arr
+    let arrLim = phgFreezeClamp rawArrCnt arrArr.Length
     phgFreezeMix outDigest rawArrCnt
     i <- 0
     while i < arrLim do
         invariant (0 <= i && i <= arrLim)
         decreases (arrLim - i)
-        if arrBase + i < sym.Raw.Length then phgFreezeMix outDigest sym.Raw.[arrBase + i]
+        phgFreezeMix outDigest arrArr.[i]
         i <- i + 1
     let viewCntSlot = symSlot SymRegion.ViewCnt
     let rawViewCnt = if viewCntSlot < sym.Raw.Length then sym.Raw.[viewCntSlot] else 0
-    let viewLim = phgFreezeClamp rawViewCnt SYM_VIEW_CAP
-    let viewBase = symSlot SymRegion.ViewBase
+    let viewArr = sym.Aux.View
+    let viewLim = phgFreezeClamp rawViewCnt viewArr.Length
     phgFreezeMix outDigest rawViewCnt
     i <- 0
     while i < viewLim do
         invariant (0 <= i && i <= viewLim)
         decreases (viewLim - i)
-        if viewBase + i < sym.Raw.Length then phgFreezeMix outDigest sym.Raw.[viewBase + i]
+        phgFreezeMix outDigest viewArr.[i]
         i <- i + 1
     let roViewCntSlot = symSlot SymRegion.RoViewCnt
     let rawRoViewCnt = if roViewCntSlot < sym.Raw.Length then sym.Raw.[roViewCntSlot] else 0
-    let roViewLim = phgFreezeClamp rawRoViewCnt SYM_ROVIEW_CAP
-    let roViewBase = symSlot SymRegion.RoViewBase
+    let roViewArr = sym.Aux.RoView
+    let roViewLim = phgFreezeClamp rawRoViewCnt roViewArr.Length
     phgFreezeMix outDigest rawRoViewCnt
     i <- 0
     while i < roViewLim do
         invariant (0 <= i && i <= roViewLim)
         decreases (roViewLim - i)
-        if roViewBase + i < sym.Raw.Length then phgFreezeMix outDigest sym.Raw.[roViewBase + i]
+        phgFreezeMix outDigest roViewArr.[i]
         i <- i + 1
     let listCntSlot = symSlot SymRegion.ListCnt
     let rawListCnt = if listCntSlot < sym.Raw.Length then sym.Raw.[listCntSlot] else 0
-    let listLim = phgFreezeClamp rawListCnt SYM_LIST_CAP
-    let listBase = symSlot SymRegion.ListBase
+    let listArr = sym.Aux.List
+    let listLim = phgFreezeClamp rawListCnt listArr.Length
     phgFreezeMix outDigest rawListCnt
     i <- 0
     while i < listLim do
         invariant (0 <= i && i <= listLim)
         decreases (listLim - i)
-        if listBase + i < sym.Raw.Length then phgFreezeMix outDigest sym.Raw.[listBase + i]
+        phgFreezeMix outDigest listArr.[i]
         i <- i + 1
     phgFreezeMix outDigest 15015
     let dimCnt = st.[stSlotIdx StateSlot.DimCnt]
-    let dimLim = phgFreezeClamp dimCnt (SYM_DIM_CAP - 1)
-    let dimBase = symSlot SymRegion.DimBase
+    let dimArr = sym.Aux.Dim
+    let maxDims = if dimArr.Length >= SYM_DIM_STRIDE then (dimArr.Length / SYM_DIM_STRIDE) - 1 else 0
+    let dimLim0 = phgFreezeClamp dimCnt maxDims
+    let dimLim = if dimLim0 < 536870911 then dimLim0 else 536870911
     phgFreezeMix outDigest dimCnt
     i <- 1
     while i <= dimLim do
@@ -809,8 +812,8 @@ let phgComputeFreezeDigest (ast: AstSoA) (ex: int array) (sym: SymStore) (st: in
         while dj < SYM_DIM_STRIDE do
             invariant (0 <= dj && dj <= SYM_DIM_STRIDE)
             decreases (SYM_DIM_STRIDE - dj)
-            let idx = dimBase + i * SYM_DIM_STRIDE + dj
-            if idx < sym.Raw.Length then phgFreezeMix outDigest sym.Raw.[idx]
+            let idx = i * SYM_DIM_STRIDE + dj
+            if idx >= 0 && idx < dimArr.Length then phgFreezeMix outDigest dimArr.[idx]
             dj <- dj + 1
         i <- i + 1
     phgFreezeMix outDigest 16016
@@ -822,11 +825,11 @@ let phgComputeFreezeDigest (ast: AstSoA) (ex: int array) (sym: SymStore) (st: in
     while i < enumLim do
         invariant (0 <= i && i <= enumLim)
         decreases (enumLim - i)
-        phgFreezeMix outDigest sym.Ext.Enum.NameOff.[i]
-        phgFreezeMix outDigest sym.Ext.Enum.NameLen.[i]
-        phgFreezeMix outDigest sym.Ext.Enum.CaseStart.[i]
-        phgFreezeMix outDigest sym.Ext.Enum.CaseCnt.[i]
-        phgFreezeMix outDigest sym.Ext.Enum.MetaWord.[i]
+        phgFreezeMixAt outDigest sym.Ext.Enum.NameOff i
+        phgFreezeMixAt outDigest sym.Ext.Enum.NameLen i
+        phgFreezeMixAt outDigest sym.Ext.Enum.CaseStart i
+        phgFreezeMixAt outDigest sym.Ext.Enum.CaseCnt i
+        phgFreezeMixAt outDigest sym.Ext.Enum.MetaWord i
         i <- i + 1
     let ecCntSlot = symSlot SymRegion.EnumCaseCnt
     let rawEcCnt = if ecCntSlot < sym.Raw.Length then sym.Raw.[ecCntSlot] else 0
@@ -836,10 +839,10 @@ let phgComputeFreezeDigest (ast: AstSoA) (ex: int array) (sym: SymStore) (st: in
     while i < ecLim do
         invariant (0 <= i && i <= ecLim)
         decreases (ecLim - i)
-        phgFreezeMix outDigest sym.Ext.EnumCase.NameOff.[i]
-        phgFreezeMix outDigest sym.Ext.EnumCase.NameLen.[i]
-        phgFreezeMix outDigest sym.Ext.EnumCase.EnumId.[i]
-        phgFreezeMix outDigest sym.Ext.EnumCase.ConstVal.[i]
+        phgFreezeMixAt outDigest sym.Ext.EnumCase.NameOff i
+        phgFreezeMixAt outDigest sym.Ext.EnumCase.NameLen i
+        phgFreezeMixAt outDigest sym.Ext.EnumCase.EnumId i
+        phgFreezeMixAt outDigest sym.Ext.EnumCase.ConstVal i
         i <- i + 1
     phgFreezeMix outDigest 17017
     let mf0 = mlirFlagIdx MlirFlagSlot.UseEmptyI64Global
@@ -922,4 +925,4 @@ let phgFreezeDigestHex (digest: int array) : string =
     String.fromBytes buf 0 64
 
 // Compile-time layout sanity check (zero runtime MLIR ops).
-prove (FPHG4_HEADER_BYTES = 96 && CT_STRIDE = 6 && PN_STRIDE = 12 && THM_STRIDE = 8 && THM_CAP = 4096 && FREEZE_DIGEST_WORDS = 4)
+prove (FPHG4_HEADER_BYTES = 96 && CT_STRIDE = 6 && PN_STRIDE = 12 && THM_STRIDE = 8 && THM_PAGE_SIZE = 4096 && FREEZE_DIGEST_WORDS = 4)
