@@ -82,6 +82,7 @@ type FormPreMonoSoA =
 
 let formPreMonoIsDeclNBang (f: FormSoA) (declIdx: int) : int =
     let dc = f.Decl
+    let dp = f.DeclPart
     if f.Counts.Length < FC_COUNTS_LEN || declIdx < 0 || declIdx >= f.Counts.[FC_DECL] || declIdx >= dc.Shape.Length then 0
     else
         let mutable fl = 0
@@ -90,6 +91,16 @@ let formPreMonoIsDeclNBang (f: FormSoA) (declIdx: int) : int =
             fl <- fl ||| NGUARD_OWN_EQ
         if dc.Order.[declIdx].Val = FEQORD_BY_OWN_NONE || dc.Order.[declIdx].Val = FEQORD_BY_OWN_SOME then
             fl <- fl ||| NGUARD_OWN_ORD
+        let pStart = dc.PartStart.[declIdx].Idx
+        let pCnt = dc.PartCnt.[declIdx].Idx
+        if pStart >= 0 && pCnt > 0 && pStart + pCnt <= dp.Volatile.Length then
+            let mutable pi = 0
+            while pi < pCnt do
+                invariant (0 <= pi && pi <= pCnt)
+                decreases (pCnt - pi)
+                if dp.Volatile.[pStart + pi].Val = FSTATED_TRUE then
+                    fl <- fl ||| NGUARD_LATER_FORM
+                pi <- pi + 1
         fl
 
 let formPreMonoNodeGuardFlags (f: FormSoA) (r: int) : int =
@@ -105,15 +116,15 @@ let formPreMonoNodeGuardFlags (f: FormSoA) (r: int) : int =
         elif bnd = FBOUND_USED then
             fl <- fl ||| NGUARD_USED
         if con = FCON_TLATER || con = FCON_QLATER then
-            fl <- fl ||| NGUARD_LATER_FORM
             let li = cr.Num.[r].Idx - 1
             if li >= 0 && li < f.Counts.[FC_LATER_FORM] && li < lf.Kind.Length then
                 let lk = lf.Kind.[li].Val
                 if lk = FLATER_CONVERT then fl <- fl ||| NGUARD_CONVERT
                 elif lk = FLATER_KEYED then fl <- fl ||| NGUARD_KEYED
-                elif lk = FLATER_ERASED || lk = FLATER_PREDICATE then fl <- fl ||| NGUARD_ERASED_PRED
                 elif lk = FLATER_OLD then fl <- fl ||| NGUARD_OLD
-                elif lk = FLATER_ARRAY_OF || lk = FLATER_FOR_IN then fl <- fl ||| NGUARD_YIELD
+                elif lk = FLATER_BUILDER_USE then fl <- fl ||| NGUARD_YIELD
+                elif lk = FLATER_QUOTATION || lk >= FLATER_ATOMIC && lk <= FLATER_FRAME then
+                    fl <- fl ||| NGUARD_LATER_FORM
         elif con = FCON_TPRIM_AS then
             let op = cr.Num.[r].Idx - 1
             if op = 172 || op = 173 then fl <- fl ||| NGUARD_ROUNDING
@@ -232,6 +243,16 @@ let rec formPreMonoBoolCovMask (f: FormSoA) (patRow: int) (depth: int) : int =
                 else 0
             else 0
 
+/// Normalize a constructor `TypeId` (which may be a `TypeTbl` row index or canonical supplied/decl `DataId`)
+/// to its canonical closed sum `DataId` (`0=List`, `1=Option`, `2=Result`, `100+declIdx=DU`).
+let formPreMonoCanonSumType (f: FormSoA) (tid: int) : int =
+    if tid = 0 || tid = 1 || tid = 2 || tid >= 100 then tid
+    else
+        let tt = f.TypeTbl
+        if f.Counts.Length >= FC_COUNTS_LEN && tid >= 0 && tid < f.Counts.[FC_TYPE] && tid < tt.Kind.Length && tt.Kind.[tid].Val = FTY_DATA then
+            tt.DataId.[tid].Idx
+        else tid
+
 /// Find the closed sum type ID (and total case count) from a pattern tree (peeking through `QOr`/`QAs`).
 let rec formPreMonoFindSumType (f: FormSoA) (patRow: int) (depth: int) : int =
     require (depth >= 0)
@@ -247,7 +268,7 @@ let rec formPreMonoFindSumType (f: FormSoA) (patRow: int) (depth: int) : int =
         if pc = FCON_QCON then
             let cti = cr.Num.[patRow].Idx - 1
             if cti >= 0 && cti < ctorLim && cti < ct.Kind.Length && ct.Kind.[cti].Val = FCTOR_CASE then
-                ct.TypeId.[cti].Idx
+                formPreMonoCanonSumType f ct.TypeId.[cti].Idx
             else -1
         elif pc = FCON_QAS then
             let fs = cr.First.[patRow].Idx
@@ -287,7 +308,7 @@ let rec formPreMonoMarkSumPat (f: FormSoA) (patRow: int) (sumTypeId: int) (covMa
         elif pc = FCON_QCON then
             let cti = cr.Num.[patRow].Idx - 1
             if cti >= 0 && cti < ctorLim && cti < ct.Kind.Length &&
-               ct.Kind.[cti].Val = FCTOR_CASE && ct.TypeId.[cti].Idx = sumTypeId then
+               ct.Kind.[cti].Val = FCTOR_CASE && formPreMonoCanonSumType f ct.TypeId.[cti].Idx = sumTypeId then
                 let cidx = ct.CaseIdx.[cti].Idx
                 if cidx >= 0 && cidx < caseTot then
                     let pf = cr.First.[patRow].Idx

@@ -1009,52 +1009,102 @@ let liveCertLedgerReset (l: LiveCertLedger) : unit =
         fi <- fi + 1
 
 /// Reusable per-compilation-unit witness-auditor scratch (eliminates non-GC per-proof slab leaks in ProofWitnessChecker).
+/// All step & resolution tables grow on demand (`rule.saturation.unbounded@0239`).
 type PkAuditScratch =
     { mutable Buf: CertBufSoA
       Ledger: LiveCertLedger
-      StOp: int array
-      StA: int array
-      StB: int array
-      StM1: int array
-      StM2: int array
+      mutable StOp: int array
+      mutable StA: int array
+      mutable StB: int array
+      mutable StM1: int array
+      mutable StM2: int array
       CurRows: int array
       CurRhs: int array
       CurSid: int array
       NxtRows: int array
       NxtRhs: int array
       NxtSid: int array
-      DRows: int array
-      DRhs: int array
+      mutable DRows: int array
+      mutable DRhs: int array
       Elim: int array
       StateBox: int array
       PremOut: int array
-      ClOff: int array
-      ClLen: int array
-      ResArena: int array }
+      mutable ClOff: int array
+      mutable ClLen: int array
+      mutable ResArena: int array }
 
 let pkAuditScratchCreate () : PkAuditScratch =
-    let cpCap = 2048
+    let initCp = 256
     { Buf = certBufCreate 8 4096 4096 1024
       Ledger = liveCertLedgerCreate 16 16
-      StOp = Array.zeroCreate cpCap
-      StA = Array.zeroCreate cpCap
-      StB = Array.zeroCreate cpCap
-      StM1 = Array.zeroCreate cpCap
-      StM2 = Array.zeroCreate cpCap
+      StOp = Array.zeroCreate initCp
+      StA = Array.zeroCreate initCp
+      StB = Array.zeroCreate initCp
+      StM1 = Array.zeroCreate initCp
+      StM2 = Array.zeroCreate initCp
       CurRows = Array.zeroCreate 512
       CurRhs = Array.zeroCreate 64
       CurSid = Array.zeroCreate 64
       NxtRows = Array.zeroCreate 512
       NxtRhs = Array.zeroCreate 64
       NxtSid = Array.zeroCreate 64
-      DRows = Array.zeroCreate (cpCap * 8)
-      DRhs = Array.zeroCreate cpCap
+      DRows = Array.zeroCreate (initCp * 8)
+      DRhs = Array.zeroCreate initCp
       Elim = Array.zeroCreate 8
       StateBox = Array.zeroCreate 3
       PremOut = Array.zeroCreate 3
       ClOff = Array.zeroCreate 256
       ClLen = Array.zeroCreate 256
-      ResArena = Array.zeroCreate 4096 }
+      ResArena = Array.zeroCreate 1024 }
+
+let pkAuditGrowInt (src: int array) (keep: int) (newCap: int) : int array =
+    require (newCap >= 1)
+    ensure fun r -> r.Length = newCap
+    let dst : int array = Array.zeroCreate newCap
+    let k = if keep <= 0 then 0 elif keep <= src.Length && keep <= newCap then keep elif src.Length <= newCap then src.Length else newCap
+    if k > 0 then Array.blit src 0 dst 0 k
+    dst
+
+let pkAuditScratchEnsureCp (sc: PkAuditScratch) (liveSteps: int) (needSteps: int) : bool =
+    if needSteps < 0 || needSteps > CERT_SAFE_INT_LIMIT / 8 then false
+    elif needSteps <= sc.StOp.Length && needSteps <= sc.StA.Length && needSteps <= sc.StB.Length &&
+         needSteps <= sc.StM1.Length && needSteps <= sc.StM2.Length && needSteps <= sc.DRhs.Length &&
+         needSteps * 8 <= sc.DRows.Length then true
+    else
+        let cur = sc.StOp.Length
+        let dbl = if cur <= CERT_SAFE_INT_LIMIT / 16 then cur * 2 else needSteps
+        let nc = if dbl >= needSteps then dbl else needSteps
+        if nc <= 0 || nc > CERT_SAFE_INT_LIMIT / 8 then false
+        else
+            let keep = if liveSteps < 0 then 0 else liveSteps
+            sc.StOp <- pkAuditGrowInt sc.StOp keep nc
+            sc.StA <- pkAuditGrowInt sc.StA keep nc
+            sc.StB <- pkAuditGrowInt sc.StB keep nc
+            sc.StM1 <- pkAuditGrowInt sc.StM1 keep nc
+            sc.StM2 <- pkAuditGrowInt sc.StM2 keep nc
+            sc.DRhs <- pkAuditGrowInt sc.DRhs keep nc
+            sc.DRows <- pkAuditGrowInt sc.DRows (keep * 8) (nc * 8)
+            true
+
+let pkAuditScratchEnsureRes (sc: PkAuditScratch) (liveCl: int) (needCl: int) (liveLits: int) (needLits: int) : bool =
+    if needCl < 0 || needLits < 0 || needCl > CERT_SAFE_INT_LIMIT || needLits > CERT_SAFE_INT_LIMIT then false
+    else
+        if needCl > sc.ClOff.Length || needCl > sc.ClLen.Length then
+            let curC = sc.ClOff.Length
+            let dblC = if curC <= CERT_SAFE_INT_LIMIT / 2 then curC * 2 else needCl
+            let ncC = if dblC >= needCl then dblC else needCl
+            let keepC = if liveCl < 0 then 0 else liveCl
+            if ncC >= 1 then
+                sc.ClOff <- pkAuditGrowInt sc.ClOff keepC ncC
+                sc.ClLen <- pkAuditGrowInt sc.ClLen keepC ncC
+        if needLits > sc.ResArena.Length then
+            let curL = sc.ResArena.Length
+            let dblL = if curL <= CERT_SAFE_INT_LIMIT / 2 then curL * 2 else needLits
+            let ncL = if dblL >= needLits then dblL else needLits
+            let keepL = if liveLits < 0 then 0 else liveLits
+            if ncL >= 1 then
+                sc.ResArena <- pkAuditGrowInt sc.ResArena keepL ncL
+        needCl <= sc.ClOff.Length && needCl <= sc.ClLen.Length && needLits <= sc.ResArena.Length
 
 let pkAuditScratchEnsureBuf (sc: PkAuditScratch) (minC: int) (min32: int) (min64: int) (minB: int) : CertBufSoA =
     certBufReset sc.Buf
