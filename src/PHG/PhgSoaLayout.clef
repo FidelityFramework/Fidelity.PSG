@@ -1452,7 +1452,8 @@ type PhgEffectProjection =
       mutable Summary: PhgFunctionEffects
       mutable GlobalRoots: int array
       mutable GlobalCount: int
-      mutable Closed: bool }
+      mutable Closed: bool
+      mutable ObsPure: bool array }
 
 /// @spec-rule: rule.struct-of-arrays.columnar-record@0154, rule.view.disjoint.supplied@0154
 type SymLiveBodies : struct(alignment = CacheLine) =
@@ -2386,7 +2387,7 @@ let symStoreCreate (cap: int) : SymStore =
       SigElems = symSigElemStoreCreate ()
       Journal = phgNewJournal ()
       Matches = { Current = phgMatchFlow 0 0 }
-      Writes = { Current = phgParamEffectsCreate (); Summary = phgFunctionEffects 0; GlobalRoots = Array.zeroCreate 0; GlobalCount = -1; Closed = false }
+      Writes = { Current = phgParamEffectsCreate (); Summary = phgFunctionEffects 0; GlobalRoots = Array.zeroCreate 0; GlobalCount = -1; Closed = false; ObsPure = Array.zeroCreate 0 }
       PurityRequests = { Count = Array.zeroCreate 1; Block = Array.create 1 { Words = Array.zeroCreate 64 } }
       InvariantReach = symIntMapCreate 64
       Core =

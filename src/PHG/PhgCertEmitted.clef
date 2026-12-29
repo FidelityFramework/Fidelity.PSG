@@ -995,14 +995,14 @@ let literal LCL_LAST_FAM = 4
 let literal LCL_LAST_SITE = 5
 let literal LCL_LAST_LEN = 8
 
-let liveCertLedgerCreate (obsCap: int) (ctCap: int) : LiveCertLedger =
+let liveCertLedgerCreateSized (obsCap: int) (ctCap: int) (certCap: int) : LiveCertLedger =
     let oCap = if obsCap >= 16 then obsCap else 16
     let cCap = if ctCap >= 16 then ctCap else 16
-    let initCerts = if oCap >= 4096 then 4096 else 256
-    let initI32 = if oCap >= 4096 then 16384 else 4096
-    let initI64 = if oCap >= 4096 then 16384 else 4096
-    let initBytes = if oCap >= 4096 then 4096 else 1024
-    let initPrems = if oCap >= 4096 then 8192 else 2048
+    let initCerts = if certCap >= 256 then certCap elif oCap >= 4096 then 4096 else 256
+    let initI32 = if initCerts >= 4096 && initCerts * 4 >= 4096 then initCerts * 4 else 4096
+    let initI64 = if initCerts >= 4096 && initCerts * 4 >= 4096 then initCerts * 4 else 4096
+    let initBytes = if initCerts >= 4096 then initCerts else 1024
+    let initPrems = if initCerts >= 4096 && initCerts * 2 >= 2048 then initCerts * 2 else 2048
     { Enabled = Array.zeroCreate 1
       Buf = certBufCreate initCerts initI32 initI64 initBytes
       ObsCertIdx = Array.create oCap (nodeIndex (-1))
@@ -1025,6 +1025,10 @@ let liveCertLedgerCreate (obsCap: int) (ctCap: int) : LiveCertLedger =
       LastState = Array.create LCL_LAST_LEN (-1)
       FamCounts = Array.zeroCreate (CFAM_MAX + 2)
       BindPremOut = Array.zeroCreate 3 }
+
+let liveCertLedgerCreate (obsCap: int) (ctCap: int) : LiveCertLedger =
+    let initCerts = if obsCap >= 4096 then 4096 else 256
+    liveCertLedgerCreateSized obsCap ctCap initCerts
 
 let liveCertIsEnabled (l: LiveCertLedger) : bool =
     l.Enabled.Length >= 1 && l.Enabled.[0] <> 0

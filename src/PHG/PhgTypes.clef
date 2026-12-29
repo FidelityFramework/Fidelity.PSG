@@ -1035,6 +1035,7 @@ type FnFlag =
     | Private = 140737488355328
     | Internal = 281474976710656
     | TypeMember = 562949953421312
+    | ObsPure = 1125899906842624
     | StaticMember = 1125899906842624
     | PropMember = 2251799813685248
     | OptionalExt = 4503599627370496
