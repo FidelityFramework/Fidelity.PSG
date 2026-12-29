@@ -2219,7 +2219,8 @@ let formInternRealBigFast (f: FormSoA) (ih: FormInternHash) (sign: int) (digits:
                     let pOff = f.Counts.[FC_REAL_DEC_BYTE]
                     if f.Counts.[FC_FROZEN] <> 0 || c < 0 || pOff < 0 ||
                        not (formEnsureConstCap f (c + 1)) || not (formEnsureRealDecCap f (pOff + cLen)) ||
-                       c >= f.ConstTbl.Kind.Length || pOff + cLen > f.RealDecDigits.Length then
+                       c >= f.ConstTbl.Kind.Length || pOff + cLen > f.RealDecDigits.Length ||
+                       cOff0 < 0 || cOff0 + cLen > digits.Length then
                         f.Counts.[FC_OVERFLOW] <- 1
                         0
                     else
