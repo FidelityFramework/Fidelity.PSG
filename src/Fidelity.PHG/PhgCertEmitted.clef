@@ -2757,7 +2757,10 @@ let certCheckStarHubBridge (cb: CertBufSoA) (curIdx: int) (op: int) (i32Off: int
         let premCert = cb.I32Pool.[i32Off + 2].Idx
         let premOk =
             if premCert < 0 then true
-            else premCert < curIdx && premCert < cb.CertVerdict.Length && cb.CertVerdict.[premCert].Val = CERT_VERDICT_ACCEPTED
+            elif premCert < curIdx && premCert < cb.CertVerdict.Length && premCert < cb.CertFamily.Length && cb.CertVerdict.[premCert].Val = CERT_VERDICT_ACCEPTED then
+                let pFam = cb.CertFamily.[premCert].Val
+                pFam = srcFam || (certIsLinearFam srcFam && certIsLinearFam pFam)
+            else false
         if not premOk || not (certBridgeTopologyValid op srcFam dstFam) then false
         elif op = BEV_LIN_TO_EG_EQ || op = BEV_EG_TO_LIN_EQ || op = BEV_LIN_TO_EG_DIFF || op = BEV_EG_TO_LIN_APART then
             if i64Len < 4 then false
