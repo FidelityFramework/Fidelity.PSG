@@ -4780,3 +4780,321 @@ let formDumpToBuffer (f: FormSoA) (src: int array) (outBuf: int array) : int =
     else
         let written = pos.[0]
         if written < 0 then 0 elif written <= outBuf.Length then written else -1
+
+// =========================================================================
+// Gate 5: 256-Bit Cryptographic Wire Digests, `SameObligation` +
+// `LinearRules.norm` Canonical Cache Keys, & Exact Decimal `Form` Wire Codec
+// (PHG001-PHG003 pure Clef)
+// =========================================================================
+
+let phgDigest256Init (outDigest: int array) (off: int) : unit =
+    require (off >= 0 && off + FREEZE_DIGEST_WORDS <= outDigest.Length)
+    // Standard 256-bit domain IV (first 4 64-bit SHA-512 fractional-sqrt constants)
+    outDigest.[off + 0] <- 7640891576956012808
+    outDigest.[off + 1] <- -4942790177534073029
+    outDigest.[off + 2] <- 4354685564936845355
+    outDigest.[off + 3] <- -6534734903238641935
+
+let phgDigest256Eq (a: int array) (aOff: int) (b: int array) (bOff: int) : bool =
+    if aOff < 0 || bOff < 0 || aOff + FREEZE_DIGEST_WORDS > a.Length || bOff + FREEZE_DIGEST_WORDS > b.Length then false
+    else
+        a.[aOff + 0] = b.[bOff + 0] &&
+        a.[aOff + 1] = b.[bOff + 1] &&
+        a.[aOff + 2] = b.[bOff + 2] &&
+        a.[aOff + 3] = b.[bOff + 3]
+
+/// Compute a deterministic 256-bit cryptographic digest (4 x 64-bit words) over `words.[start .. start + len - 1]`.
+/// @spec-rule: rule.saturation.identity@0239, rule.saturation.revision@0239
+let phgDigest256Words (words: int array) (start: int) (len: int) (outDigest: int array) : unit =
+    require (outDigest.Length >= FREEZE_DIGEST_WORDS)
+    phgDigest256Init outDigest 0
+    let s = if start < 0 then 0 else start
+    let rem = if s < words.Length then words.Length - s else 0
+    let l0 = if len <= 0 || rem <= 0 then 0 elif len <= rem then len else rem
+    phgFreezeMix outDigest 0x3635324447485046 // "FPHGD256"
+    phgFreezeMix outDigest l0
+    let mutable i = 0
+    while i < l0 do
+        invariant (0 <= i && i <= l0)
+        decreases (l0 - i)
+        phgFreezeMix outDigest words.[s + i]
+        i <- i + 1
+    phgFreezeFinalize outDigest
+
+let phgGcdPositive (a0: int) (b0: int) : int =
+    ensure fun r -> r >= 0
+    let mutable a = if a0 < 0 then (if a0 = -9223372036854775808 then 0 else 0 - a0) else a0
+    let mutable b = if b0 < 0 then (if b0 = -9223372036854775808 then 0 else 0 - b0) else b0
+    let mutable steps = 0
+    while b > 0 && steps < 128 do
+        invariant (0 <= steps && steps <= 128 && a >= 0 && b >= 0)
+        decreases (128 - steps)
+        let t = a % b
+        a <- b
+        b <- t
+        steps <- steps + 1
+    a
+
+/// Canonical `LinearRules.norm` 256-bit digest for a linear inequality `sum_i (coeffs[i] * varIds[i]) <= rhs`:
+///   - Drops zero-coefficient terms
+///   - Merges duplicate variable IDs
+///   - Sorts terms canonically by ascending `varId` (commutative: `a + b <= c` == `b + a <= c`)
+///   - Reduces `(coeffs, rhs)` by positive `gcd` (scale-invariant: `2*x <= 4` == `x <= 2`, sign preserved!)
+/// @spec-rule: rule.saturation.identity@0239, rule.saturation.equivalence@0239
+let phgLinearNormDigest (varIds: int array) (coeffs: int array) (cnt: int) (rhs: int) (outDigest: int array) : unit =
+    require (outDigest.Length >= FREEZE_DIGEST_WORDS)
+    phgDigest256Init outDigest 0
+    let lim0 = if cnt <= 0 then 0 elif cnt <= varIds.Length && cnt <= coeffs.Length then cnt elif varIds.Length <= coeffs.Length then varIds.Length else coeffs.Length
+    let kCap = if lim0 > 0 then lim0 else 1
+    let kVars : int array = Array.zeroCreate kCap
+    let kCoeffs : int array = Array.zeroCreate kCap
+    let mutable n = 0
+    let mutable i = 0
+    while i < lim0 do
+        invariant (0 <= i && i <= lim0 && 0 <= n && n <= i && lim0 <= kVars.Length && lim0 <= kCoeffs.Length)
+        decreases (lim0 - i)
+        let v = varIds.[i]
+        let c = coeffs.[i]
+        if c <> 0 then
+            let mutable j = 0
+            let mutable merged = false
+            while j < n && j < kVars.Length && j < kCoeffs.Length && not merged do
+                invariant (0 <= j && j <= n)
+                decreases (n - j)
+                if kVars.[j] = v then
+                    kCoeffs.[j] <- kCoeffs.[j] + c
+                    merged <- true
+                j <- j + 1
+            if not merged && n < kVars.Length && n < kCoeffs.Length then
+                kVars.[n] <- v
+                kCoeffs.[n] <- c
+                n <- n + 1
+        i <- i + 1
+    // Filter cancelled terms & insertion-sort by ascending `varId`
+    let sCap = if n > 0 then n else 1
+    let sVars : int array = Array.zeroCreate sCap
+    let sCoeffs : int array = Array.zeroCreate sCap
+    let mutable m = 0
+    i <- 0
+    while i < n do
+        invariant (0 <= i && i <= n && 0 <= m && m <= i && n <= sVars.Length && n <= sCoeffs.Length)
+        decreases (n - i)
+        if kCoeffs.[i] <> 0 then
+            let v = kVars.[i]
+            let c = kCoeffs.[i]
+            let mutable p = m
+            while p > 0 && p < sVars.Length && p < sCoeffs.Length && sVars.[p - 1] > v do
+                invariant (0 <= p && p <= m && m < sVars.Length && m < sCoeffs.Length)
+                decreases p
+                sVars.[p] <- sVars.[p - 1]
+                sCoeffs.[p] <- sCoeffs.[p - 1]
+                p <- p - 1
+            if p >= 0 && p < sVars.Length && p < sCoeffs.Length then
+                sVars.[p] <- v
+                sCoeffs.[p] <- c
+            m <- m + 1
+        i <- i + 1
+    let mutable g = if rhs <> 0 then phgGcdPositive rhs 0 else 0
+    i <- 0
+    while i < m && i < sCoeffs.Length do
+        invariant (0 <= i && i <= m && g >= 0)
+        decreases (m - i)
+        g <- phgGcdPositive g sCoeffs.[i]
+        i <- i + 1
+    let d = if g > 1 then g else 1
+    phgFreezeMix outDigest 0x4D524F4E4E494C // "LINNORM"
+    phgFreezeMix outDigest m
+    i <- 0
+    while i < m && i < sVars.Length && i < sCoeffs.Length do
+        invariant (0 <= i && i <= m)
+        decreases (m - i)
+        phgFreezeMix outDigest sVars.[i]
+        phgFreezeMix outDigest (sCoeffs.[i] / d)
+        i <- i + 1
+    phgFreezeMix outDigest (rhs / d)
+    phgFreezeFinalize outDigest
+
+/// Canonical 256-bit `SameObligation` cache key combining:
+///   - `UnitDigest0..3` (4 x 64-bit)
+///   - Obligation/clause `kind` + `goalHash`
+///   - Order-independent sorted/deduplicated `premHashes.[premOff .. premOff + premLen - 1]`
+///   - Canonical `LinearRules.norm` 256-bit digest (`linNormD.[0..3]`)
+/// Treating any 64-bit hash strictly as an untrusted lookup index verified against all 4 x 64-bit words!
+/// @spec-rule: rule.saturation.identity@0239, rule.saturation.equivalence@0239
+let phgSameObligationKey256 (unitD: int array) (kind: int) (premHashes: int array) (premOff: int) (premLen: int)
+                            (linNormD: int array) (goalHash: int) (outDigest: int array) : unit =
+    require (unitD.Length >= FREEZE_DIGEST_WORDS && linNormD.Length >= FREEZE_DIGEST_WORDS && outDigest.Length >= FREEZE_DIGEST_WORDS)
+    phgDigest256Init outDigest 0
+    phgFreezeMix outDigest 0x4C424F454D4153 // "SAMEOBL"
+    phgFreezeMix outDigest unitD.[0]
+    phgFreezeMix outDigest unitD.[1]
+    phgFreezeMix outDigest unitD.[2]
+    phgFreezeMix outDigest unitD.[3]
+    phgFreezeMix outDigest kind
+    phgFreezeMix outDigest goalHash
+    let pOff = if premOff < 0 then 0 else premOff
+    let pRem = if pOff < premHashes.Length then premHashes.Length - pOff else 0
+    let pLen = if premLen <= 0 || pRem <= 0 then 0 elif premLen <= pRem then premLen else pRem
+    let sCap = if pLen > 0 then pLen else 1
+    let sorted : int array = Array.zeroCreate sCap
+    let mutable m = 0
+    let mutable i = 0
+    while i < pLen do
+        invariant (0 <= i && i <= pLen && 0 <= m && m <= i && pLen <= sorted.Length)
+        decreases (pLen - i)
+        if pOff + i >= 0 && pOff + i < premHashes.Length then
+            let h = premHashes.[pOff + i]
+            let mutable dup = false
+            let mutable j = 0
+            while j < m && j < sorted.Length && not dup do
+                invariant (0 <= j && j <= m)
+                decreases (m - j)
+                if sorted.[j] = h then dup <- true
+                j <- j + 1
+            if not dup then
+                let mutable p = m
+                while p > 0 && p < sorted.Length && sorted.[p - 1] > h do
+                    invariant (0 <= p && p <= m && m < sorted.Length)
+                    decreases p
+                    sorted.[p] <- sorted.[p - 1]
+                    p <- p - 1
+                if p >= 0 && p < sorted.Length then
+                    sorted.[p] <- h
+                m <- m + 1
+        i <- i + 1
+    phgFreezeMix outDigest m
+    i <- 0
+    while i < m && i < sorted.Length do
+        invariant (0 <= i && i <= m)
+        decreases (m - i)
+        phgFreezeMix outDigest sorted.[i]
+        i <- i + 1
+    phgFreezeMix outDigest linNormD.[0]
+    phgFreezeMix outDigest linNormD.[1]
+    phgFreezeMix outDigest linNormD.[2]
+    phgFreezeMix outDigest linNormD.[3]
+    phgFreezeFinalize outDigest
+
+let phgWireByteWords (n: int) : int =
+    ensure fun r -> r >= 0
+    if n <= 0 then 0
+    else
+        let w = (n + 7) / 8
+        if w >= 0 then w else 0
+
+/// Required 64-bit word count to serialize all `FormSoA` constants (including exact decimal `RealDecDigits` + `(signedMantissa, exp10)`).
+let phgWireFormConstWords (f: FormSoA) : int =
+    require (f.Counts.Length = FC_COUNTS_LEN)
+    ensure fun r -> r >= 2
+    let coCnt = formClampLim f.Counts.[FC_CONST] f.ConstTbl.Kind.Length
+    let rdCnt = formClampLim f.Counts.[FC_REAL_DEC_BYTE] f.RealDecDigits.Length
+    let rdWords = phgWireByteWords rdCnt
+    let total = 2 + coCnt * 6 + rdWords
+    if total >= 2 then total else 2
+
+/// Write `FormSoA` exact constant table + `RealDecDigits` pool into `dst.[off ..]`. Returns new offset or `-1` on bounds error.
+let phgWireWriteFormConsts (f: FormSoA) (dst: int array) (off: int) : int =
+    require (f.Counts.Length = FC_COUNTS_LEN)
+    let co = f.ConstTbl
+    let coCnt = formClampLim f.Counts.[FC_CONST] co.Kind.Length
+    let rdCnt = formClampLim f.Counts.[FC_REAL_DEC_BYTE] f.RealDecDigits.Length
+    let rdWords = phgWireByteWords rdCnt
+    let need = 2 + coCnt * 6 + rdWords
+    if off < 0 || off + need > dst.Length then -1
+    else
+        dst.[off] <- coCnt
+        dst.[off + 1] <- rdCnt
+        let mutable i = 0
+        while i < coCnt do
+            invariant (0 <= i && i <= coCnt)
+            decreases (coCnt - i)
+            let w = off + 2 + i * 6
+            if w >= 0 && w + 5 < dst.Length then
+                dst.[w + 0] <- co.Kind.[i].Val
+                dst.[w + 1] <- co.Val0.[i]
+                dst.[w + 2] <- co.Val1.[i]
+                dst.[w + 3] <- co.Ty.[i].Idx
+                dst.[w + 4] <- co.BigOff.[i]
+                dst.[w + 5] <- co.BigLen.[i]
+            i <- i + 1
+        let rdBase = off + 2 + coCnt * 6
+        let mutable wi = 0
+        while wi < rdWords do
+            invariant (0 <= wi && wi <= rdWords)
+            decreases (rdWords - wi)
+            let mutable acc = 0
+            let mutable bi = 0
+            while bi < 8 do
+                invariant (0 <= bi && bi <= 8)
+                decreases (8 - bi)
+                let idx = wi * 8 + bi
+                if idx >= 0 && idx < rdCnt && idx < f.RealDecDigits.Length then
+                    acc <- acc ||| ((f.RealDecDigits.[idx].Val &&& 255) <<< (bi * 8))
+                bi <- bi + 1
+            if rdBase + wi >= 0 && rdBase + wi < dst.Length then
+                dst.[rdBase + wi] <- acc
+            wi <- wi + 1
+        off + need
+
+/// Read & validate `FormSoA` exact constant table + `RealDecDigits` pool (demand-grown, zero fixed caps!).
+/// Returns next offset on success, or `-1` on any structural/digit/bounds violation (fail-closed!).
+let phgWireReadFormConsts (src: int array) (off: int) (endLim: int) (dst: FormSoA) : int =
+    require (dst.Counts.Length = FC_COUNTS_LEN)
+    if off < 0 || endLim < off || endLim > src.Length || off + 2 > endLim then -1
+    else
+        let coCnt = src.[off]
+        let rdCnt = src.[off + 1]
+        if coCnt < 0 || rdCnt < 0 || coCnt > 10000000 || rdCnt > 100000000 then -1
+        else
+            let rdWords = phgWireByteWords rdCnt
+            let need = 2 + coCnt * 6 + rdWords
+            if off + need > endLim then -1
+            else
+                let _ = if coCnt > 0 then formEnsureConstCap dst coCnt else true
+                let _ = if rdCnt > 0 then formEnsureRealDecCap dst rdCnt else true
+                let co = dst.ConstTbl
+                if coCnt > co.Kind.Length || rdCnt > dst.RealDecDigits.Length then -1
+                else
+                    // Decode `RealDecDigits` first and validate every decimal digit is in `0..9`
+                    let mutable ok = true
+                    let rdBase = off + 2 + coCnt * 6
+                    let mutable bi = 0
+                    while bi < rdCnt && ok do
+                        invariant (0 <= bi && bi <= rdCnt)
+                        decreases (rdCnt - bi)
+                        let wIdx = rdBase + (bi / 8)
+                        if wIdx < 0 || wIdx >= src.Length then ok <- false
+                        else
+                            let wv = src.[wIdx]
+                            let d = (wv >>> ((bi % 8) * 8)) &&& 255
+                            if d < 0 || d > 9 then ok <- false
+                            else dst.RealDecDigits.[bi] <- byteTag d
+                        bi <- bi + 1
+                    let mutable i = 0
+                    while i < coCnt && ok do
+                        invariant (0 <= i && i <= coCnt)
+                        decreases (coCnt - i)
+                        let w = off + 2 + i * 6
+                        if w < 0 || w + 5 >= src.Length then ok <- false
+                        else
+                            let ck = src.[w + 0]
+                            let v0 = src.[w + 1]
+                            let v1 = src.[w + 2]
+                            let ty = src.[w + 3]
+                            let bOff = src.[w + 4]
+                            let bLen = src.[w + 5]
+                            if ck < 0 || ck > 255 then ok <- false
+                            elif ck = FCONST_REAL && formIsRealBigVal0 v0 && (bOff < 0 || bLen < 1 || bOff + bLen > rdCnt) then ok <- false
+                            else
+                                co.Kind.[i] <- byteTag ck
+                                co.Val0.[i] <- v0
+                                co.Val1.[i] <- v1
+                                co.Ty.[i] <- nodeIndex ty
+                                co.BigOff.[i] <- bOff
+                                co.BigLen.[i] <- bLen
+                        i <- i + 1
+                    if not ok then -1
+                    else
+                        dst.Counts.[FC_CONST] <- coCnt
+                        dst.Counts.[FC_REAL_DEC_BYTE] <- rdCnt
+                        off + need

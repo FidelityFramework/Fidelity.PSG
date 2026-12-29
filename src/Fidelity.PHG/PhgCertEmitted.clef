@@ -3671,6 +3671,468 @@ let emittedVerifyFull (em: EmittedSoA) (f: FormSoA) (cb: CertBufSoA) (errRowOut:
     if c1 <> EMIT_VER_OK then c1
     else emittedVerifyBoundCertBindings em cb errRowOut
 
+// =========================================================================
+// Gate 5: Versioned, Unbounded, 256-Bit Checksummed Certificate & Form Wire Codec
+// (PHG001-PHG003 pure Clef, zero fixed caps)
+//
+// Shared by:
+//   - Standalone wire round-trip & tamper tests (`G5-1`)
+//   - `.fnproof` disk cache serialization & trusted replay (`G5-2`, `G5-6`)
+//   - Parent-checked multi-core sharding (`G5-3`)
+// =========================================================================
+
+let literal WIRE_CERT_MAGIC = 0x3152454346454C43    // "CLEFCER1"
+let literal WIRE_CERT_VER = 1
+let literal WIRE_CERT_HDR_WORDS = 7
+let literal WIRE_CERT_ROW_WORDS = 16
+
+let literal WIRE_BUNDLE_MAGIC = 0x3152495746454C43  // "CLEFWIR1"
+let literal WIRE_BUNDLE_VER = 1
+let literal WIRE_BUNDLE_HDR_WORDS = 8
+
+/// Required 64-bit word count for `phgCertWireWrite` (header + cert rows + i32/i64/byte/sitePrem pools + 4-word 256-bit digest).
+let phgCertWireRequiredWords (cb: CertBufSoA) (sitePremCnt: int) : int =
+    ensure fun r -> r >= WIRE_CERT_HDR_WORDS + FREEZE_DIGEST_WORDS
+    let cCnt = formClampLim cb.Hdr.[CH_CERT_CNT] cb.CertFamily.Length
+    let i32Cnt = formClampLim cb.Hdr.[CH_I32_TOP] cb.I32Pool.Length
+    let i64Cnt = formClampLim cb.Hdr.[CH_I64_TOP] cb.I64Pool.Length
+    let bCnt = formClampLim cb.Hdr.[CH_BYTE_TOP] cb.BytePool.Length
+    let bWords = phgWireByteWords bCnt
+    let spCnt = if sitePremCnt <= 0 then 0 else sitePremCnt
+    let total = WIRE_CERT_HDR_WORDS + cCnt * WIRE_CERT_ROW_WORDS + i32Cnt + i64Cnt + bWords + spCnt + FREEZE_DIGEST_WORDS
+    if total >= WIRE_CERT_HDR_WORDS + FREEZE_DIGEST_WORDS then total else WIRE_CERT_HDR_WORDS + FREEZE_DIGEST_WORDS
+
+/// Serialize `CertBufSoA` + `SitePremPool.[0..sitePremCnt-1]` into `dst.[off ..]` with a trailing 256-bit digest.
+/// Note: `CertVerdict` is intentionally NEVER serialized — receivers MUST re-verify from scratch via `certCheckOneWithScratch` / `certVerifyBoundOne`!
+/// Returns next offset after the 4-word digest, or `-1` on bounds/overflow error.
+let phgCertWireWrite (cb: CertBufSoA) (sitePrems: int array) (sitePremCnt: int) (dst: int array) (off: int) : int =
+    if cb.Hdr.[CH_OVERFLOW] <> 0 then -1
+    else
+        let cCnt = formClampLim cb.Hdr.[CH_CERT_CNT] cb.CertFamily.Length
+        let i32Cnt = formClampLim cb.Hdr.[CH_I32_TOP] cb.I32Pool.Length
+        let i64Cnt = formClampLim cb.Hdr.[CH_I64_TOP] cb.I64Pool.Length
+        let bCnt = formClampLim cb.Hdr.[CH_BYTE_TOP] cb.BytePool.Length
+        let bWords = phgWireByteWords bCnt
+        let spCnt = formClampLim sitePremCnt sitePrems.Length
+        let need = WIRE_CERT_HDR_WORDS + cCnt * WIRE_CERT_ROW_WORDS + i32Cnt + i64Cnt + bWords + spCnt + FREEZE_DIGEST_WORDS
+        if off < 0 || off + need > dst.Length then -1
+        else
+            dst.[off + 0] <- WIRE_CERT_MAGIC
+            dst.[off + 1] <- WIRE_CERT_VER
+            dst.[off + 2] <- cCnt
+            dst.[off + 3] <- i32Cnt
+            dst.[off + 4] <- i64Cnt
+            dst.[off + 5] <- bCnt
+            dst.[off + 6] <- spCnt
+            let mutable i = 0
+            while i < cCnt do
+                invariant (0 <= i && i <= cCnt)
+                decreases (cCnt - i)
+                let w = off + WIRE_CERT_HDR_WORDS + i * WIRE_CERT_ROW_WORDS
+                dst.[w + 0] <- cb.CertFamily.[i].Val
+                dst.[w + 1] <- cb.CertFlags.[i].Bits
+                dst.[w + 2] <- cb.CertSite.[i].Idx
+                dst.[w + 3] <- cb.CertOwner.[i].Idx
+                dst.[w + 4] <- cb.CertNeedId.[i].Idx
+                dst.[w + 5] <- cb.CertGoalTag.[i].Val
+                dst.[w + 6] <- cb.CertPremiseHash.[i]
+                dst.[w + 7] <- cb.CertGoalHash.[i]
+                dst.[w + 8] <- cb.CertPremiseOff.[i].Idx
+                dst.[w + 9] <- cb.CertPremiseLen.[i].Idx
+                dst.[w + 10] <- cb.CertI32Off.[i].Idx
+                dst.[w + 11] <- cb.CertI32Len.[i].Idx
+                dst.[w + 12] <- cb.CertI64Off.[i].Idx
+                dst.[w + 13] <- cb.CertI64Len.[i].Idx
+                dst.[w + 14] <- cb.CertByteOff.[i].Idx
+                dst.[w + 15] <- cb.CertByteLen.[i].Idx
+                i <- i + 1
+            let mutable w = off + WIRE_CERT_HDR_WORDS + cCnt * WIRE_CERT_ROW_WORDS
+            i <- 0
+            while i < i32Cnt do
+                invariant (0 <= i && i <= i32Cnt)
+                decreases (i32Cnt - i)
+                dst.[w] <- cb.I32Pool.[i].Idx
+                w <- w + 1
+                i <- i + 1
+            if i64Cnt > 0 then
+                Array.blit cb.I64Pool 0 dst w i64Cnt
+                w <- w + i64Cnt
+            let mutable wi = 0
+            while wi < bWords do
+                invariant (0 <= wi && wi <= bWords)
+                decreases (bWords - wi)
+                let mutable acc = 0
+                let mutable bi = 0
+                while bi < 8 do
+                    invariant (0 <= bi && bi <= 8)
+                    decreases (8 - bi)
+                    let idx = wi * 8 + bi
+                    if idx < bCnt then
+                        acc <- acc ||| ((cb.BytePool.[idx].Val &&& 255) <<< (bi * 8))
+                    bi <- bi + 1
+                dst.[w] <- acc
+                w <- w + 1
+                wi <- wi + 1
+            if spCnt > 0 then
+                Array.blit sitePrems 0 dst w spCnt
+                w <- w + spCnt
+            let dig : int array = Array.zeroCreate FREEZE_DIGEST_WORDS
+            phgDigest256Words dst off (w - off) dig
+            dst.[w + 0] <- dig.[0]
+            dst.[w + 1] <- dig.[1]
+            dst.[w + 2] <- dig.[2]
+            dst.[w + 3] <- dig.[3]
+            w + FREEZE_DIGEST_WORDS
+
+/// Decode a `CLEFCER1` wire section into `(dstCbBox.[0], dstPremsBox.[0], dstPremCntOut.[0])` with:
+///   1. Mandatory 256-bit cryptographic digest check FIRST (any 1-bit flip fails closed!).
+///   2. Unbounded demand growth via `certBufGrow` (ZERO fixed caps!).
+///   3. Topological trusted replay via `certCheckOneWithScratch` over `0 .. certCnt - 1`.
+/// Returns next word offset after the 4-word digest on success, or `-1` on any tamper/validation failure.
+let phgCertWireDecodeAndVerify (src: int array) (off: int) (endLim: int)
+                               (dstCbBox: CertBufSoA array) (dstPremsBox: int array array) (dstPremCntOut: int array)
+                               (requireAllVerified: bool) : int =
+    require (dstCbBox.Length >= 1 && dstPremsBox.Length >= 1 && dstPremCntOut.Length >= 1)
+    if off < 0 || endLim < off || endLim > src.Length || off + WIRE_CERT_HDR_WORDS + FREEZE_DIGEST_WORDS > endLim then -1
+    elif src.[off + 0] <> WIRE_CERT_MAGIC || src.[off + 1] <> WIRE_CERT_VER then -1
+    else
+        let cCnt = src.[off + 2]
+        let i32Cnt = src.[off + 3]
+        let i64Cnt = src.[off + 4]
+        let bCnt = src.[off + 5]
+        let spCnt = src.[off + 6]
+        if cCnt < 0 || i32Cnt < 0 || i64Cnt < 0 || bCnt < 0 || spCnt < 0 ||
+           cCnt > 10000000 || i32Cnt > 100000000 || i64Cnt > 100000000 || bCnt > 100000000 || spCnt > 100000000 then -1
+        else
+            let bWords = (bCnt + 7) / 8
+            let payloadLen = WIRE_CERT_HDR_WORDS + cCnt * WIRE_CERT_ROW_WORDS + i32Cnt + i64Cnt + bWords + spCnt
+            let digOff = off + payloadLen
+            if payloadLen < WIRE_CERT_HDR_WORDS || digOff + FREEZE_DIGEST_WORDS > endLim then -1
+            else
+                // 1. Verify full 256-bit cryptographic digest FIRST!
+                let expectDig : int array = Array.zeroCreate FREEZE_DIGEST_WORDS
+                phgDigest256Words src off payloadLen expectDig
+                if not (phgDigest256Eq src digOff expectDig 0) then -1
+                else
+                    // 2. Grow destination buffers cleanly on demand (zero fixed caps!)
+                    let needC = if cCnt > 0 then cCnt else 1
+                    let need32 = if i32Cnt > 0 then i32Cnt else 1
+                    let need64 = if i64Cnt > 0 then i64Cnt else 1
+                    let needB = if bCnt > 0 then bCnt else 1
+                    let cb0 = certBufGrow dstCbBox.[0] needC need32 need64 needB
+                    certBufReset cb0
+                    dstCbBox.[0] <- cb0
+                    if spCnt > dstPremsBox.[0].Length then
+                        dstPremsBox.[0] <- Array.zeroCreate spCnt
+                    let spArr = dstPremsBox.[0]
+                    if cCnt > cb0.CertFamily.Length || i32Cnt > cb0.I32Pool.Length || i64Cnt > cb0.I64Pool.Length || bCnt > cb0.BytePool.Length || spCnt > spArr.Length then -1
+                    else
+                        let rowBase = off + WIRE_CERT_HDR_WORDS
+                        let i32Base = rowBase + cCnt * WIRE_CERT_ROW_WORDS
+                        let i64Base = i32Base + i32Cnt
+                        let bBase = i64Base + i64Cnt
+                        let spBase = bBase + bWords
+                        // Copy pools first so `certCheckOneWithScratch` sees complete pools
+                        let mutable i = 0
+                        while i < i32Cnt do
+                            invariant (0 <= i && i <= i32Cnt)
+                            decreases (i32Cnt - i)
+                            cb0.I32Pool.[i] <- nodeIndex src.[i32Base + i]
+                            i <- i + 1
+                        if i64Cnt > 0 then Array.blit src i64Base cb0.I64Pool 0 i64Cnt
+                        let mutable bi = 0
+                        while bi < bCnt do
+                            invariant (0 <= bi && bi <= bCnt)
+                            decreases (bCnt - bi)
+                            let wv = src.[bBase + (bi / 8)]
+                            cb0.BytePool.[bi] <- byteTag ((wv >>> ((bi % 8) * 8)) &&& 255)
+                            bi <- bi + 1
+                        if spCnt > 0 then Array.blit src spBase spArr 0 spCnt
+                        cb0.Hdr.[CH_I32_TOP] <- i32Cnt
+                        cb0.Hdr.[CH_I64_TOP] <- i64Cnt
+                        cb0.Hdr.[CH_BYTE_TOP] <- bCnt
+                        dstPremCntOut.[0] <- spCnt
+                        // 3. Validate & populate every cert row, then run trusted topological `certCheckOneWithScratch`!
+                        let mutable ok = true
+                        let mutable famMask = 0
+                        i <- 0
+                        while i < cCnt && ok do
+                            invariant (0 <= i && i <= cCnt)
+                            decreases (cCnt - i)
+                            let w = rowBase + i * WIRE_CERT_ROW_WORDS
+                            let fam = src.[w + 0]
+                            let flg = src.[w + 1]
+                            let site = src.[w + 2]
+                            let own = src.[w + 3]
+                            let nid = src.[w + 4]
+                            let gTag = src.[w + 5]
+                            let pHash = src.[w + 6]
+                            let gHash = src.[w + 7]
+                            let pOff = src.[w + 8]
+                            let pLen = src.[w + 9]
+                            let o32 = src.[w + 10]
+                            let l32 = src.[w + 11]
+                            let o64 = src.[w + 12]
+                            let l64 = src.[w + 13]
+                            let oB = src.[w + 14]
+                            let lB = src.[w + 15]
+                            if fam < 1 || fam > CFAM_MAX || flg < 0 || flg > 65535 || gTag < 0 || gTag > 255 ||
+                               pOff < 0 || pLen < 0 || pOff + pLen > i64Cnt ||
+                               o32 < 0 || l32 < 0 || o32 + l32 > i32Cnt ||
+                               o64 < 0 || l64 < 0 || o64 + l64 > i64Cnt ||
+                               oB < 0 || lB < 0 || oB + lB > bCnt then
+                                ok <- false
+                            else
+                                cb0.CertFamily.[i] <- byteTag fam
+                                cb0.CertFlags.[i] <- flags16 flg
+                                cb0.CertSite.[i] <- nodeIndex site
+                                cb0.CertOwner.[i] <- nodeIndex own
+                                cb0.CertNeedId.[i] <- nodeIndex nid
+                                cb0.CertGoalTag.[i] <- byteTag gTag
+                                cb0.CertPremiseHash.[i] <- pHash
+                                cb0.CertGoalHash.[i] <- gHash
+                                cb0.CertPremiseOff.[i] <- nodeIndex pOff
+                                cb0.CertPremiseLen.[i] <- nodeIndex pLen
+                                cb0.CertI32Off.[i] <- nodeIndex o32
+                                cb0.CertI32Len.[i] <- nodeIndex l32
+                                cb0.CertI64Off.[i] <- nodeIndex o64
+                                cb0.CertI64Len.[i] <- nodeIndex l64
+                                cb0.CertByteOff.[i] <- nodeIndex oB
+                                cb0.CertByteLen.[i] <- nodeIndex lB
+                                cb0.CertVerdict.[i] <- byteTag CERT_VERDICT_UNCHECKED
+                                famMask <- famMask ||| (1 <<< fam)
+                            i <- i + 1
+                        if not ok then -1
+                        else
+                            cb0.Hdr.[CH_CERT_CNT] <- cCnt
+                            cb0.Hdr.[CH_FAM_MASK] <- famMask
+                            let mutable ci = 0
+                            while ci < cCnt && ok do
+                                invariant (0 <= ci && ci <= cCnt)
+                                decreases (cCnt - ci)
+                                let v = certCheckOneWithScratch cb0 cb0.Scratch ci
+                                cb0.Hdr.[CH_CHECKED] <- cb0.Hdr.[CH_CHECKED] + 1
+                                if v = CERT_VERDICT_ACCEPTED then
+                                    cb0.Hdr.[CH_ACCEPTED] <- cb0.Hdr.[CH_ACCEPTED] + 1
+                                else
+                                    cb0.Hdr.[CH_REJECTED] <- cb0.Hdr.[CH_REJECTED] + 1
+                                    if requireAllVerified then ok <- false
+                                ci <- ci + 1
+                            if ok then digOff + FREEZE_DIGEST_WORDS else -1
+
+/// Copy a contiguous certificate slice `[srcStart .. srcEnd)` from `srcCb` into `dstCbBox.[0]` (growing on demand),
+/// automatically rebasing internal `CFAM_STAR_HUB_BRIDGE` (`premCert`) and `CFAM_SEQUENT_DAG` (`CDAG_STEP_CHILD_CERT`)
+/// references by `dstBase - srcStart` when they point inside `[srcStart .. srcEnd)`.
+/// Returns `dstBase` on success, or `-1` on invalid bounds.
+let certBufImportSliceRebased (dstCbBox: CertBufSoA array) (srcCb: CertBufSoA) (srcStart: int) (srcEnd: int) : int =
+    require (dstCbBox.Length >= 1)
+    let rawCnt = srcCb.Hdr.[CH_CERT_CNT]
+    let lim = if rawCnt <= 0 then 0 elif rawCnt <= srcCb.CertFamily.Length then rawCnt else srcCb.CertFamily.Length
+    if srcStart < 0 || srcEnd < srcStart || srcEnd > lim then -1
+    elif srcStart = srcEnd then dstCbBox.[0].Hdr.[CH_CERT_CNT]
+    else
+        let count = srcEnd - srcStart
+        let mutable need32 = 0
+        let mutable need64 = 0
+        let mutable needB = 0
+        let mutable k = srcStart
+        while k < srcEnd do
+            invariant (srcStart <= k && k <= srcEnd)
+            decreases (srcEnd - k)
+            need32 <- need32 + srcCb.CertI32Len.[k].Idx
+            need64 <- need64 + srcCb.CertI64Len.[k].Idx + srcCb.CertPremiseLen.[k].Idx
+            needB <- needB + srcCb.CertByteLen.[k].Idx
+            k <- k + 1
+        let d0 = dstCbBox.[0]
+        let dstBase = d0.Hdr.[CH_CERT_CNT]
+        let d1 = certBufGrow d0 (dstBase + count) (d0.Hdr.[CH_I32_TOP] + need32) (d0.Hdr.[CH_I64_TOP] + need64) (d0.Hdr.[CH_BYTE_TOP] + needB)
+        dstCbBox.[0] <- d1
+        if dstBase + count > d1.CertFamily.Length || d1.Hdr.[CH_OVERFLOW] <> 0 then -1
+        else
+            let delta = dstBase - srcStart
+            k <- srcStart
+            while k < srcEnd do
+                invariant (srcStart <= k && k <= srcEnd)
+                decreases (srcEnd - k)
+                let fam = srcCb.CertFamily.[k].Val
+                let flg = srcCb.CertFlags.[k].Bits
+                let pOff0 = srcCb.CertPremiseOff.[k].Idx
+                let pLen = srcCb.CertPremiseLen.[k].Idx
+                let o320 = srcCb.CertI32Off.[k].Idx
+                let l32 = srcCb.CertI32Len.[k].Idx
+                let o640 = srcCb.CertI64Off.[k].Idx
+                let l64 = srcCb.CertI64Len.[k].Idx
+                let oB0 = srcCb.CertByteOff.[k].Idx
+                let lB = srcCb.CertByteLen.[k].Idx
+                let dPOff = d1.Hdr.[CH_I64_TOP]
+                if pLen > 0 && pOff0 >= 0 && pOff0 + pLen <= srcCb.I64Pool.Length && dPOff + pLen <= d1.I64Pool.Length then
+                    Array.blit srcCb.I64Pool pOff0 d1.I64Pool dPOff pLen
+                    d1.Hdr.[CH_I64_TOP] <- dPOff + pLen
+                let d32Off = d1.Hdr.[CH_I32_TOP]
+                if l32 > 0 && o320 >= 0 && o320 + l32 <= srcCb.I32Pool.Length && d32Off + l32 <= d1.I32Pool.Length then
+                    Array.blit srcCb.I32Pool o320 d1.I32Pool d32Off l32
+                    d1.Hdr.[CH_I32_TOP] <- d32Off + l32
+                    // Rebase internal sub-certificate references!
+                    if fam = CFAM_STAR_HUB_BRIDGE && l32 >= 3 then
+                        let pc = d1.I32Pool.[d32Off + 2].Idx
+                        if pc >= srcStart && pc < srcEnd then
+                            d1.I32Pool.[d32Off + 2] <- nodeIndex (pc + delta)
+                    elif fam = CFAM_SEQUENT_DAG && l32 >= 3 then
+                        let stepCnt = d1.I32Pool.[d32Off + 0].Idx
+                        let renCnt = d1.I32Pool.[d32Off + 1].Idx
+                        let mrenCnt = d1.I32Pool.[d32Off + 2].Idx
+                        let stepBase = d32Off + 3 + renCnt * 2 + mrenCnt * 2
+                        if stepCnt > 0 && stepBase >= d32Off && stepBase + stepCnt * 3 <= d32Off + l32 then
+                            let mutable s = 0
+                            while s < stepCnt do
+                                invariant (0 <= s && s <= stepCnt)
+                                decreases (stepCnt - s)
+                                if d1.I32Pool.[stepBase + s * 3].Idx = CDAG_STEP_CHILD_CERT then
+                                    let child = d1.I32Pool.[stepBase + s * 3 + 1].Idx
+                                    if child >= srcStart && child < srcEnd then
+                                        d1.I32Pool.[stepBase + s * 3 + 1] <- nodeIndex (child + delta)
+                                s <- s + 1
+                let d64Off = d1.Hdr.[CH_I64_TOP]
+                if l64 > 0 && o640 >= 0 && o640 + l64 <= srcCb.I64Pool.Length && d64Off + l64 <= d1.I64Pool.Length then
+                    Array.blit srcCb.I64Pool o640 d1.I64Pool d64Off l64
+                    d1.Hdr.[CH_I64_TOP] <- d64Off + l64
+                let dBOff = d1.Hdr.[CH_BYTE_TOP]
+                if lB > 0 && oB0 >= 0 && oB0 + lB <= srcCb.BytePool.Length && dBOff + lB <= d1.BytePool.Length then
+                    Array.blit srcCb.BytePool oB0 d1.BytePool dBOff lB
+                    d1.Hdr.[CH_BYTE_TOP] <- dBOff + lB
+                let dstI = d1.Hdr.[CH_CERT_CNT]
+                if dstI >= 0 && dstI < d1.CertFamily.Length then
+                    d1.CertFamily.[dstI] <- byteTag fam
+                    d1.CertFlags.[dstI] <- flags16 flg
+                    d1.CertSite.[dstI] <- srcCb.CertSite.[k]
+                    d1.CertOwner.[dstI] <- srcCb.CertOwner.[k]
+                    d1.CertNeedId.[dstI] <- srcCb.CertNeedId.[k]
+                    d1.CertGoalTag.[dstI] <- srcCb.CertGoalTag.[k]
+                    d1.CertPremiseHash.[dstI] <- srcCb.CertPremiseHash.[k]
+                    d1.CertGoalHash.[dstI] <- srcCb.CertGoalHash.[k]
+                    d1.CertPremiseOff.[dstI] <- nodeIndex dPOff
+                    d1.CertPremiseLen.[dstI] <- nodeIndex pLen
+                    d1.CertI32Off.[dstI] <- nodeIndex d32Off
+                    d1.CertI32Len.[dstI] <- nodeIndex l32
+                    d1.CertI64Off.[dstI] <- nodeIndex d64Off
+                    d1.CertI64Len.[dstI] <- nodeIndex l64
+                    d1.CertByteOff.[dstI] <- nodeIndex dBOff
+                    d1.CertByteLen.[dstI] <- nodeIndex lB
+                    d1.CertVerdict.[dstI] <- srcCb.CertVerdict.[k]
+                    d1.Hdr.[CH_CERT_CNT] <- dstI + 1
+                    if fam >= 0 && fam <= 63 then
+                        d1.Hdr.[CH_FAM_MASK] <- d1.Hdr.[CH_FAM_MASK] ||| (1 <<< fam)
+                k <- k + 1
+            dstBase
+
+/// Encode a complete versioned 256-bit checksummed Wire Bundle (`CLEFWIR1`):
+///   - `UnitDigest0..3` (256-bit unit identity)
+///   - Exact decimal `FormSoA` constants (`RealDecDigits` + canonical `(signedMantissa, exp10)`)
+///   - Bound `CertBufSoA` (all 18 families + all 5 `CREAL_FMT_*` formats) + `SitePremPool`
+///   - Per-cert `(FormSiteRow, SitePremOff, SitePremLen)` binding triples (`bindCnt` rows)
+///   - Trailing 256-bit cryptographic digest covering every word!
+let phgWireBundleEncode (f: FormSoA) (unitD: int array) (cb: CertBufSoA) (sitePrems: int array) (sitePremCnt: int)
+                        (formSiteRows: int array) (sitePremOffs: int array) (sitePremLens: int array) (bindCnt: int) : int array =
+    require (f.Counts.Length = FC_COUNTS_LEN && unitD.Length >= FREEZE_DIGEST_WORDS && bindCnt >= 0)
+    let fWords = phgWireFormConstWords f
+    let cWords = phgCertWireRequiredWords cb sitePremCnt
+    let bLim = if bindCnt <= formSiteRows.Length && bindCnt <= sitePremOffs.Length && bindCnt <= sitePremLens.Length then bindCnt else 0
+    if fWords < 0 || cWords < 0 || bLim < 0 || bLim > 100000000 || fWords > 1000000000 || cWords > 1000000000 then
+        Array.zeroCreate 0
+    else
+    let payloadWords = WIRE_BUNDLE_HDR_WORDS + fWords + cWords + bLim * 3
+    let totalWords = payloadWords + FREEZE_DIGEST_WORDS
+    let out : int array = Array.zeroCreate totalWords
+    out.[0] <- WIRE_BUNDLE_MAGIC
+    out.[1] <- WIRE_BUNDLE_VER
+    out.[2] <- unitD.[0]
+    out.[3] <- unitD.[1]
+    out.[4] <- unitD.[2]
+    out.[5] <- unitD.[3]
+    out.[6] <- bLim
+    out.[7] <- payloadWords
+    let w1 = phgWireWriteFormConsts f out WIRE_BUNDLE_HDR_WORDS
+    let w2 = if w1 >= 0 then phgCertWireWrite cb sitePrems sitePremCnt out w1 else -1
+    if w2 < 0 || w2 + bLim * 3 <> payloadWords then
+        Array.zeroCreate 0
+    else
+        let mutable bi = 0
+        while bi < bLim do
+            invariant (0 <= bi && bi <= bLim)
+            decreases (bLim - bi)
+            let bo = w2 + bi * 3
+            if bo >= 0 && bo + 2 < out.Length then
+                out.[bo + 0] <- formSiteRows.[bi]
+                out.[bo + 1] <- sitePremOffs.[bi]
+                out.[bo + 2] <- sitePremLens.[bi]
+            bi <- bi + 1
+        let dig : int array = Array.zeroCreate FREEZE_DIGEST_WORDS
+        phgDigest256Words out 0 payloadWords dig
+        out.[payloadWords + 0] <- dig.[0]
+        out.[payloadWords + 1] <- dig.[1]
+        out.[payloadWords + 2] <- dig.[2]
+        out.[payloadWords + 3] <- dig.[3]
+        out
+
+/// Decode & verify a `CLEFWIR1` bundle fail-closed:
+///   1. Checks magic, version, length, AND full 256-bit outer digest FIRST.
+///   2. Decodes exact decimal `Form` constants (`RealDecDigits` validated `0..9`).
+///   3. Decodes `CertBufSoA` + `SitePremPool` and runs trusted `certCheckOneWithScratch` over all certs.
+///   4. For every bound cert `i < bindCnt`, runs trusted `certVerifyBoundOne` with its `SitePremPool` slice!
+/// Returns `true` iff 100% of digest, constant, and certificate checks pass.
+let phgWireBundleDecodeAndVerify (wire: int array) (wireLen: int)
+                                 (dstForm: FormSoA) (dstUnitD: int array)
+                                 (dstCbBox: CertBufSoA array) (dstPremsBox: int array array) (dstPremCntOut: int array)
+                                 (dstFormSiteRows: int array) (dstBindCntOut: int array) : bool =
+    require (dstForm.Counts.Length = FC_COUNTS_LEN && dstUnitD.Length >= FREEZE_DIGEST_WORDS &&
+             dstCbBox.Length >= 1 && dstPremsBox.Length >= 1 && dstPremCntOut.Length >= 1 && dstBindCntOut.Length >= 1)
+    if wireLen < WIRE_BUNDLE_HDR_WORDS + FREEZE_DIGEST_WORDS || wireLen > wire.Length then false
+    elif wire.[0] <> WIRE_BUNDLE_MAGIC || wire.[1] <> WIRE_BUNDLE_VER then false
+    else
+        let bCnt = wire.[6]
+        let payloadWords = wire.[7]
+        if bCnt < 0 || payloadWords < WIRE_BUNDLE_HDR_WORDS || payloadWords + FREEZE_DIGEST_WORDS <> wireLen then false
+        else
+            let expectDig : int array = Array.zeroCreate FREEZE_DIGEST_WORDS
+            phgDigest256Words wire 0 payloadWords expectDig
+            if not (phgDigest256Eq wire payloadWords expectDig 0) then false
+            else
+                dstUnitD.[0] <- wire.[2]
+                dstUnitD.[1] <- wire.[3]
+                dstUnitD.[2] <- wire.[4]
+                dstUnitD.[3] <- wire.[5]
+                let w1 = phgWireReadFormConsts wire WIRE_BUNDLE_HDR_WORDS payloadWords dstForm
+                if w1 < 0 then false
+                else
+                    let w2 = phgCertWireDecodeAndVerify wire w1 payloadWords dstCbBox dstPremsBox dstPremCntOut true
+                    if w2 < 0 || w2 + bCnt * 3 <> payloadWords then false
+                    else
+                        let cb = dstCbBox.[0]
+                        let sp = dstPremsBox.[0]
+                        let spCnt = dstPremCntOut.[0]
+                        let cCnt = cb.Hdr.[CH_CERT_CNT]
+                        let mutable ok = bCnt <= cCnt
+                        let mutable bi = 0
+                        while bi < bCnt && ok do
+                            invariant (0 <= bi && bi <= bCnt)
+                            decreases (bCnt - bi)
+                            let bo = w2 + bi * 3
+                            if bo < 0 || bo + 2 >= wire.Length || bi >= cb.CertGoalTag.Length then
+                                ok <- false
+                            else
+                                let fsRow = wire.[bo + 0]
+                                let pOff = wire.[bo + 1]
+                                let pLen = wire.[bo + 2]
+                                if bi < dstFormSiteRows.Length then dstFormSiteRows.[bi] <- fsRow
+                                if pOff < 0 || pLen < 0 || pOff + pLen > spCnt then
+                                    ok <- false
+                                elif cb.CertGoalTag.[bi].Val <> CGOAL_NONE then
+                                    let v = certVerifyBoundOne cb cb.Scratch bi cb.CertNeedId.[bi].Idx cb.CertSite.[bi].Idx cb.CertPremiseHash.[bi] cb.CertGoalHash.[bi] sp pOff pLen
+                                    if v <> CERT_VERDICT_ACCEPTED then ok <- false
+                            bi <- bi + 1
+                        if ok then dstBindCntOut.[0] <- bCnt
+                        ok
+
 prove cert_and_emitted_layout_laws =
     ensure (
         CFAM_MAX = 18 &&

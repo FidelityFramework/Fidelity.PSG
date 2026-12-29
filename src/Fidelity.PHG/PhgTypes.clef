@@ -454,9 +454,93 @@ type ProofOutcome =
     | Proved = 1
     | Refuted = 2
 
+let literal DIAG_KIND_MAX = 224
+let literal DIAG_KIND_COUNT = 222
+
+let diagKindIsDefined (raw: int) : bool =
+    raw >= 0 && raw <= DIAG_KIND_MAX && raw <> 7 && raw <> 8 && raw <> 9
+
 let toDiagKind (raw: int) : DiagKind =
-    if raw >= 0 && raw <= (int DiagKind.NumericSuffix) then enum<DiagKind>(raw)
+    if diagKindIsDefined raw then enum<DiagKind>(raw)
     else DiagKind.Unknown
+
+/// Gate 0 / Gate 5 6-way kernel verdict taxonomy aligned with `Answers.v`.
+type KernelVerdict =
+    | Yes = 1
+    | Refused = 2
+    | Unknown = 3
+    | NotYet = 4
+    | Stopped = 5
+    | Broken = 6
+
+/// Gate 0 / Gate 5 structured kernel reason codes aligned with `programs.tsv` & `KernelWhole.v`.
+type KernelReason =
+    | Ok = 0
+    | Domains = 1
+    | Calls = 2
+    | MatchesFull = 3
+    | Clauses = 4
+    | ClausesPure = 5
+    | ClausesEnd = 6
+    | ClausePlaces = 7
+    | Measures = 8
+    | StorageCircles = 9
+    | FieldsTwice = 10
+    | Names = 11
+    | TypeRules = 12
+    | StructsFinite = 13
+    | NoCopy = 14
+    | TypeInvariants = 15
+    | VolatileFields = 16
+    | OwnEquality = 17
+    | ActivePatterns = 18
+    | Sequences = 19
+    | LazyEffect = 20
+    | Disposal = 21
+    | ElementReads = 22
+    | TupleMeasures = 23
+    | OtherOperations = 24
+    | Contracts = 25
+    | Broken = 26
+
+let kernelVerdictName (v: KernelVerdict) : string =
+    match v with
+    | KernelVerdict.Yes -> "Yes"
+    | KernelVerdict.Refused -> "Refused"
+    | KernelVerdict.Unknown -> "Unknown"
+    | KernelVerdict.NotYet -> "NotYet"
+    | KernelVerdict.Stopped -> "Stopped"
+    | _ -> "Broken"
+
+let kernelReasonName (r: KernelReason) : string =
+    match r with
+    | KernelReason.Ok -> "OK"
+    | KernelReason.Domains -> "Domains"
+    | KernelReason.Calls -> "Calls"
+    | KernelReason.MatchesFull -> "MatchesFull"
+    | KernelReason.Clauses -> "Clauses"
+    | KernelReason.ClausesPure -> "ClausesPure"
+    | KernelReason.ClausesEnd -> "ClausesEnd"
+    | KernelReason.ClausePlaces -> "ClausePlaces"
+    | KernelReason.Measures -> "Measures"
+    | KernelReason.StorageCircles -> "StorageCircles"
+    | KernelReason.FieldsTwice -> "FieldsTwice"
+    | KernelReason.Names -> "Names"
+    | KernelReason.TypeRules -> "TypeRules"
+    | KernelReason.StructsFinite -> "StructsFinite"
+    | KernelReason.NoCopy -> "NoCopy"
+    | KernelReason.TypeInvariants -> "TypeInvariants"
+    | KernelReason.VolatileFields -> "VolatileFields"
+    | KernelReason.OwnEquality -> "OwnEquality"
+    | KernelReason.ActivePatterns -> "ActivePatterns"
+    | KernelReason.Sequences -> "Sequences"
+    | KernelReason.LazyEffect -> "LazyEffect"
+    | KernelReason.Disposal -> "Disposal"
+    | KernelReason.ElementReads -> "ElementReads"
+    | KernelReason.TupleMeasures -> "TupleMeasures"
+    | KernelReason.OtherOperations -> "OtherOperations"
+    | KernelReason.Contracts -> "Contracts_"
+    | _ -> "Broken"
 
 /// The payload of an ordered wait is a priority. An unresolved wait carries
 /// a reason instead. An unknown classification cannot certify acyclicity.

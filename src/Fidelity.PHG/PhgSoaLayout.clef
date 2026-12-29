@@ -1124,9 +1124,27 @@ type PhgJournal : struct =
     { State: int array
       Block: PhgTraceBlock array }
 
+let literal PHG_JOURNAL_STATE_LEN = 24
+let literal PHG_INC_TOTAL = 13
+let literal PHG_INC_FORALL_UNROLL = 14
+let literal PHG_INC_AUTO_SEARCH = 15
+let literal PHG_INC_CUTSAT = 16
+let literal PHG_INC_WHILE_PATH = 17
+let literal PHG_INC_EGRAPH_SIMP = 18
+let literal PHG_INC_LINEAR_ACCUM = 19
+let literal PHG_INC_CDCL = 20
+
 let phgNewJournal () : PhgJournal =
-    { State = Array.zeroCreate 13
+    { State = Array.zeroCreate PHG_JOURNAL_STATE_LEN
       Block = mutable [ { Words = Array.zeroCreate 80 }; { Words = Array.zeroCreate 96 } ] }
+
+/// Record a clean `rule.saturation.incomplete@0239` search-budget stoppage in `journal.State`
+/// WITHOUT polluting `SatCnt` (which tracks proof-table saturation).
+/// @spec-rule: rule.saturation.incomplete@0239, rule.saturation.evidence@0239
+let phgRecordIncompleteStop (journal: PhgJournal) (reasonSlot: int) : unit =
+    if reasonSlot >= PHG_INC_FORALL_UNROLL && reasonSlot <= PHG_INC_CDCL && journal.State.Length >= PHG_JOURNAL_STATE_LEN then
+        journal.State.[PHG_INC_TOTAL] <- journal.State.[PHG_INC_TOTAL] + 1
+        journal.State.[reasonSlot] <- journal.State.[reasonSlot] + 1
 
 /// Count accepted queue insertions and removals across the revision, including
 /// work which never produces a change. Coalesced insertions count only once.
