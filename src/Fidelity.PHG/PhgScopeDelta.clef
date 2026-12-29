@@ -157,8 +157,9 @@ let fphg4RequiredBytes (phgHdr: int array) : int =
     + phg4Align8 (ctc * 24) // Contracts (Schema v2)
 
 /// Encode full SoA PHG Revision into an FPHGIDX4 Schema v2 byte buffer (returns total bytes written).
+/// Projects hyperedges directly from `phgNodes.Core.{Parent, RefTgt}` (legacy edge slab retired in Stage 4).
 /// @spec-rule: rule.phase.design-time-fact-not-recomputed@0008, rule.ntu.coeffects-preserved@0232
-let encodeFphgIdx4 (phgHdr: int array) (phgNodes: PhgNodesSoA) (phgEdges: PhgEdgesSoA) (phgObs: PhgObsSoA) (phgCts: PhgCtsSoA) (strBuf: int array) (dest: int array) : int =
+let encodeFphgIdx4 (phgHdr: int array) (phgNodes: PhgNodesSoA) (phgObs: PhgObsSoA) (phgCts: PhgCtsSoA) (strBuf: int array) (dest: int array) : int =
     let n = phgHdr.[(phgHdrSlot PhgHdrSlot.NodeCnt)]
     let nCore = if n <= 0 then 0 elif n <= phgNodes.Core.Kind.Length then n else phgNodes.Core.Kind.Length
     let nAna = if n <= 0 then 0 elif n <= phgNodes.Ana.Esc.Length then n else phgNodes.Ana.Esc.Length
@@ -266,18 +267,29 @@ let encodeFphgIdx4 (phgHdr: int array) (phgNodes: PhgNodesSoA) (phgEdges: PhgEdg
     // 14. NumericMeet (n * 4, zeroed)
     off <- off + phg4Align8 (n * 4)
 
-    // 15. Edges (ec * 16 bytes)
-    let ecSafe = if ec <= 0 then 0 elif ec <= phgEdges.Cro.Length then ec else phgEdges.Cro.Length
-    i <- 0
-    while i < ecSafe do
-        invariant (0 <= i && i <= ecSafe)
-        decreases (ecSafe - i)
-        let bo = off + i * 16
-        phg4WriteI32LE dest bo phgEdges.Cro.[i].Idx
-        phg4WriteI32LE dest (bo + 4) phgEdges.Target.[i].Idx
-        phg4WriteI32LE dest (bo + 8) phgEdges.SrcStart.[i].Idx
-        phg4WriteI32LE dest (bo + 12) phgEdges.SrcCount.[i].Idx
-        i <- i + 1
+    // 15. Edges (ec * 16 bytes) streamed directly from `phgNodes.Core.{Parent, RefTgt}` (0 legacy edge-slab allocations!)
+    if nCore > 1 && ec > 0 then
+        let mutable eOut = 0
+        let mutable idE = 1
+        while idE < nCore && eOut < ec do
+            invariant (1 <= idE && idE <= nCore && 0 <= eOut && eOut <= ec)
+            decreases (nCore - idE)
+            let siteE = idE - 1
+            let bo0 = off + eOut * 16
+            phg4WriteI32LE dest bo0 ((siteE &&& 65535) <<< 16)
+            phg4WriteI32LE dest (bo0 + 4) phgNodes.Core.Parent.[idE].Idx
+            phg4WriteI32LE dest (bo0 + 8) idE
+            phg4WriteI32LE dest (bo0 + 12) 1
+            eOut <- eOut + 1
+            let refTgt = phgNodes.Core.RefTgt.[idE].Idx
+            if refTgt > 0 && eOut < ec then
+                let bo1 = off + eOut * 16
+                phg4WriteI32LE dest bo1 257
+                phg4WriteI32LE dest (bo1 + 4) refTgt
+                phg4WriteI32LE dest (bo1 + 8) idE
+                phg4WriteI32LE dest (bo1 + 12) 1
+                eOut <- eOut + 1
+            idE <- idE + 1
     off <- off + ec * 16
 
     // 16..20. TypeKinds / Data0 / Data1 / LayoutSizes / LayoutAligns (tc = 0, lt = 0)
@@ -576,7 +588,6 @@ let phgComputeFreezeDigest (ast: AstSoA) (ex: int array) (sym: SymStore) (st: in
         phgFreezeMix outDigest ast.Ty.[i].Idx
         phgFreezeMix outDigest ast.Aux.[i]
         phgFreezeMix outDigest ast.Extent.[i]
-        phgFreezeMix outDigest (if ast.BoundsConflict.[i] then 1 else 0)
         phgFreezeMix outDigest (if ast.EagerMark.[i] then 1 else 0)
         i <- i + 1
     phgFreezeMix outDigest 2002

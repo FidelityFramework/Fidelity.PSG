@@ -2777,11 +2777,11 @@ type PhgObsSoA : struct(alignment = CacheLine) = {
 require let phgObsSlotValid (o: PhgObsSoA) (idx: int) : bool =
     0 <= idx && idx < o.Site.Length
 
-let literal PHG_OBS_MAX_ROWS = (ARENA_MAX_WORDS - 32) / 11 - 8
+let literal PHG_OBS_MAX_ROWS = (ARENA_MAX_WORDS - 128) / 7 - 8
 
 let phgObsSoaCreate (cap: int) : PhgObsSoA =
     let n = if cap > PHG_OBS_MAX_ROWS then 0 elif cap > 0 then cap else 1
-    let ar = Arena.create ((n + 8) * 11 + 32)
+    let ar = Arena.create ((n + 8) * 7 + 128)
     let c0 : View<NodeIndex> = Arena.alloc ar n
     let c1 : View<ObligationKind> = Arena.alloc ar n
     let c2 : View<ObligationStatus> = Arena.alloc ar n
@@ -2871,11 +2871,11 @@ type TokenSoA : struct(alignment = CacheLine) =
     invariant (Binder.Length = Kind.Length && View.disjoint Binder Kind && View.disjoint Binder Start && View.disjoint Binder Len && View.disjoint Binder Meta)
     invariant (Start.Length = Kind.Length && Len.Length = Kind.Length && Meta.Length = Kind.Length && View.disjoint Kind Start && View.disjoint Kind Len && View.disjoint Kind Meta && View.disjoint Start Len && View.disjoint Start Meta && View.disjoint Len Meta)
 
-let literal TOKEN_MAX_ROWS = (ARENA_MAX_WORDS - 32) / 6 - 8
+let literal TOKEN_MAX_ROWS = (ARENA_MAX_WORDS - 64) / 4 - 8
 
 let tokenSoaCreate (cap: int) : TokenSoA =
     let n = if cap > TOKEN_MAX_ROWS then 0 elif cap > 0 then cap else 1
-    let a = Arena.create ((n + 8) * 6 + 32)
+    let a = Arena.create ((n + 8) * 4 + 64)
     let c0 : View<TokenKind> = Arena.alloc a n
     let c1 : View<SourceOffset> = Arena.alloc a n
     let c2 : View<SourceOffset> = Arena.alloc a n
@@ -3006,7 +3006,7 @@ type PhgCheckProjection : struct =
 /// heads are zero-based dense expression indices. -1 denotes no link.
 /// @spec-rule: rule.saturation.dependencies@0239
 
-let literal AST_MAX_ROWS = (ARENA_MAX_WORDS - 32) / 37 - 8
+let literal AST_MAX_ROWS = (ARENA_MAX_WORDS - 384) / 30 - 8
 
 let literal AST_WORK_STATE_LEN = 8
 let literal AST_WORK_FROZEN = 0
@@ -3043,7 +3043,7 @@ let astWorkSoaCreate (n: int) : AstWorkSoA =
         r.PureValueKey.Length = n &&
         r.State.Length = AST_WORK_STATE_LEN &&
         r.FreezeDigest.Length = FREEZE_DIGEST_WORDS
-    let a = Arena.create ((n + 8) * 8 + 48)
+    let a = Arena.create ((n + 8) * 5 + 128)
     let c0 : View<int> = Arena.alloc a n
     let c1 : View<NodeIndex> = Arena.alloc a n
     let c2 : View<NodeIndex> = Arena.alloc a n
@@ -3109,18 +3109,17 @@ type AstSoA : struct(alignment = CacheLine) =
       EnumProof: View<int>
       // Type whose full set of constructor payloads is covered by the unguarded arms.
       DuCoverage: View<int>
-      BoundsConflict: View<bool>
       Checks: PhgCheckProjection array
       /// Positive one-based predicate only for a proved check. Negative keeps a dynamic guard.
       CheckPredicate: View<NodeIndex>
       Definition: View<NodeIndex>
       EagerMark: View<bool>
       Work: AstWorkSoA array }
-    invariant (F1.Length = Kind.Length && F2.Length = Kind.Length && F3.Length = Kind.Length && F4.Length = Kind.Length && F5.Length = Kind.Length && Ty.Length = Kind.Length && Aux.Length = Kind.Length && Owner.Length = Kind.Length && Target.Length = Kind.Length && FirstUse.Length = Kind.Length && NextUse.Length = Kind.Length && FirstCaller.Length = Kind.Length && NextCaller.Length = Kind.Length && Erased.Length = Kind.Length && Escapes.Length = Kind.Length && Pure.Length = Kind.Length && DirectCalls.Length = Kind.Length && CheckPredicate.Length = Kind.Length && Definition.Length = Kind.Length && EagerMark.Length = Kind.Length && Extent.Length = Kind.Length && EnumProof.Length = Kind.Length && DuCoverage.Length = Kind.Length && BoundsConflict.Length = Kind.Length && Control.Length = Kind.Length && FirstWrite.Length = Kind.Length && NextWrite.Length = Kind.Length && LoopOwner.Length = Kind.Length && WriteStart.Length = Kind.Length && WriteSites.Length = Kind.Length && WriteCount.Length = Kind.Length && GuardTerms.Length = Kind.Length && Arithmetic.Length = Kind.Length + 1 && BlockBindings.Length = Kind.Length && StorageEffects.Length = Kind.Length && ResolvedWrites.Length = Kind.Length && ValueArgs.Length = Kind.Length && Work.Length = 1)
+    invariant (F1.Length = Kind.Length && F2.Length = Kind.Length && F3.Length = Kind.Length && F4.Length = Kind.Length && F5.Length = Kind.Length && Ty.Length = Kind.Length && Aux.Length = Kind.Length && Owner.Length = Kind.Length && Target.Length = Kind.Length && FirstUse.Length = Kind.Length && NextUse.Length = Kind.Length && FirstCaller.Length = Kind.Length && NextCaller.Length = Kind.Length && Erased.Length = Kind.Length && Escapes.Length = Kind.Length && Pure.Length = Kind.Length && DirectCalls.Length = Kind.Length && CheckPredicate.Length = Kind.Length && Definition.Length = Kind.Length && EagerMark.Length = Kind.Length && Extent.Length = Kind.Length && EnumProof.Length = Kind.Length && DuCoverage.Length = Kind.Length && Control.Length = Kind.Length && FirstWrite.Length = Kind.Length && NextWrite.Length = Kind.Length && LoopOwner.Length = Kind.Length && WriteStart.Length = Kind.Length && WriteSites.Length = Kind.Length && WriteCount.Length = Kind.Length && GuardTerms.Length = Kind.Length && Arithmetic.Length = Kind.Length + 1 && BlockBindings.Length = Kind.Length && StorageEffects.Length = Kind.Length && ResolvedWrites.Length = Kind.Length && ValueArgs.Length = Kind.Length && Work.Length = 1)
 
 let astSoaCreate (cap: int) : AstSoA =
     let n = if cap > AST_MAX_ROWS then 0 elif cap > 0 then cap else 1
-    let a = Arena.create ((n + 8) * 37 + 32)
+    let a = Arena.create ((n + 8) * 30 + 384)
     let c0 : View<NodeKind> = Arena.alloc a n
     let c1 : View<NodeIndex> = Arena.alloc a n
     let c2 : View<NodeIndex> = Arena.alloc a n
@@ -3136,7 +3135,7 @@ let astSoaCreate (cap: int) : AstSoA =
       FirstCaller = Arena.alloc a n; NextCaller = Arena.alloc a n
       Pure = Arena.alloc a n
       DirectCalls = Arena.alloc a n
-      Control = Arena.alloc a n; FirstWrite = Arena.alloc a n; NextWrite = Arena.alloc a n; BoundsConflict = Arena.alloc a n
+      Control = Arena.alloc a n; FirstWrite = Arena.alloc a n; NextWrite = Arena.alloc a n
       EnumProof = Arena.alloc a n
       DuCoverage = Arena.alloc a n
       LoopOwner = Arena.alloc a n; WriteStart = Arena.alloc a n; WriteSites = Arena.alloc a n
@@ -8384,32 +8383,6 @@ let phgNodesSoaCreate (cap: int) : PhgNodesSoA =
         BoundaryGrades = { Foreign = Array.zeroCreate 0 }
         ParamWrites = phgParamEffectsCreate ()
     }
-
-/// RFC 0007 Dogfooding (T05): Tier-2 Inferred `StructOfArrays` (`DisjointColumns`, `CacheLine`-aligned) for PHG hyperedges.
-type PhgEdgesSoA : struct(alignment = CacheLine) = {
-    Cro      : View<NodeIndex>
-    Target   : View<NodeIndex>
-    SrcStart : View<NodeIndex>
-    SrcCount : View<NodeIndex>
-} invariant (
-    Target.Length = Cro.Length && SrcStart.Length = Cro.Length && SrcCount.Length = Cro.Length &&
-    View.disjoint Cro Target && View.disjoint Cro SrcStart && View.disjoint Cro SrcCount &&
-    View.disjoint Target SrcStart && View.disjoint Target SrcCount && View.disjoint SrcStart SrcCount
-)
-
-require let phgEdgeSlotValid (e: PhgEdgesSoA) (idx: int) : bool =
-    0 <= idx && idx < e.Cro.Length
-
-let literal PHG_EDGE_MAX_ROWS = (ARENA_MAX_WORDS - 32) / 2 - 8
-
-let phgEdgesSoaCreate (cap: int) : PhgEdgesSoA =
-    let n = if cap > PHG_EDGE_MAX_ROWS then 0 elif cap > 0 then cap else 1
-    let ar = Arena.create ((n + 8) * 2 + 32)
-    let c0 : View<NodeIndex> = Arena.alloc ar n
-    let c1 : View<NodeIndex> = Arena.alloc ar n
-    let c2 : View<NodeIndex> = Arena.alloc ar n
-    let c3 : View<NodeIndex> = Arena.alloc ar n
-    { Cro = c0; Target = c1; SrcStart = c2; SrcCount = c3 }
 
 /// RFC 0007 Dogfooding (T02): Tier-2 Inferred `StructOfArrays` (`DisjointColumns`, `CacheLine`-aligned) for the closed-set universe table.
 type PhgCsUnivSoA : struct(alignment = CacheLine) = {

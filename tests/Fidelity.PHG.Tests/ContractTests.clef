@@ -86,7 +86,8 @@ let actorTags () : bool =
     && toDiagKind 219 = DiagKind.ModuleAssignmentType && toDiagKind 220 = DiagKind.ModuleAssignmentImmutable
     && toDiagKind 221 = DiagKind.EntryModeConflict && toDiagKind 222 = DiagKind.LiteralNotConstant
     && toDiagKind 223 = DiagKind.OblClamp && toDiagKind 224 = DiagKind.NumericSuffix
-    && toDiagKind 225 = DiagKind.Unknown && toDiagKind (-1) = DiagKind.Unknown
+    && toDiagKind 225 = DiagKind.FractionalNotComparable
+    && toDiagKind 226 = DiagKind.Unknown && toDiagKind (-1) = DiagKind.Unknown
     && toCallKind 229 = CallKind.User
 
 let setAt (a: int array) (i: int) (v: int) : unit =
@@ -153,13 +154,12 @@ let enumMetadata () : bool =
 /// @spec-test: rule.width-inference.no-silent-overflow@0234, rule.arena.alloc-capacity-required@0223
 let columnLimits () : bool =
     let nodes = phgNodesSoaCreate (PHG_NODE_MAX_ROWS + 1)
-    let edges = phgEdgesSoaCreate (PHG_EDGE_MAX_ROWS + 1)
     let obs = phgObsSoaCreate (PHG_OBS_MAX_ROWS + 1)
     let cts = phgCtsSoaCreate 2
     phgReserveContract cts 2
     let grown = cts.Rows.Owner.Length
     phgReserveContract cts PHG_CONTRACT_MAX_ROWS
-    nodes.Core.Kind.Length = 0 && edges.Cro.Length = 0 && obs.Site.Length = 0 &&
+    nodes.Core.Kind.Length = 0 && obs.Site.Length = 0 &&
     grown >= 3 && cts.Rows.Owner.Length = grown && cts.Journal.State.[5] = 1
 
 /// @spec-test: rule.saturation.revision@0239, rule.phase.design-time-fact-not-recomputed@0008
@@ -173,7 +173,6 @@ let decodeRevisionRoundTrip () : bool =
     srcHdr.[phgHdrSlot PhgHdrSlot.ObCnt] <- 1
     srcHdr.[phgHdrSlot PhgHdrSlot.CtCnt] <- 1
     let srcNodes = phgNodesSoaCreate 4
-    let srcEdges = phgEdgesSoaCreate 1
     let srcObs = phgObsSoaCreate 2
     srcObs.Site.[0] <- nodeIndex 1
     srcObs.Kind.[0] <- ObligationKind.ArrBounds
@@ -194,7 +193,7 @@ let decodeRevisionRoundTrip () : bool =
     if needed < FPHG4_HEADER_BYTES then false
     else
         let buf : int array = Array.zeroCreate needed
-        let written = encodeFphgIdx4 srcHdr srcNodes srcEdges srcObs srcCts strBuf buf
+        let written = encodeFphgIdx4 srcHdr srcNodes srcObs srcCts strBuf buf
         let dstHdr : int array = Array.zeroCreate 32
         let dstObs = phgObsSoaCreate 2
         let dstCts = phgCtsSoaCreate 2
@@ -211,10 +210,9 @@ let decodeRevisionRoundTrip () : bool =
         if zNeeded >= FPHG4_HEADER_BYTES then
             let zBuf : int array = Array.zeroCreate zNeeded
             let zNodes = phgNodesSoaCreate 2
-            let zEdges = phgEdgesSoaCreate 1
             let zObs = phgObsSoaCreate 1
             let zCts = phgCtsSoaCreate 1
-            let zWritten = encodeFphgIdx4 zHdr zNodes zEdges zObs zCts strBuf zBuf
+            let zWritten = encodeFphgIdx4 zHdr zNodes zObs zCts strBuf zBuf
             let zdHdr : int array = Array.zeroCreate 32
             let zdObs = phgObsSoaCreate 1
             let zdCts = phgCtsSoaCreate 1
@@ -329,7 +327,6 @@ let freezeBarrierTamper () : bool =
     ast.Ty.[0] <- nodeIndex (int PrimType.IntArr)
     ast.Aux.[0] <- 4
     ast.Extent.[0] <- 12
-    ast.BoundsConflict.[0] <- false
     ex.[0] <- 99
     setAt sym.Core.Fn.Flags 0 (int FnFlag.Rec)
     setAt sym.Core.Fn.RetTy 0 (int PrimType.IntArr)
@@ -378,9 +375,6 @@ let freezeBarrierTamper () : bool =
     ast.Extent.[0] <- 13
     if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
     ast.Extent.[0] <- 12
-    ast.BoundsConflict.[0] <- true
-    if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
-    ast.BoundsConflict.[0] <- false
     ex.[0] <- 100
     if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
     ex.[0] <- 99
@@ -753,12 +747,22 @@ let formPoint159ZeroMarksAndLimits () : bool =
     let cNeg = formInternConst f7 FCONST_REAL FORM_NEG_ZERO_BITS 0 rTy
     let cPos = formInternConst f7 FCONST_REAL 0 0 rTy
     if cNeg <> cPos || cNeg < 1 || f7.ConstTbl.Val0.[cNeg - 1] <> 0 then ok <- false
-    // 8. >45 type-parameter guard (`over_the_limit`)
-    if formTryLegacyTVarDataId 0 <> 1 || formTryLegacyTVarDataId 44 <> 89 || formTryLegacyTVarDataId 45 <> -1 then ok <- false
+    // 8. Stage 4 dedicated FTY_TVAR tag split (>45 type params allowed, zero TData collision!)
+    if formEncodeTVarIndex 0 <> 0 || formEncodeTVarIndex 44 <> 44 || formEncodeTVarIndex 51 <> 51 then ok <- false
     let f8 = formMakeMinimalValid ()
     f8.Counts.[FC_FROZEN] <- 0
-    let _ = formAppendDef f8 1 0 46 FSTATED_TRUE 0 1
-    if formVerifyStructure f8 errRow <> FVER_NOT_YET_OVER_THE_LIMIT_TYPE_PARAMS then ok <- false
+    let tv51 = formInternType f8 FTY_TVAR 51 noArgs 0
+    let td51 = formInternType f8 FTY_DATA 51 noArgs 0
+    if tv51 < 1 || td51 < 1 || tv51 = td51 then ok <- false
+    let dpStart8 = f8.Counts.[FC_DEF_PARAM]
+    let mutable dp8 = 0
+    while dp8 < 52 do
+        invariant (0 <= dp8 && dp8 <= 52)
+        decreases (52 - dp8)
+        let _ = formAppendDefParam f8 (dp8 + 1) dp8
+        dp8 <- dp8 + 1
+    let _ = formAppendDef f8 1 (if dpStart8 >= 0 then dpStart8 else 0) 52 FSTATED_TRUE 0 1
+    if formVerifyStructure f8 errRow <> FVER_OK then ok <- false
     // 9. Review 126 §C.6: duplicate DefParamNum within one generic definition -> FVER_BROKEN_SILENT_ZERO_MARK
     let f9 = formMakeMinimalValid ()
     f9.Counts.[FC_FROZEN] <- 0

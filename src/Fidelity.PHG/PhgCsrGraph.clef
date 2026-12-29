@@ -4,19 +4,9 @@ open Fidelity.PHG.PhgCompilerSlots
 open Fidelity.PHG.PhgSoaLayout
 
 // =========================================================================
-// PHG Hyperedges, Obligations, Contracts & Vectorized 4-Wide Bitsets/Scans
+// PHG Obligations, Contracts & Vectorized 4-Wide Bitsets/Scans
+// (Legacy edge slab retired in Stage 4; edges project directly from PhgNodesSoA.Core)
 // =========================================================================
-let phgAddEdge (phgHdr: int array) (phgEdges: PhgEdgesSoA) (cro: int) (target: int) (srcStart: int) (srcCount: int) : int =
-    let idx = phgHdr.[(phgHdrSlot PhgHdrSlot.EdgeCnt)]
-    if 0 <= idx && idx < phgEdges.Cro.Length then
-        prove (phgEdgeSlotValid phgEdges idx)
-        phgEdges.Cro.[idx] <- nodeIndex cro
-        phgEdges.Target.[idx] <- nodeIndex target
-        phgEdges.SrcStart.[idx] <- nodeIndex srcStart
-        phgEdges.SrcCount.[idx] <- nodeIndex srcCount
-        phgHdr.[(phgHdrSlot PhgHdrSlot.EdgeCnt)] <- idx + 1
-        idx
-    else -1
 
 /// Buckets select candidates only. Consumers must compare both the site and
 /// obligation kind. An append never invalidates earlier obligation handles.

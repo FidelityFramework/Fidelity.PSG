@@ -417,6 +417,7 @@ type DiagKind =
     | LiteralNotConstant = 222
     | OblClamp = 223
     | NumericSuffix = 224
+    | FractionalNotComparable = 225
 
 /// A described write import carries identity only. The selected backend
 /// owns the calling convention and the realization of console operations.
@@ -454,8 +455,8 @@ type ProofOutcome =
     | Proved = 1
     | Refuted = 2
 
-let literal DIAG_KIND_MAX = 224
-let literal DIAG_KIND_COUNT = 222
+let literal DIAG_KIND_MAX = 225
+let literal DIAG_KIND_COUNT = 223
 
 let diagKindIsDefined (raw: int) : bool =
     raw >= 0 && raw <= DIAG_KIND_MAX && raw <> 7 && raw <> 8 && raw <> 9

@@ -72,7 +72,7 @@ let literal FBOUND_LITERAL_EXPORTED = 4
 let literal FBOUND_EXPORTED = 5
 let literal FBOUND_USED = 6
 
-// Structural type kinds in `Form.Types` (deduplicated; dedicated `TVar` tag per Spec 1 §3).
+// Structural type kinds in `Form.Types` (deduplicated; dedicated `FTY_TVAR` tag per Stage 4 / Spec 1 §3).
 let literal FTY_NONE = 0
 let literal FTY_NUM_INT = 1
 let literal FTY_NUM_REAL = 2
@@ -83,7 +83,8 @@ let literal FTY_UNIT = 6
 let literal FTY_FUN = 7
 let literal FTY_TUPLE = 8
 let literal FTY_DATA = 9
-let literal FTY_VAR = 10
+let literal FTY_TVAR = 10
+let literal FTY_VAR = FTY_TVAR
 
 // Constant literal kinds in `Form.Constants`.
 let literal FCONST_NONE = 0
@@ -321,8 +322,7 @@ let literal FVER_NOT_YET_OVER_THE_LIMIT_TYPE_PARAMS = 22
 // 2. Constants, Bitfield Helpers, and Inline Proofs
 // -------------------------------------------------------------------------
 
-/// Legacy odd-`TData (2a + 1)` type-parameter ceiling (PHG-Contents.md entry 40; Spec 1 §3).
-let literal FORM_MAX_TVAR_LEGACY = 45
+/// Stage 4: Dedicated `FTY_TVAR` tag removes the legacy `a < 45` odd-`TData (2a + 1)` ceiling completely.
 let literal FORM_FRONT_CHECKS_COUNT = 23
 let literal FORM_FRONT_CHECKS_ALL_MASK = 8388607
 let literal FORM_FRONT_CHECKS_STATED_BIT = 8388608
@@ -419,12 +419,18 @@ let formCanonicalRealBits (bits: int) : int =
     ensure fun r -> r <> FORM_NEG_ZERO_BITS
     if bits = FORM_NEG_ZERO_BITS then 0 else bits
 
-/// Legacy odd-`TData` type-variable encoding guard: `a < 45` encodes as `2 * a + 1 <= 89`,
-/// never colliding with reserved clause type `90` or declared types `>= 100`.
-let formTryLegacyTVarDataId (a: int) : int =
+/// Dedicated `FTY_TVAR` type-variable index validator: any non-negative type-parameter index `a >= 0`
+/// is stored directly in `TypeTbl.DataId` with tag `Kind = FTY_TVAR` (`<> FTY_DATA`), eliminating any `a < 45` cap or `TData` collision.
+let formIsTVarKind (kind: int) : bool =
+    kind = FTY_TVAR
+
+let formTVarIndexValid (a: int) : bool =
+    a >= 0
+
+let formEncodeTVarIndex (a: int) : int =
     require (a >= 0)
-    ensure fun r -> (a < FORM_MAX_TVAR_LEGACY && r = 2 * a + 1 && r < FORM_CLAUSE_TYPE_ID) || (a >= FORM_MAX_TVAR_LEGACY && r = -1)
-    if a < FORM_MAX_TVAR_LEGACY then 2 * a + 1 else -1
+    ensure fun r -> r = a && r >= 0
+    a
 
 prove form_flags_and_tvar_laws =
     ensure (
@@ -434,11 +440,13 @@ prove form_flags_and_tvar_laws =
         formCanonicalRealBits FORM_NEG_ZERO_BITS = 0 &&
         FORM_REAL_INLINE_MANT_MAX < FORM_REAL_BIG_TAG &&
         FORM_NEG_ZERO_BITS < -FORM_REAL_INLINE_MANT_MAX &&
-        formTryLegacyTVarDataId 0 = 1 &&
-        formTryLegacyTVarDataId 44 = 89 &&
-        formTryLegacyTVarDataId 45 = -1 &&
-        FORM_FRONT_CHECKS_ALL_MASK = 8388607 &&
-        FORM_MAX_TVAR_LEGACY = 45
+        FTY_TVAR <> FTY_DATA &&
+        FTY_TVAR = FTY_VAR &&
+        formEncodeTVarIndex 0 = 0 &&
+        formEncodeTVarIndex 45 = 45 &&
+        formEncodeTVarIndex 52 = 52 &&
+        formEncodeTVarIndex 1024 = 1024 &&
+        FORM_FRONT_CHECKS_ALL_MASK = 8388607
     )
 
 // -------------------------------------------------------------------------
@@ -2452,8 +2460,6 @@ let formAppendDecl (f: FormSoA) (shape: int) (nameOff: int) (nameLen: int) (file
         dc.ParamCnt.[d] <- nodeIndex paramCnt
         dc.SourceId.[d] <- nodeIndex sourceId
         f.Counts.[FC_DECL] <- d + 1
-        if paramCnt > FORM_MAX_TVAR_LEGACY && f.TargetInfo.Length = FT_TARGET_LEN then
-            f.TargetInfo.[FT_OVER_LIMIT_CNT] <- f.TargetInfo.[FT_OVER_LIMIT_CNT] + 1
         d
 
 let formAppendDeclPart (f: FormSoA) (changesMark: int) (volatileMark: int) (tyRow: int) (offBytes: int) (sizeBytes: int) : int =
@@ -2498,7 +2504,6 @@ let formAppendDef (f: FormSoA) (defNameRow: int) (paramStart: int) (paramCnt: in
         f.Counts.[FC_OVERFLOW] <- 1
         -1
     else
-        let over = if paramCnt > FORM_MAX_TVAR_LEGACY then 1 else 0
         let df = f.Def
         df.NameRow.[d] <- nodeIndex defNameRow
         df.ParamStart.[d] <- nodeIndex paramStart
@@ -2506,10 +2511,8 @@ let formAppendDef (f: FormSoA) (defNameRow: int) (paramStart: int) (paramCnt: in
         df.WrittenParamsStated.[d] <- byteTag writtenParamsStated
         df.TypeRow.[d] <- nodeIndex tyRow
         df.TextRoot.[d] <- nodeIndex textRoot
-        df.OverTheLimit.[d] <- byteTag over
+        df.OverTheLimit.[d] <- byteTag 0
         f.Counts.[FC_DEF] <- d + 1
-        if over <> 0 && f.TargetInfo.Length = FT_TARGET_LEN then
-            f.TargetInfo.[FT_OVER_LIMIT_CNT] <- f.TargetInfo.[FT_OVER_LIMIT_CNT] + 1
         d
 
 let formAppendDefParam (f: FormSoA) (sortKind: int) (paramNum: int) : int =
@@ -3504,9 +3507,9 @@ let formVerifyStructure (f: FormSoA) (errRowOut: int array) : int =
                  dc.NamedOptStated.[di].Val = 0 then
                 errRowOut.[0] <- di
                 code <- FVER_BROKEN_P158_NAMED_ROW_UNSTATED
-            elif dc.ParamCnt.[di].Idx > FORM_MAX_TVAR_LEGACY then
+            elif dc.ParamCnt.[di].Idx < 0 then
                 errRowOut.[0] <- di
-                code <- FVER_NOT_YET_OVER_THE_LIMIT_TYPE_PARAMS
+                code <- FVER_BROKEN_SILENT_ZERO_MARK
             else
                 let ps = dc.PartStart.[di].Idx
                 let pc = dc.PartCnt.[di].Idx
@@ -3571,7 +3574,7 @@ let formVerifyStructure (f: FormSoA) (errRowOut: int array) : int =
                             code <- FVER_BROKEN_P158_EQ_ORD_MISMATCH
             di <- di + 1
 
-        // 5. `Definitions` `>45` type-parameter guard (`over_the_limit`) & parameter-number disjointness (Review 126 §C.6)
+        // 5. `Definitions` parameter-number disjointness & dedicated `FTY_TVAR` TypeTbl verification (Stage 4: zero `a < 45` cap!)
         let defLim = formClampLim f.Counts.[FC_DEF] df.NameRow.Length
         let mutable dfi = 0
         while dfi < defLim && code = FVER_OK do
@@ -3579,12 +3582,9 @@ let formVerifyStructure (f: FormSoA) (errRowOut: int array) : int =
             decreases (defLim - dfi)
             let dps = df.ParamStart.[dfi].Idx
             let dpc = df.ParamCnt.[dfi].Idx
-            if df.WrittenParamsStated.[dfi].Val = 0 then
+            if df.WrittenParamsStated.[dfi].Val = 0 || dpc < 0 then
                 errRowOut.[0] <- dfi
                 code <- FVER_BROKEN_SILENT_ZERO_MARK
-            elif df.OverTheLimit.[dfi].Val <> 0 || dpc > FORM_MAX_TVAR_LEGACY then
-                errRowOut.[0] <- dfi
-                code <- FVER_NOT_YET_OVER_THE_LIMIT_TYPE_PARAMS
             elif dpc > 0 then
                 if dps < 0 || dps + dpc > f.Counts.[FC_DEF_PARAM] || dps + dpc > dfp.Num.Length then
                     errRowOut.[0] <- dfi
@@ -3609,8 +3609,22 @@ let formVerifyStructure (f: FormSoA) (errRowOut: int array) : int =
                                 pj <- pj + 1
                         pi <- pi + 1
             dfi <- dfi + 1
-        if code = FVER_OK && f.TargetInfo.[FT_OVER_LIMIT_CNT] > 0 then
-            code <- FVER_NOT_YET_OVER_THE_LIMIT_TYPE_PARAMS
+        // 5b. Dedicated `FTY_TVAR` structural check: every type variable row has `DataId >= 0 && ArgCnt = 0`,
+        //     strictly distinct from `FTY_DATA` (zero odd-`TData` encoding collision for arbitrary `a >= 0`).
+        let ttChk = f.TypeTbl
+        let ttLim = formClampLim f.Counts.[FC_TYPE] ttChk.Kind.Length
+        let mutable tti = 0
+        while tti < ttLim && code = FVER_OK do
+            invariant (0 <= tti && tti <= ttLim)
+            decreases (ttLim - tti)
+            let tk = ttChk.Kind.[tti].Val
+            if tk <= FTY_NONE || tk > FTY_TVAR then
+                errRowOut.[0] <- tti
+                code <- FVER_BROKEN_SILENT_ZERO_MARK
+            elif tk = FTY_TVAR && (ttChk.DataId.[tti].Idx < 0 || ttChk.ArgCnt.[tti].Idx <> 0) then
+                errRowOut.[0] <- tti
+                code <- FVER_BROKEN_SILENT_ZERO_MARK
+            tti <- tti + 1
 
         // 6. `Outside`
         let outLim = formClampLim f.Counts.[FC_OUTSIDE] ou.ActNum.Length
@@ -4636,10 +4650,13 @@ let formDumpToBuffer (f: FormSoA) (src: int array) (outBuf: int array) : int =
         invariant (0 <= tyi && tyi <= tyLim)
         decreases (tyLim - tyi)
         formBufWriteStr outBuf pos "  t"; formBufWriteInt outBuf pos tyi
-        formBufWriteStr outBuf pos ": k="; formBufWriteInt outBuf pos tt.Kind.[tyi].Val
-        formBufWriteStr outBuf pos " data="; formBufWriteInt outBuf pos tt.DataId.[tyi].Idx
-        formBufWriteStr outBuf pos " args="; formBufWriteInt outBuf pos tt.ArgStart.[tyi].Idx
-        formBufWriteStr outBuf pos "+"; formBufWriteInt outBuf pos tt.ArgCnt.[tyi].Idx
+        if tt.Kind.[tyi].Val = FTY_TVAR then
+            formBufWriteStr outBuf pos ": TVar("; formBufWriteInt outBuf pos tt.DataId.[tyi].Idx; formBufWriteStr outBuf pos ")"
+        else
+            formBufWriteStr outBuf pos ": k="; formBufWriteInt outBuf pos tt.Kind.[tyi].Val
+            formBufWriteStr outBuf pos " data="; formBufWriteInt outBuf pos tt.DataId.[tyi].Idx
+            formBufWriteStr outBuf pos " args="; formBufWriteInt outBuf pos tt.ArgStart.[tyi].Idx
+            formBufWriteStr outBuf pos "+"; formBufWriteInt outBuf pos tt.ArgCnt.[tyi].Idx
         formBufWriteStr outBuf pos "\n"
         tyi <- tyi + 1
 

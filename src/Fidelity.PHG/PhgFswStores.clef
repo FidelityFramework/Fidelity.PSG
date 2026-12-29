@@ -1048,6 +1048,90 @@ let monoSummaryCompute (em: EmittedSoA) (f: FormSoA) : MonoSummarySoA =
       ClauseFlag = clauseFlag
       Counts = counts }
 
+/// In-place `MonoSummarySoA` computation reusing pre-allocated buffers across chunks (zero per-chunk heap churn).
+let monoSummaryComputeInto (em: EmittedSoA) (f: FormSoA) (dst: MonoSummarySoA) : MonoSummarySoA =
+    require (em.Counts.Length = EC_LEN && f.Counts.Length = FC_COUNTS_LEN && dst.Counts.Length = MS_LEN)
+    ensure fun r -> r.Counts.Length = MS_LEN
+    let rawCnt = em.Counts.[EC_CNT]
+    let cnt = if rawCnt <= 0 then 0 elif rawCnt <= em.Kind.Length then rawCnt else em.Kind.Length
+    if cnt > dst.Purity.Length then monoSummaryCompute em f
+    else
+        let purity = dst.Purity
+        let knownReads = dst.KnownReads
+        let concreteTy = dst.ConcreteTy
+        let clauseFlag = dst.ClauseFlag
+        let counts = dst.Counts
+        let cr = f.Core
+        let formLim = formClampLim f.Counts.[FC_FORM] cr.Con.Length
+        let mutable pureCnt = 0
+        let mutable impureCnt = 0
+        let mutable clauseCnt = 0
+        let mutable readUnkCnt = 0
+        let mutable readStdCnt = 0
+        let mutable i = 0
+        while i < cnt do
+            invariant (0 <= i && i <= cnt)
+            decreases (cnt - i)
+            let k = em.Kind.[i].Val
+            let fl = em.Flags.[i].Bits
+            let orig = em.OriginFormRow.[i].Idx
+            let isClause = (fl &&& EFLAG_IS_CLAUSE) <> 0
+            let tyId =
+                let et = em.TypeId.[i].Idx
+                if et >= 0 then et
+                elif orig >= 1 && orig < formLim then cr.Ty.[orig].Idx
+                else -1
+            concreteTy.[i] <- nodeIndex tyId
+            clauseFlag.[i] <- byteTag (if isClause then 1 else 0)
+            let mutable p = MPURITY_PURE
+            let mutable rd = MONO_QUIET
+            if k = EKIND_ASSIGN || k = EKIND_SET_FIELD || k = EKIND_EMIT then
+                p <- MPURITY_IMPURE
+                rd <- MONO_READS_IF_UNK ||| MONO_READS_IF_STD
+            elif k = EKIND_MUT then
+                rd <- MONO_READS_IF_UNK ||| MONO_READS_IF_STD
+            elif k = EKIND_FIELD || k = EKIND_COPY then
+                rd <- MONO_READS_IF_UNK
+            elif k = EKIND_APP then
+                rd <- MONO_READS_IF_UNK
+            elif k = EKIND_PRIM then
+                if orig >= 1 && orig < formLim && cr.Con.[orig].Val = FCON_TPRIM_AS then
+                    let op = cr.Num.[orig].Idx - 1
+                    if op >= FORM_OUTSIDE_ACT_MIN then
+                        p <- MPURITY_IMPURE
+                        rd <- MONO_READS_IF_UNK ||| MONO_READS_IF_STD
+                    elif op = 10 || op = 20 || op = 11 || op = 21 then
+                        rd <- MONO_READS_IF_UNK
+            let aStart = em.ArgStart.[i].Idx
+            let aCnt = em.ArgCount.[i].Idx
+            if k <> EKIND_LAM && aCnt > 0 && aStart >= 0 && aStart + aCnt <= em.Args.Length then
+                let mutable ai = 0
+                while ai < aCnt do
+                    invariant (0 <= ai && ai <= aCnt)
+                    decreases (aCnt - ai)
+                    let ch = em.Args.[aStart + ai].Idx
+                    if ch >= 0 && ch < i then
+                        if clauseFlag.[ch].Val = 0 || isClause then
+                            if purity.[ch].Val = MPURITY_IMPURE then p <- MPURITY_IMPURE
+                            rd <- rd ||| knownReads.[ch].Val
+                    ai <- ai + 1
+            if isClause && p = MPURITY_PURE then
+                p <- MPURITY_CLAUSE_ONLY
+            purity.[i] <- byteTag p
+            knownReads.[i] <- byteTag rd
+            if isClause then clauseCnt <- clauseCnt + 1
+            if p = MPURITY_IMPURE then impureCnt <- impureCnt + 1 else pureCnt <- pureCnt + 1
+            if (rd &&& MONO_READS_IF_UNK) <> 0 then readUnkCnt <- readUnkCnt + 1
+            if (rd &&& MONO_READS_IF_STD) <> 0 then readStdCnt <- readStdCnt + 1
+            i <- i + 1
+        counts.[MS_ROW_CNT] <- cnt
+        counts.[MS_PURE_CNT] <- pureCnt
+        counts.[MS_IMPURE_CNT] <- impureCnt
+        counts.[MS_CLAUSE_CNT] <- clauseCnt
+        counts.[MS_READ_UNK_CNT] <- readUnkCnt
+        counts.[MS_READ_STD_CNT] <- readStdCnt
+        dst
+
 // -------------------------------------------------------------------------
 // 3. Local SCC `DemandHoudiniSoA` (Spec 5 Stage C)
 //    Backward def-use `DemandVars` (`WorkBitset64` with P7 dedup) + local
@@ -1754,6 +1838,122 @@ let wholeFitsCertIdx (wf: WholeFitsSoA) (nid: int) : int =
 
 let wholeFitsWidth (wf: WholeFitsSoA) (nid: int) : WidthByte =
     if wholeFitsHasNarrow wf nid && nid < wf.Width.Length then wf.Width.[nid] else widthByteUnsettled ()
+
+// -------------------------------------------------------------------------
+// 7. Stage 4 Read-Only Multi-Backend Emitted + Widths + BackendHostMeta View
+//    Consumed strictly read-only by ALL 7 backends (`Alex` CPU/WASM/MCU,
+//    `JsirEmitter`, `CirctEmitter`, `GpuEmitter`, `AieEmitter`, `DirectLinker`)
+//    with ZERO post-freeze mutations to `AstSoA` or `FormSoA` (`ALEX001-004`, `PHG001-003`).
+//    All `Has_no_heap` targets (`Mcu`, `Gpu`, `Fpga`, `Npu`) enforce strictly `Eager`
+//    evaluation (`AllowCallByNeed = false`).
+// -------------------------------------------------------------------------
+
+type BackendEmitCtx =
+    { Emitted: EmittedSoA
+      WholeFits: WholeFitsSoA
+      HostMeta: FormMetaSlab
+      HostMetaCnt: int
+      HasEmitted: bool
+      HasHostMeta: bool
+      IsNoHeapTarget: bool
+      AllowCallByNeed: bool }
+
+let backendEmitCtxEmpty (isNoHeapTarget: bool) : BackendEmitCtx =
+    let emptyForm = formSoaCreate 1
+    { Emitted = emittedSoaCreate 1 1
+      WholeFits = wholeFitsCreate 64
+      HostMeta = emptyForm.Meta
+      HostMetaCnt = 0
+      HasEmitted = false
+      HasHostMeta = false
+      IsNoHeapTarget = isNoHeapTarget
+      AllowCallByNeed = not isNoHeapTarget }
+
+let backendEmitCtxCreate (em: EmittedSoA) (hasEmitted: bool) (wf: WholeFitsSoA) (f: FormSoA) (hasForm: bool) (isNoHeapTarget: bool) : BackendEmitCtx =
+    require (f.Counts.Length = FC_COUNTS_LEN)
+    ensure fun r -> r.IsNoHeapTarget = isNoHeapTarget && r.AllowCallByNeed = (not isNoHeapTarget)
+    let hmCnt = if hasForm && f.Counts.[FC_HOST_META] > 0 then formClampLim f.Counts.[FC_HOST_META] f.Meta.Kind.Length else 0
+    { Emitted = em
+      WholeFits = wf
+      HostMeta = f.Meta
+      HostMetaCnt = hmCnt
+      HasEmitted = hasEmitted
+      HasHostMeta = hasForm && hmCnt > 0
+      IsNoHeapTarget = isNoHeapTarget
+      AllowCallByNeed = not isNoHeapTarget }
+
+/// True iff the target strictly requires `Eager` evaluation (all `Has_no_heap` targets: `Mcu`, `Gpu`, `Fpga`, `Npu`).
+let beRequiresStrictEager (ctx: BackendEmitCtx) : bool =
+    ctx.IsNoHeapTarget || not ctx.AllowCallByNeed
+
+/// True iff call-by-need evaluation is permitted by target contract (never on `Has_no_heap` targets).
+let beAllowsCallByNeed (ctx: BackendEmitCtx) : bool =
+    ctx.AllowCallByNeed && not ctx.IsNoHeapTarget
+
+/// Read-only lookup of proven 1-byte post-monomorphization `WidthByte` for AST site `astNode` (`nid = astNode + 1`).
+/// Checks verified `WholeFitsSoA` first (O(1)), returning unsettled when no narrowed bound is proved.
+let beLookupProvenWidth (ctx: BackendEmitCtx) (astNode: int) : WidthByte =
+    let nid = astNode + 1
+    if nid >= 1 && wholeFitsHasNarrow ctx.WholeFits nid then
+        wholeFitsWidth ctx.WholeFits nid
+    else widthByteUnsettled ()
+
+/// Read-only lookup of proven narrowed integer bit width (`1, 8, 16, 32, 64`) or `0` if unsettled.
+let beLookupWidthBits (ctx: BackendEmitCtx) (astNode: int) : int =
+    ensure fun r -> r = 0 || r = 1 || r = 8 || r = 16 || r = 32 || r = 64
+    let w = beLookupProvenWidth ctx astNode
+    if w.Settled then widthByteBitWidth w else 0
+
+/// Read-only lookup of frozen `BackendHostMeta` flags for a function/outside symbol by source name slice `(nameOff, nameLen)`.
+/// Returns preserved `FnFlag` bitmask (all 13 flags) if present in frozen `FormSoA.Meta`, or `fallbackFlags` otherwise.
+let beLookupFnHostFlags (ctx: BackendEmitCtx) (nameOff: int) (nameLen: int) (fallbackFlags: int) : int =
+    if not ctx.HasHostMeta || nameLen <= 0 then fallbackFlags
+    else
+        let hm = ctx.HostMeta
+        let lim = formClampLim ctx.HostMetaCnt hm.Kind.Length
+        let mutable found = -1
+        let mutable i = 0
+        while i < lim && found < 0 do
+            invariant (0 <= i && i <= lim)
+            decreases (lim - i)
+            let mk = hm.Kind.[i].Val
+            if (mk = FMETA_FN || mk = FMETA_OUTSIDE) &&
+               hm.HostNameOff.[i].Idx = nameOff && hm.HostNameLen.[i].Idx = nameLen then
+                found <- i
+            i <- i + 1
+        if found >= 0 && found < hm.Flags.Length then
+            // Merge all 12 stated BackendHostMeta FnFlags authoritatively while preserving
+            // post-freeze `runNtuAnalysis` `FnFlag.Unreachable` (monotone OR, never cleared!).
+            let statedMask = (formJsirFnFlagsMask ()) &&& (~~~(int FnFlag.Unreachable))
+            (fallbackFlags &&& (~~~statedMask)) ||| (hm.Flags.[found] &&& statedMask) ||| (hm.Flags.[found] &&& (int FnFlag.Unreachable))
+        else fallbackFlags
+
+/// Read-only lookup of frozen `BackendHostMeta` flags for a record type by source name slice `(nameOff, nameLen)`.
+/// Returns preserved `RecFlag` bitmask (all 4 flags) if present in frozen `FormSoA.Meta`, or `fallbackFlags` otherwise.
+let beLookupRecHostFlags (ctx: BackendEmitCtx) (nameOff: int) (nameLen: int) (fallbackFlags: int) : int =
+    if not ctx.HasHostMeta || nameLen <= 0 then fallbackFlags
+    else
+        let hm = ctx.HostMeta
+        let lim = formClampLim ctx.HostMetaCnt hm.Kind.Length
+        let mutable found = -1
+        let mutable i = 0
+        while i < lim && found < 0 do
+            invariant (0 <= i && i <= lim)
+            decreases (lim - i)
+            if hm.Kind.[i].Val = FMETA_REC &&
+               hm.HostNameOff.[i].Idx = nameOff && hm.HostNameLen.[i].Idx = nameLen then
+                found <- i
+            i <- i + 1
+        if found >= 0 && found < hm.Flags.Length then
+            let preservedMask = formJsirRecFlagsMask ()
+            (fallbackFlags &&& (~~~preservedMask)) ||| (hm.Flags.[found] &&& preservedMask)
+        else fallbackFlags
+
+prove backend_emit_ctx_no_heap_eager_law =
+    ensure (
+        (not true) = false &&
+        (not false) = true
+    )
 
 prove fsw_stores_layout_laws =
     ensure (

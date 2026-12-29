@@ -3680,6 +3680,16 @@ let emittedSoaCreate (rowCap: int) (argCap: int) : EmittedSoA =
       ConstRealBits = Array.zeroCreate realCap
       Counts = Array.zeroCreate EC_LEN }
 
+/// Reset `EmittedSoA` counts and dirty bitsets in O(touched) for zero-allocation chunk reuse across `FormKernelDriver`.
+let emittedReset (em: EmittedSoA) : unit =
+    if em.Counts.Length >= EC_LEN then
+        em.Counts.[EC_CNT] <- 0
+        em.Counts.[EC_ARG_TOP] <- 0
+        em.Counts.[EC_OVERFLOW] <- 0
+        em.Counts.[EC_REAL_CNT] <- 0
+        wbResetDirty em.ElidedCheckBits
+        wbResetDirty em.CheckDischargedBits
+
 let emittedGrowByteArr (src: ByteTag array) (used: int) (nc: int) : ByteTag array =
     require (nc >= 1)
     let dst : ByteTag array = Array.zeroCreate nc
