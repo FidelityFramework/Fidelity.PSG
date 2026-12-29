@@ -4823,17 +4823,19 @@ let phgDigest256Words (words: int array) (start: int) (len: int) (outDigest: int
 
 let phgGcdPositive (a0: int) (b0: int) : int =
     ensure fun r -> r >= 0
-    let mutable a = if a0 < 0 then (if a0 = -9223372036854775808 then 0 else 0 - a0) else a0
-    let mutable b = if b0 < 0 then (if b0 = -9223372036854775808 then 0 else 0 - b0) else b0
-    let mutable steps = 0
-    while b > 0 && steps < 128 do
-        invariant (0 <= steps && steps <= 128 && a >= 0 && b >= 0)
-        decreases (128 - steps)
-        let t = a % b
-        a <- b
-        b <- t
-        steps <- steps + 1
-    a
+    if a0 = -9223372036854775808 || b0 = -9223372036854775808 then 1
+    else
+        let mutable a = if a0 < 0 then 0 - a0 else a0
+        let mutable b = if b0 < 0 then 0 - b0 else b0
+        let mutable steps = 0
+        while b > 0 && steps < 128 do
+            invariant (0 <= steps && steps <= 128 && a >= 0 && b >= 0)
+            decreases (128 - steps)
+            let t = a % b
+            a <- b
+            b <- t
+            steps <- steps + 1
+        a
 
 /// Canonical `LinearRules.norm` 256-bit digest for a linear inequality `sum_i (coeffs[i] * varIds[i]) <= rhs`:
 ///   - Drops zero-coefficient terms

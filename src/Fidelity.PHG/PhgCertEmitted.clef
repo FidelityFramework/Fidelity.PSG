@@ -4025,6 +4025,102 @@ let certBufImportSliceRebased (dstCbBox: CertBufSoA array) (srcCb: CertBufSoA) (
                 k <- k + 1
             dstBase
 
+/// Clone an existing certificate `srcIdx` ALREADY residing inside `dstCbBox.[0]` into a fresh row at the tail
+/// of `dstCbBox.[0]` WITHOUT shifting its already-rebased internal child-cert indices (`CFAM_STAR_HUB_BRIDGE` / `CFAM_SEQUENT_DAG`).
+/// Used when rebasing shared worker/cached certificates to distinct parent `NeedId`s so in-place `certBindRow` never clobbers an earlier binding.
+/// Returns the new certificate index, or `-1` on invalid bounds.
+let certBufCloneInPlace (dstCbBox: CertBufSoA array) (srcIdx: int) : int =
+    require (dstCbBox.Length >= 1)
+    let d0 = dstCbBox.[0]
+    let curCnt = d0.Hdr.[CH_CERT_CNT]
+    if srcIdx < 0 || srcIdx >= curCnt || srcIdx >= d0.CertFamily.Length || d0.Hdr.[CH_OVERFLOW] <> 0 then -1
+    else
+        let pLen = d0.CertPremiseLen.[srcIdx].Idx
+        let l32 = d0.CertI32Len.[srcIdx].Idx
+        let l64 = d0.CertI64Len.[srcIdx].Idx
+        let lB = d0.CertByteLen.[srcIdx].Idx
+        let need32 = d0.Hdr.[CH_I32_TOP] + (if l32 > 0 then l32 else 0)
+        let need64 = d0.Hdr.[CH_I64_TOP] + (if pLen > 0 then pLen else 0) + (if l64 > 0 then l64 else 0)
+        let needB = d0.Hdr.[CH_BYTE_TOP] + (if lB > 0 then lB else 0)
+        let d1 = certBufGrow d0 (curCnt + 1) need32 need64 needB
+        dstCbBox.[0] <- d1
+        if curCnt >= d1.CertFamily.Length || d1.Hdr.[CH_OVERFLOW] <> 0 || srcIdx >= d1.CertFamily.Length then -1
+        else
+            let pOff0 = d1.CertPremiseOff.[srcIdx].Idx
+            let o320 = d1.CertI32Off.[srcIdx].Idx
+            let o640 = d1.CertI64Off.[srcIdx].Idx
+            let oB0 = d1.CertByteOff.[srcIdx].Idx
+            let dPOff = d1.Hdr.[CH_I64_TOP]
+            if pLen > 0 && pOff0 >= 0 && pOff0 + pLen <= d1.I64Pool.Length && dPOff >= 0 && dPOff + pLen <= d1.I64Pool.Length then
+                Array.blit d1.I64Pool pOff0 d1.I64Pool dPOff pLen
+                d1.Hdr.[CH_I64_TOP] <- dPOff + pLen
+            let d32Off = d1.Hdr.[CH_I32_TOP]
+            if l32 > 0 && o320 >= 0 && o320 + l32 <= d1.I32Pool.Length && d32Off >= 0 && d32Off + l32 <= d1.I32Pool.Length then
+                Array.blit d1.I32Pool o320 d1.I32Pool d32Off l32
+                d1.Hdr.[CH_I32_TOP] <- d32Off + l32
+            let d64Off = d1.Hdr.[CH_I64_TOP]
+            if l64 > 0 && o640 >= 0 && o640 + l64 <= d1.I64Pool.Length && d64Off >= 0 && d64Off + l64 <= d1.I64Pool.Length then
+                Array.blit d1.I64Pool o640 d1.I64Pool d64Off l64
+                d1.Hdr.[CH_I64_TOP] <- d64Off + l64
+            let dBOff = d1.Hdr.[CH_BYTE_TOP]
+            if lB > 0 && oB0 >= 0 && oB0 + lB <= d1.BytePool.Length && dBOff >= 0 && dBOff + lB <= d1.BytePool.Length then
+                Array.blit d1.BytePool oB0 d1.BytePool dBOff lB
+                d1.Hdr.[CH_BYTE_TOP] <- dBOff + lB
+            let fam = d1.CertFamily.[srcIdx].Val
+            d1.CertFamily.[curCnt] <- byteTag fam
+            d1.CertFlags.[curCnt] <- d1.CertFlags.[srcIdx]
+            d1.CertSite.[curCnt] <- d1.CertSite.[srcIdx]
+            d1.CertOwner.[curCnt] <- d1.CertOwner.[srcIdx]
+            d1.CertNeedId.[curCnt] <- d1.CertNeedId.[srcIdx]
+            d1.CertGoalTag.[curCnt] <- d1.CertGoalTag.[srcIdx]
+            d1.CertPremiseHash.[curCnt] <- d1.CertPremiseHash.[srcIdx]
+            d1.CertGoalHash.[curCnt] <- d1.CertGoalHash.[srcIdx]
+            d1.CertPremiseOff.[curCnt] <- nodeIndex dPOff
+            d1.CertPremiseLen.[curCnt] <- nodeIndex (if pLen > 0 then pLen else 0)
+            d1.CertI32Off.[curCnt] <- nodeIndex d32Off
+            d1.CertI32Len.[curCnt] <- nodeIndex (if l32 > 0 then l32 else 0)
+            d1.CertI64Off.[curCnt] <- nodeIndex d64Off
+            d1.CertI64Len.[curCnt] <- nodeIndex (if l64 > 0 then l64 else 0)
+            d1.CertByteOff.[curCnt] <- nodeIndex dBOff
+            d1.CertByteLen.[curCnt] <- nodeIndex (if lB > 0 then lB else 0)
+            d1.CertVerdict.[curCnt] <- d1.CertVerdict.[srcIdx]
+            d1.Hdr.[CH_CERT_CNT] <- curCnt + 1
+            if fam >= 0 && fam <= 63 then
+                d1.Hdr.[CH_FAM_MASK] <- d1.Hdr.[CH_FAM_MASK] ||| (1 <<< fam)
+            curCnt
+
+/// Rebase a verified `CFAM_SEQUENT_DAG` certificate's goal conclusion hash from `oldGoalH` to `newGoalH`
+/// when a shard/cached contract row is re-indexed to a new parent `NeedId` (`row = first + projection`).
+/// Only rewrites non-`CDAG_STEP_FACT` step hashes matching `oldGoalH` so `CDAG_STEP_FACT` leaf premises stay untouched.
+let certRebindSequentGoal (cb: CertBufSoA) (cIdx: int) (oldGoalH: int) (newGoalH: int) : unit =
+    if cIdx >= 0 && cIdx < cb.Hdr.[CH_CERT_CNT] && cIdx < cb.CertFamily.Length &&
+       oldGoalH <> 0 && newGoalH <> 0 && oldGoalH <> newGoalH &&
+       cb.CertFamily.[cIdx].Val = CFAM_SEQUENT_DAG then
+        let i32Off = cb.CertI32Off.[cIdx].Idx
+        let i32Len = cb.CertI32Len.[cIdx].Idx
+        let i64Off = cb.CertI64Off.[cIdx].Idx
+        let i64Len = cb.CertI64Len.[cIdx].Idx
+        if i32Len >= 3 && i32Off >= 0 && i32Off + i32Len <= cb.I32Pool.Length &&
+           i64Off >= 0 && i64Off + i64Len <= cb.I64Pool.Length then
+            let stepCnt = cb.I32Pool.[i32Off].Idx
+            let renCnt = cb.I32Pool.[i32Off + 1].Idx
+            let mrenCnt = cb.I32Pool.[i32Off + 2].Idx
+            let stepBase = i32Off + 3 + renCnt * 2 + mrenCnt * 2
+            if stepCnt >= 1 && renCnt >= 0 && mrenCnt >= 0 &&
+               stepBase >= i32Off && stepBase + stepCnt * 3 <= i32Off + i32Len &&
+               i64Len >= stepCnt * 4 then
+                let mutable s = 0
+                while s < stepCnt do
+                    invariant (0 <= s && s <= stepCnt)
+                    decreases (stepCnt - s)
+                    let sOp = cb.I32Pool.[stepBase + s * 3].Idx
+                    if sOp <> CDAG_STEP_FACT then
+                        let hPos = i64Off + s * 4
+                        if hPos >= 0 && hPos + 1 < cb.I64Pool.Length then
+                            if cb.I64Pool.[hPos] = oldGoalH then cb.I64Pool.[hPos] <- newGoalH
+                            if cb.I64Pool.[hPos + 1] = oldGoalH then cb.I64Pool.[hPos + 1] <- newGoalH
+                    s <- s + 1
+
 /// Encode a complete versioned 256-bit checksummed Wire Bundle (`CLEFWIR1`):
 ///   - `UnitDigest0..3` (256-bit unit identity)
 ///   - Exact decimal `FormSoA` constants (`RealDecDigits` + canonical `(signedMantissa, exp10)`)
