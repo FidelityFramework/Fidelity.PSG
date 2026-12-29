@@ -1850,20 +1850,48 @@ let wholeFitsWidth (wf: WholeFitsSoA) (nid: int) : WidthByte =
 
 type BackendEmitCtx =
     { Emitted: EmittedSoA
+      AstToEmitted: NodeIndex array
       WholeFits: WholeFitsSoA
       HostMeta: FormMetaSlab
       HostMetaCnt: int
+      FnMetaHash: NodeIndex array
+      RecMetaHash: NodeIndex array
       HasEmitted: bool
       HasHostMeta: bool
       IsNoHeapTarget: bool
       AllowCallByNeed: bool }
 
+let beNextPow2 (need: int) : int =
+    ensure fun r -> r >= 8 && r <= 1073741824
+    let mutable p = 8
+    let mutable steps = 0
+    while p < need && p <= 536870912 && steps < 28 do
+        invariant (8 <= p && p <= 1073741824 && 0 <= steps && steps <= 28)
+        decreases (28 - steps)
+        p <- p + p
+        steps <- steps + 1
+    p
+
+let beMetaSlot (nameOff: int) (nameLen: int) (cap: int) : int =
+    require (cap >= 8)
+    ensure fun r -> 0 <= r && r < cap
+    let o = if nameOff >= 0 then nameOff else 0
+    let l = if nameLen >= 0 then nameLen else 0
+    let h = ((o * 65599) ^^^ (l * 131)) % cap
+    if h >= 0 && h < cap then h else 0
+
 let backendEmitCtxEmpty (isNoHeapTarget: bool) : BackendEmitCtx =
     let emptyForm = formSoaCreate 1
+    let emptyMap : NodeIndex array = Array.create 1 (nodeIndex (-1))
+    let emptyFnH : NodeIndex array = Array.create 8 (nodeIndex (-1))
+    let emptyRecH : NodeIndex array = Array.create 8 (nodeIndex (-1))
     { Emitted = emittedSoaCreate 1 1
+      AstToEmitted = emptyMap
       WholeFits = wholeFitsCreate 64
       HostMeta = emptyForm.Meta
       HostMetaCnt = 0
+      FnMetaHash = emptyFnH
+      RecMetaHash = emptyRecH
       HasEmitted = false
       HasHostMeta = false
       IsNoHeapTarget = isNoHeapTarget
@@ -1873,11 +1901,95 @@ let backendEmitCtxCreate (em: EmittedSoA) (hasEmitted: bool) (wf: WholeFitsSoA) 
     require (f.Counts.Length = FC_COUNTS_LEN)
     ensure fun r -> r.IsNoHeapTarget = isNoHeapTarget && r.AllowCallByNeed = (not isNoHeapTarget)
     let hmCnt = if hasForm && f.Counts.[FC_HOST_META] > 0 then formClampLim f.Counts.[FC_HOST_META] f.Meta.Kind.Length else 0
+    // Build O(1) `AstToEmitted` index mapping `astNode -> emRow` (preferring rows with verified `ProvenCertIdx >= 0`).
+    let mutable astToEm : NodeIndex array = Array.create 1 (nodeIndex (-1))
+    let mutable effHasEmitted = false
+    if hasEmitted && hasForm && em.Counts.Length = EC_LEN && em.Counts.[EC_CNT] > 0 then
+        let emCnt = formClampLim em.Counts.[EC_CNT] em.OriginFormRow.Length
+        let formLim = formClampLim f.Counts.[FC_FORM] f.Core.From.Length
+        let mutable maxAst = -1
+        let mutable ei = 0
+        while ei < emCnt do
+            invariant (0 <= ei && ei <= emCnt)
+            decreases (emCnt - ei)
+            let fr = em.OriginFormRow.[ei].Idx
+            if fr >= 1 && fr < formLim then
+                let an = f.Core.From.[fr].Idx
+                if an > maxAst then maxAst <- an
+            ei <- ei + 1
+        if maxAst >= 0 && maxAst < 16777216 then
+            let idxArr : NodeIndex array = Array.create (maxAst + 1) (nodeIndex (-1))
+            ei <- 0
+            while ei < emCnt do
+                invariant (0 <= ei && ei <= emCnt)
+                decreases (emCnt - ei)
+                let fr = em.OriginFormRow.[ei].Idx
+                if fr >= 1 && fr < formLim then
+                    let an = f.Core.From.[fr].Idx
+                    if an >= 0 && an < idxArr.Length then
+                        let prev = idxArr.[an].Idx
+                        let hasCert = ei < em.ProvenCertIdx.Length && em.ProvenCertIdx.[ei].Idx >= 0 && ei < em.ProvenWidth.Length && em.ProvenWidth.[ei].Settled
+                        let prevHasCert = prev >= 0 && prev < em.ProvenCertIdx.Length && em.ProvenCertIdx.[prev].Idx >= 0 && prev < em.ProvenWidth.Length && em.ProvenWidth.[prev].Settled
+                        if prev < 0 || (hasCert && not prevHasCert) then
+                            idxArr.[an] <- nodeIndex ei
+                ei <- ei + 1
+            astToEm <- idxArr
+            effHasEmitted <- true
+    // Build O(1) open-addressing hash indices for frozen `BackendHostMeta` (eliminates O(N^2) backend flag scans).
+    let hashCap = beNextPow2 (hmCnt * 2 + 8)
+    let fnMetaH : NodeIndex array = Array.create hashCap (nodeIndex (-1))
+    let recMetaH : NodeIndex array = Array.create hashCap (nodeIndex (-1))
+    if hasForm && hmCnt > 0 then
+        let hm = f.Meta
+        let lim = formClampLim hmCnt hm.Kind.Length
+        let mutable mi = 0
+        while mi < lim do
+            invariant (0 <= mi && mi <= lim)
+            decreases (lim - mi)
+            let mk = hm.Kind.[mi].Val
+            let noff = hm.HostNameOff.[mi].Idx
+            let nlen = hm.HostNameLen.[mi].Idx
+            if nlen > 0 && (mk = FMETA_FN || mk = FMETA_OUTSIDE) then
+                let mutable slot = beMetaSlot noff nlen hashCap
+                let mutable probes = 0
+                let mutable doneIns = false
+                while probes < hashCap && not doneIns do
+                    invariant (0 <= probes && probes <= hashCap && 0 <= slot && slot < hashCap)
+                    decreases (hashCap - probes)
+                    let cur = fnMetaH.[slot].Idx
+                    if cur < 0 then
+                        fnMetaH.[slot] <- nodeIndex mi
+                        doneIns <- true
+                    elif cur < lim && hm.HostNameOff.[cur].Idx = noff && hm.HostNameLen.[cur].Idx = nlen then
+                        doneIns <- true
+                    else
+                        slot <- if slot + 1 < hashCap then slot + 1 else 0
+                    probes <- probes + 1
+            elif nlen > 0 && mk = FMETA_REC then
+                let mutable slot = beMetaSlot noff nlen hashCap
+                let mutable probes = 0
+                let mutable doneIns = false
+                while probes < hashCap && not doneIns do
+                    invariant (0 <= probes && probes <= hashCap && 0 <= slot && slot < hashCap)
+                    decreases (hashCap - probes)
+                    let cur = recMetaH.[slot].Idx
+                    if cur < 0 then
+                        recMetaH.[slot] <- nodeIndex mi
+                        doneIns <- true
+                    elif cur < lim && hm.HostNameOff.[cur].Idx = noff && hm.HostNameLen.[cur].Idx = nlen then
+                        doneIns <- true
+                    else
+                        slot <- if slot + 1 < hashCap then slot + 1 else 0
+                    probes <- probes + 1
+            mi <- mi + 1
     { Emitted = em
+      AstToEmitted = astToEm
       WholeFits = wf
       HostMeta = f.Meta
       HostMetaCnt = hmCnt
-      HasEmitted = hasEmitted
+      FnMetaHash = fnMetaH
+      RecMetaHash = recMetaH
+      HasEmitted = effHasEmitted
       HasHostMeta = hasForm && hmCnt > 0
       IsNoHeapTarget = isNoHeapTarget
       AllowCallByNeed = not isNoHeapTarget }
@@ -1890,13 +2002,35 @@ let beRequiresStrictEager (ctx: BackendEmitCtx) : bool =
 let beAllowsCallByNeed (ctx: BackendEmitCtx) : bool =
     ctx.AllowCallByNeed && not ctx.IsNoHeapTarget
 
-/// Read-only lookup of proven 1-byte post-monomorphization `WidthByte` for AST site `astNode` (`nid = astNode + 1`).
-/// Checks verified `WholeFitsSoA` first (O(1)), returning unsettled when no narrowed bound is proved.
+/// Read-only O(1) lookup of verified `EmittedSoA` row for AST site `astNode` (`-1` if absent).
+let beLookupEmittedRow (ctx: BackendEmitCtx) (astNode: int) : int =
+    if ctx.HasEmitted && astNode >= 0 && astNode < ctx.AstToEmitted.Length then
+        ctx.AstToEmitted.[astNode].Idx
+    else -1
+
+/// Read-only O(1) lookup of proven `ProvenCertIdx` (`>= 0` if backed by an `emittedVerifyFull`-verified certificate, else `-1`).
+/// Checks verified `EmittedSoA.ProvenCertIdx` first, falling back to `WholeFitsSoA`.
+let beLookupProvenCertIdx (ctx: BackendEmitCtx) (astNode: int) : int =
+    let er = beLookupEmittedRow ctx astNode
+    if er >= 0 && er < ctx.Emitted.ProvenCertIdx.Length && ctx.Emitted.ProvenCertIdx.[er].Idx >= 0 then
+        ctx.Emitted.ProvenCertIdx.[er].Idx
+    else
+        let nid = astNode + 1
+        if nid >= 1 && wholeFitsHasNarrow ctx.WholeFits nid then wholeFitsCertIdx ctx.WholeFits nid
+        else -1
+
+/// Read-only O(1) lookup of proven 1-byte post-monomorphization `WidthByte` for AST site `astNode` (`nid = astNode + 1`).
+/// Consults verified `EmittedSoA.ProvenWidth` (`ProvenCertIdx >= 0`) FIRST, falling back to verified `WholeFitsSoA`.
 let beLookupProvenWidth (ctx: BackendEmitCtx) (astNode: int) : WidthByte =
-    let nid = astNode + 1
-    if nid >= 1 && wholeFitsHasNarrow ctx.WholeFits nid then
-        wholeFitsWidth ctx.WholeFits nid
-    else widthByteUnsettled ()
+    let er = beLookupEmittedRow ctx astNode
+    if er >= 0 && er < ctx.Emitted.ProvenWidth.Length && er < ctx.Emitted.ProvenCertIdx.Length &&
+       ctx.Emitted.ProvenCertIdx.[er].Idx >= 0 && ctx.Emitted.ProvenWidth.[er].Settled then
+        ctx.Emitted.ProvenWidth.[er]
+    else
+        let nid = astNode + 1
+        if nid >= 1 && wholeFitsHasNarrow ctx.WholeFits nid then
+            wholeFitsWidth ctx.WholeFits nid
+        else widthByteUnsettled ()
 
 /// Read-only lookup of proven narrowed integer bit width (`1, 8, 16, 32, 64`) or `0` if unsettled.
 let beLookupWidthBits (ctx: BackendEmitCtx) (astNode: int) : int =
@@ -1904,23 +2038,28 @@ let beLookupWidthBits (ctx: BackendEmitCtx) (astNode: int) : int =
     let w = beLookupProvenWidth ctx astNode
     if w.Settled then widthByteBitWidth w else 0
 
-/// Read-only lookup of frozen `BackendHostMeta` flags for a function/outside symbol by source name slice `(nameOff, nameLen)`.
+/// Read-only O(1) lookup of frozen `BackendHostMeta` flags for a function/outside symbol by source name slice `(nameOff, nameLen)`.
 /// Returns preserved `FnFlag` bitmask (all 13 flags) if present in frozen `FormSoA.Meta`, or `fallbackFlags` otherwise.
 let beLookupFnHostFlags (ctx: BackendEmitCtx) (nameOff: int) (nameLen: int) (fallbackFlags: int) : int =
-    if not ctx.HasHostMeta || nameLen <= 0 then fallbackFlags
+    if not ctx.HasHostMeta || nameLen <= 0 || ctx.FnMetaHash.Length < 8 then fallbackFlags
     else
         let hm = ctx.HostMeta
         let lim = formClampLim ctx.HostMetaCnt hm.Kind.Length
+        let cap = ctx.FnMetaHash.Length
+        let mutable slot = beMetaSlot nameOff nameLen cap
+        let mutable probes = 0
         let mutable found = -1
-        let mutable i = 0
-        while i < lim && found < 0 do
-            invariant (0 <= i && i <= lim)
-            decreases (lim - i)
-            let mk = hm.Kind.[i].Val
-            if (mk = FMETA_FN || mk = FMETA_OUTSIDE) &&
-               hm.HostNameOff.[i].Idx = nameOff && hm.HostNameLen.[i].Idx = nameLen then
-                found <- i
-            i <- i + 1
+        let mutable stopped = false
+        while probes < cap && found < 0 && not stopped do
+            invariant (0 <= probes && probes <= cap && 0 <= slot && slot < cap)
+            decreases (cap - probes)
+            let cur = ctx.FnMetaHash.[slot].Idx
+            if cur < 0 then stopped <- true
+            elif cur < lim && hm.HostNameOff.[cur].Idx = nameOff && hm.HostNameLen.[cur].Idx = nameLen then
+                found <- cur
+            else
+                slot <- if slot + 1 < cap then slot + 1 else 0
+            probes <- probes + 1
         if found >= 0 && found < hm.Flags.Length then
             // Merge all 12 stated BackendHostMeta FnFlags authoritatively while preserving
             // post-freeze `runNtuAnalysis` `FnFlag.Unreachable` (monotone OR, never cleared!).
@@ -1928,22 +2067,28 @@ let beLookupFnHostFlags (ctx: BackendEmitCtx) (nameOff: int) (nameLen: int) (fal
             (fallbackFlags &&& (~~~statedMask)) ||| (hm.Flags.[found] &&& statedMask) ||| (hm.Flags.[found] &&& (int FnFlag.Unreachable))
         else fallbackFlags
 
-/// Read-only lookup of frozen `BackendHostMeta` flags for a record type by source name slice `(nameOff, nameLen)`.
+/// Read-only O(1) lookup of frozen `BackendHostMeta` flags for a record type by source name slice `(nameOff, nameLen)`.
 /// Returns preserved `RecFlag` bitmask (all 4 flags) if present in frozen `FormSoA.Meta`, or `fallbackFlags` otherwise.
 let beLookupRecHostFlags (ctx: BackendEmitCtx) (nameOff: int) (nameLen: int) (fallbackFlags: int) : int =
-    if not ctx.HasHostMeta || nameLen <= 0 then fallbackFlags
+    if not ctx.HasHostMeta || nameLen <= 0 || ctx.RecMetaHash.Length < 8 then fallbackFlags
     else
         let hm = ctx.HostMeta
         let lim = formClampLim ctx.HostMetaCnt hm.Kind.Length
+        let cap = ctx.RecMetaHash.Length
+        let mutable slot = beMetaSlot nameOff nameLen cap
+        let mutable probes = 0
         let mutable found = -1
-        let mutable i = 0
-        while i < lim && found < 0 do
-            invariant (0 <= i && i <= lim)
-            decreases (lim - i)
-            if hm.Kind.[i].Val = FMETA_REC &&
-               hm.HostNameOff.[i].Idx = nameOff && hm.HostNameLen.[i].Idx = nameLen then
-                found <- i
-            i <- i + 1
+        let mutable stopped = false
+        while probes < cap && found < 0 && not stopped do
+            invariant (0 <= probes && probes <= cap && 0 <= slot && slot < cap)
+            decreases (cap - probes)
+            let cur = ctx.RecMetaHash.[slot].Idx
+            if cur < 0 then stopped <- true
+            elif cur < lim && hm.HostNameOff.[cur].Idx = nameOff && hm.HostNameLen.[cur].Idx = nameLen then
+                found <- cur
+            else
+                slot <- if slot + 1 < cap then slot + 1 else 0
+            probes <- probes + 1
         if found >= 0 && found < hm.Flags.Length then
             let preservedMask = formJsirRecFlagsMask ()
             (fallbackFlags &&& (~~~preservedMask)) ||| (hm.Flags.[found] &&& preservedMask)

@@ -345,7 +345,6 @@ let freezeBarrierTamper () : bool =
     wk.PureValueKey.[0] <- -5
     wk.ArenaAlign.[0] <- nodeIndex (int ArenaAlignFlag.CacheLine)
     wk.ParamAbiTag.[0] <- nodeIndex 2
-    wk.Extent.[0] <- 77
     wk.BoundsConflict.[0] <- true
     setAt sym.Work.FnFlags 0 (int FnFlag.Unreachable)
     setAt sym.Work.FnRetTy 0 (int PrimType.OctetArr)

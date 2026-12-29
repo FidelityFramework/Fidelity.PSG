@@ -3023,7 +3023,6 @@ type AstWorkSoA : struct(alignment = CacheLine) =
       ParamAbiTag: View<NodeIndex>
       WidthTy: View<NodeIndex>
       WidthF5: View<NodeIndex>
-      Extent: View<int>
       BoundsConflict: View<bool>
       State: View<int>
       FreezeDigest: View<int> }
@@ -3032,7 +3031,6 @@ type AstWorkSoA : struct(alignment = CacheLine) =
                ParamAbiTag.Length = PureValueKey.Length &&
                WidthTy.Length = PureValueKey.Length &&
                WidthF5.Length = PureValueKey.Length &&
-               Extent.Length = PureValueKey.Length &&
                BoundsConflict.Length = PureValueKey.Length &&
                State.Length = AST_WORK_STATE_LEN &&
                FreezeDigest.Length = FREEZE_DIGEST_WORDS)
@@ -3043,27 +3041,25 @@ let astWorkSoaCreate (n: int) : AstWorkSoA =
         r.PureValueKey.Length = n &&
         r.State.Length = AST_WORK_STATE_LEN &&
         r.FreezeDigest.Length = FREEZE_DIGEST_WORDS
-    let a = Arena.create ((n + 8) * 5 + 128)
+    let a = Arena.create ((n + 8) * 4 + 128)
     let c0 : View<int> = Arena.alloc a n
     let c1 : View<NodeIndex> = Arena.alloc a n
     let c2 : View<NodeIndex> = Arena.alloc a n
     let c3 : View<NodeIndex> = Arena.alloc a n
     let c4 : View<NodeIndex> = Arena.alloc a n
     let c5 : View<NodeIndex> = Arena.alloc a n
-    let c6 : View<int> = Arena.alloc a n
-    let c7 : View<bool> = Arena.alloc a n
-    let c8 : View<int> = Arena.alloc a AST_WORK_STATE_LEN
-    let c9 : View<int> = Arena.alloc a FREEZE_DIGEST_WORDS
+    let c6 : View<bool> = Arena.alloc a n
+    let c7 : View<int> = Arena.alloc a AST_WORK_STATE_LEN
+    let c8 : View<int> = Arena.alloc a FREEZE_DIGEST_WORDS
     { PureValueKey = c0
       ArenaAlign = c1
       RuntimeGuard = c2
       ParamAbiTag = c3
       WidthTy = c4
       WidthF5 = c5
-      Extent = c6
-      BoundsConflict = c7
-      State = c8
-      FreezeDigest = c9 }
+      BoundsConflict = c6
+      State = c7
+      FreezeDigest = c8 }
 
 type AstSoA : struct(alignment = CacheLine) =
     { Kind: View<NodeKind>
@@ -3250,7 +3246,6 @@ let astAllocWorkRow (ast: AstSoA) (st: int array) (kind: int) (f1: int) (f2: int
                 wk.ParamAbiTag.[next] <- nodeIndex 0
                 wk.WidthTy.[next] <- nodeIndex 0
                 wk.WidthF5.[next] <- nodeIndex 0
-                wk.Extent.[next] <- 0
                 wk.BoundsConflict.[next] <- false
             next
     elif st.Length <= stSlotIdx StateSlot.AstCnt then -1
@@ -3307,7 +3302,6 @@ let astUnfreezeForSuffix (ast: AstSoA) (startAst: int) : unit =
         wk.ParamAbiTag.[i] <- nodeIndex 0
         wk.WidthTy.[i] <- nodeIndex 0
         wk.WidthF5.[i] <- nodeIndex 0
-        wk.Extent.[i] <- 0
         wk.BoundsConflict.[i] <- false
         i <- i + 1
     wk.State.[AST_WORK_FROZEN] <- 0
