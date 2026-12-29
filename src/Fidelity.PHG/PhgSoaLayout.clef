@@ -7998,7 +7998,7 @@ let phgValueOperandCount (ast: AstSoA) (node: int) : int =
     match toNodeKind (int ast.Kind.[node]) with
     | NodeKind.Tuple | NodeKind.ArrLit -> ast.F2.[node].Idx
     | NodeKind.Record -> ast.F3.[node].Idx + (if ast.F1.[node].Idx >= 0 then 1 else 0)
-    | NodeKind.Unary | NodeKind.TyAnnot | NodeKind.ArrLength | NodeKind.EnumCast | NodeKind.CeYield -> 1
+    | NodeKind.Unary | NodeKind.TyAnnot | NodeKind.Eager | NodeKind.ArrLength | NodeKind.EnumCast | NodeKind.CeYield -> 1
     | _ -> 0
 
 let phgValueOperandSlot (ast: AstSoA) (node: int) (slot: int) : int =
@@ -8016,7 +8016,7 @@ let phgValueOperand (ast: AstSoA) (ex: int array) (node: int) (slot: int) : int 
         if index < 0 then ast.F1.[node].Idx else ex.[index]
     | NodeKind.Unary -> ast.F2.[node].Idx
     | NodeKind.EnumCast -> ast.F3.[node].Idx
-    | NodeKind.TyAnnot | NodeKind.ArrLength | NodeKind.CeYield -> ast.F1.[node].Idx
+    | NodeKind.TyAnnot | NodeKind.Eager | NodeKind.ArrLength | NodeKind.CeYield -> ast.F1.[node].Idx
     | _ -> -1
 
 

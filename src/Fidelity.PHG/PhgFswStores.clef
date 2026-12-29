@@ -328,8 +328,70 @@ let rec formPreMonoMarkSumPat (f: FormSoA) (patRow: int) (sumTypeId: int) (covMa
                         let merged = (covMask.[cidx].Val ||| bm) &&& 7
                         covMask.[cidx] <- byteTag (if (merged &&& 3) = 3 then 7 else merged)
 
+/// Find a nested closed sum type ID inside a 1-arg constructor matching `(sumTypeId, wantCase)` (peeking through `QOr`/`QAs`).
+let rec formPreMonoFindNestedSumType (f: FormSoA) (patRow: int) (sumTypeId: int) (wantCase: int) (depth: int) : int =
+    require (depth >= 0)
+    decreases depth
+    let cr = f.Core
+    let kd = f.Kid
+    let ct = f.CtorTbl
+    let formLim = if f.Counts.Length >= FC_COUNTS_LEN then formClampLim f.Counts.[FC_FORM] cr.Con.Length else 0
+    let ctorLim = if f.Counts.Length >= FC_COUNTS_LEN then f.Counts.[FC_CTOR] else 0
+    if depth <= 0 || patRow < 1 || patRow >= formLim then -1
+    else
+        let pc = cr.Con.[patRow].Val
+        if pc = FCON_QAS then
+            let fs = cr.First.[patRow].Idx
+            if cr.Count.[patRow].Idx >= 1 && fs >= 0 && fs < kd.Node.Length then
+                formPreMonoFindNestedSumType f kd.Node.[fs].Idx sumTypeId wantCase (depth - 1)
+            else -1
+        elif pc = FCON_QOR then
+            let fs = cr.First.[patRow].Idx
+            if cr.Count.[patRow].Idx >= 2 && fs >= 0 && fs + 1 < kd.Node.Length then
+                let t0 = formPreMonoFindNestedSumType f kd.Node.[fs].Idx sumTypeId wantCase (depth - 1)
+                if t0 >= 0 then t0 else formPreMonoFindNestedSumType f kd.Node.[fs + 1].Idx sumTypeId wantCase (depth - 1)
+            else -1
+        elif pc = FCON_QCON && cr.Count.[patRow].Idx = 1 then
+            let cti = cr.Num.[patRow].Idx - 1
+            let pf = cr.First.[patRow].Idx
+            if cti >= 0 && cti < ctorLim && cti < ct.Kind.Length &&
+               ct.Kind.[cti].Val = FCTOR_CASE && formPreMonoCanonSumType f ct.TypeId.[cti].Idx = sumTypeId &&
+               ct.CaseIdx.[cti].Idx = wantCase && pf >= 0 && pf < kd.Node.Length then
+                formPreMonoFindSumType f kd.Node.[pf].Idx 6
+            else -1
+        else -1
+
+/// Mark inner sum constructor coverage inside 1-arg constructor arms matching `(sumTypeId, wantCase)`.
+let rec formPreMonoMarkNestedSumPat (f: FormSoA) (patRow: int) (sumTypeId: int) (wantCase: int) (subTypeId: int) (subMask: ByteTag array) (subTot: int) (depth: int) : unit =
+    require (depth >= 0 && subTot >= 0 && subTot <= subMask.Length)
+    decreases depth
+    let cr = f.Core
+    let kd = f.Kid
+    let ct = f.CtorTbl
+    let formLim = if f.Counts.Length >= FC_COUNTS_LEN then formClampLim f.Counts.[FC_FORM] cr.Con.Length else 0
+    let ctorLim = if f.Counts.Length >= FC_COUNTS_LEN then f.Counts.[FC_CTOR] else 0
+    if depth <= 0 || patRow < 1 || patRow >= formLim || subTot <= 0 then ()
+    else
+        let pc = cr.Con.[patRow].Val
+        if pc = FCON_QAS then
+            let fs = cr.First.[patRow].Idx
+            if cr.Count.[patRow].Idx >= 1 && fs >= 0 && fs < kd.Node.Length then
+                formPreMonoMarkNestedSumPat f kd.Node.[fs].Idx sumTypeId wantCase subTypeId subMask subTot (depth - 1)
+        elif pc = FCON_QOR then
+            let fs = cr.First.[patRow].Idx
+            if cr.Count.[patRow].Idx >= 2 && fs >= 0 && fs + 1 < kd.Node.Length then
+                formPreMonoMarkNestedSumPat f kd.Node.[fs].Idx sumTypeId wantCase subTypeId subMask subTot (depth - 1)
+                formPreMonoMarkNestedSumPat f kd.Node.[fs + 1].Idx sumTypeId wantCase subTypeId subMask subTot (depth - 1)
+        elif pc = FCON_QCON && cr.Count.[patRow].Idx = 1 then
+            let cti = cr.Num.[patRow].Idx - 1
+            let pf = cr.First.[patRow].Idx
+            if cti >= 0 && cti < ctorLim && cti < ct.Kind.Length &&
+               ct.Kind.[cti].Val = FCTOR_CASE && formPreMonoCanonSumType f ct.TypeId.[cti].Idx = sumTypeId &&
+               ct.CaseIdx.[cti].Idx = wantCase && pf >= 0 && pf < kd.Node.Length then
+                formPreMonoMarkSumPat f kd.Node.[pf].Idx subTypeId subMask subTot 6
+
 /// Maranget O(arms * cols) match exhaustiveness checker over frozen `FormSoA` (`FCON_TMATCH`).
-/// Supports catch-all, bool, 2-col bool tuples, `QOr`/`QAs`, nested 1-arg bool constructors (`Some true | Some false | None`),
+/// Supports catch-all, bool, 2-col bool tuples, `QOr`/`QAs`, nested 1-arg bool/sum constructors (`Some true | Some false | None`, `Ok (C0 _) | Ok (C1 _) | Error _`),
 /// and arbitrarily large closed sum types (`> 62` cases via `ByteTag array`).
 /// Returns `FMATCH_COMPLETE`, `FMATCH_INCOMPLETE`, or `FMATCH_ACTIVE_PAT`.
 let formPreMonoCheckMatchMaranget (f: FormSoA) (matchRow: int) : int =
@@ -410,7 +472,43 @@ let formPreMonoCheckMatchMaranget (f: FormSoA) (matchRow: int) : int =
                 while ci < sumCaseTotal && allCases do
                     invariant (0 <= ci && ci <= sumCaseTotal)
                     decreases (sumCaseTotal - ci)
-                    if covMask.[ci].Val < 4 then allCases <- false
+                    if covMask.[ci].Val < 4 then
+                        // Check 1-level nested closed-sum coverage inside 1-arg constructor `ci` (e.g., `Ok (C0 _) | Ok (C1 _)`).
+                        let mutable subTid = -1
+                        let mutable sai = 0
+                        while sai < armCnt && subTid < 0 do
+                            invariant (0 <= sai && sai <= armCnt)
+                            decreases (armCnt - sai)
+                            let armR = kd.Node.[mFirst + 1 + sai].Idx
+                            if armR >= 1 && armR < formLim && cr.Con.[armR].Val = FCON_ARM && cr.Count.[armR].Idx >= 3 then
+                                let af = cr.First.[armR].Idx
+                                if af >= 0 && af + 2 < kd.Node.Length && kd.Node.[af + 1].Idx = -1 then
+                                    subTid <- formPreMonoFindNestedSumType f kd.Node.[af].Idx sumTypeId ci 6
+                            sai <- sai + 1
+                        let subTot = if subTid >= 0 then formPreMonoSumCaseCount f subTid else 0
+                        if subTid >= 0 && subTot > 0 then
+                            let subMask : ByteTag array = Array.zeroCreate subTot
+                            sai <- 0
+                            while sai < armCnt do
+                                invariant (0 <= sai && sai <= armCnt)
+                                decreases (armCnt - sai)
+                                let armR = kd.Node.[mFirst + 1 + sai].Idx
+                                if armR >= 1 && armR < formLim && cr.Con.[armR].Val = FCON_ARM && cr.Count.[armR].Idx >= 3 then
+                                    let af = cr.First.[armR].Idx
+                                    if af >= 0 && af + 2 < kd.Node.Length && kd.Node.[af + 1].Idx = -1 then
+                                        formPreMonoMarkNestedSumPat f kd.Node.[af].Idx sumTypeId ci subTid subMask subTot 6
+                                sai <- sai + 1
+                            let mutable subAll = true
+                            let mutable ski = 0
+                            while ski < subTot && subAll do
+                                invariant (0 <= ski && ski <= subTot)
+                                decreases (subTot - ski)
+                                if subMask.[ski].Val < 4 then subAll <- false
+                                ski <- ski + 1
+                            if subAll then covMask.[ci] <- byteTag 7
+                            else allCases <- false
+                        else
+                            allCases <- false
                     ci <- ci + 1
                 if allCases then FMATCH_COMPLETE
                 elif hasActivePat then FMATCH_ACTIVE_PAT
@@ -1163,11 +1261,508 @@ let formVerifyVersionHint (dh: DemandHoudiniSoA) (hintIdx: int) : int =
             dh.HintVerdict.[hintIdx] <- byteTag v
             v
 
+// -------------------------------------------------------------------------
+// 4. Stage 3 (Spec 5 §3.1): Pure-Clef Demand-Grown `DomTrailSoA`
+//    Hybrid 16-Table Watermark + O(touched) E-Graph & Solver Undo Trail.
+//    Pure-Clef heap SoA tables (PHG001-PHG003 compliant), unbounded growth
+//    (`rule.saturation.unbounded@0239`).
+// -------------------------------------------------------------------------
+
+let literal DOM_WM_SLOTS = 16
+let literal DOM_WM_REL = 0
+let literal DOM_WM_LIN = 1
+let literal DOM_WM_NEQ = 2
+let literal DOM_WM_DISJ = 3
+let literal DOM_WM_VPROV = 4
+let literal DOM_WM_EG_CNT = 5
+let literal DOM_WM_EG_USE = 6
+let literal DOM_WM_EG_HYP = 7
+let literal DOM_WM_EG_WL = 8
+let literal DOM_WM_EG_VG = 9
+let literal DOM_WM_DEF = 10
+let literal DOM_WM_IDX = 11
+let literal DOM_WM_QF = 12
+let literal DOM_WM_SUB = 13
+let literal DOM_WM_BM = 14
+let literal DOM_WM_VAR = 15
+
+let literal DOM_STAT_TOP = 0
+let literal DOM_STAT_PUSHES = 1
+let literal DOM_STAT_POPS = 2
+let literal DOM_STAT_EG_FAST_ROLLBACK = 3
+let literal DOM_STAT_EG_REINDEX_FALLBACK = 4
+let literal DOM_STAT_EG_RESETS = 5
+let literal DOM_STAT_OVERFLOW = 6
+let literal DOM_STAT_LEN = 8
+
+let literal TRAIL_EG_UNION_FULL = 1
+let literal TRAIL_EG_REHASH = 2
+let literal TRAIL_EG_INTERN = 3
+let literal TRAIL_EG_USE_PUSH = 4
+let literal TRAIL_EG_SCALAR = 5
+let literal TRAIL_EG_RESET = 6
+let literal TRAIL_TABLE_CELL = 7
+
+type DomTrailSoA =
+    { FrameCnt: int array
+      mutable FrameWm: NodeIndex array
+      mutable FrameTrailTop: NodeIndex array
+      mutable FrameDataTop: NodeIndex array
+      mutable FrameEgRehashEpoch: NodeIndex array
+      mutable FrameEgResetEpoch: NodeIndex array
+      mutable FrameEgContradiction: int array
+      mutable FrameEgDirty: ByteTag array
+      mutable FrameEgHasIndex: ByteTag array
+      mutable FrameEgSkolemSeq: int array
+      mutable FrameEgVarGenSeq: int array
+      mutable FrameEgConflict: int array
+      TrailCnt: int array
+      mutable TrailTag: ByteTag array
+      mutable TrailOff: NodeIndex array
+      mutable TrailData: int array
+      ResetSnapCnt: int array
+      mutable ResetSnapMeta: int array
+      mutable ResetSnapData: int array }
+
+let domGrowNodeIdx (old: NodeIndex array) (live: int) (nextCap: int) : NodeIndex array =
+    require (live >= 0 && nextCap >= 1)
+    ensure fun r -> r.Length = nextCap
+    let dst : NodeIndex array = Array.zeroCreate nextCap
+    let cp = if live <= old.Length then (if live <= nextCap then live else nextCap) else (if old.Length <= nextCap then old.Length else nextCap)
+    if cp > 0 then Array.blit old 0 dst 0 cp
+    dst
+
+let domGrowByteTag (old: ByteTag array) (live: int) (nextCap: int) : ByteTag array =
+    require (live >= 0 && nextCap >= 1)
+    ensure fun r -> r.Length = nextCap
+    let dst : ByteTag array = Array.zeroCreate nextCap
+    let cp = if live <= old.Length then (if live <= nextCap then live else nextCap) else (if old.Length <= nextCap then old.Length else nextCap)
+    if cp > 0 then Array.blit old 0 dst 0 cp
+    dst
+
+let domGrowInt (old: int array) (live: int) (nextCap: int) : int array =
+    require (live >= 0 && nextCap >= 1)
+    ensure fun r -> r.Length = nextCap
+    let dst : int array = Array.zeroCreate nextCap
+    let cp = if live <= old.Length then (if live <= nextCap then live else nextCap) else (if old.Length <= nextCap then old.Length else nextCap)
+    if cp > 0 then Array.blit old 0 dst 0 cp
+    dst
+
+let domTrailCreate () : DomTrailSoA =
+    ensure fun r -> r.FrameCnt.Length = DOM_STAT_LEN && r.TrailCnt.Length = 2 && r.ResetSnapCnt.Length = 2
+    let initF = 32
+    let initR = 256
+    let initD = 1024
+    { FrameCnt = Array.zeroCreate DOM_STAT_LEN
+      FrameWm = Array.zeroCreate (initF * DOM_WM_SLOTS)
+      FrameTrailTop = Array.zeroCreate initF
+      FrameDataTop = Array.zeroCreate initF
+      FrameEgRehashEpoch = Array.zeroCreate initF
+      FrameEgResetEpoch = Array.zeroCreate initF
+      FrameEgContradiction = Array.zeroCreate initF
+      FrameEgDirty = Array.zeroCreate initF
+      FrameEgHasIndex = Array.zeroCreate initF
+      FrameEgSkolemSeq = Array.zeroCreate initF
+      FrameEgVarGenSeq = Array.zeroCreate initF
+      FrameEgConflict = Array.zeroCreate (initF * 5)
+      TrailCnt = Array.zeroCreate 2
+      TrailTag = Array.zeroCreate initR
+      TrailOff = Array.zeroCreate initR
+      TrailData = Array.zeroCreate initD
+      ResetSnapCnt = Array.zeroCreate 2
+      ResetSnapMeta = Array.zeroCreate 16
+      ResetSnapData = Array.zeroCreate 64 }
+
+let domTrailReset (dt: DomTrailSoA) : unit =
+    dt.FrameCnt.[DOM_STAT_TOP] <- 0
+    dt.FrameCnt.[DOM_STAT_OVERFLOW] <- 0
+    dt.TrailCnt.[0] <- 0
+    dt.TrailCnt.[1] <- 0
+    dt.ResetSnapCnt.[0] <- 0
+    dt.ResetSnapCnt.[1] <- 0
+
+let domTrailEnsureFrames (dt: DomTrailSoA) (need: int) : bool =
+    if need <= 0 then true
+    elif need > 4000000 then false
+    elif need <= dt.FrameTrailTop.Length then true
+    else
+        let cur = dt.FrameTrailTop.Length
+        let dbl = if cur >= 16 && cur <= 2000000 then cur * 2 else need
+        let nc = if dbl >= need then dbl else need
+        let live = if dt.FrameCnt.[DOM_STAT_TOP] >= 0 then dt.FrameCnt.[DOM_STAT_TOP] else 0
+        dt.FrameWm <- domGrowNodeIdx dt.FrameWm (live * DOM_WM_SLOTS) (nc * DOM_WM_SLOTS)
+        dt.FrameTrailTop <- domGrowNodeIdx dt.FrameTrailTop live nc
+        dt.FrameDataTop <- domGrowNodeIdx dt.FrameDataTop live nc
+        dt.FrameEgRehashEpoch <- domGrowNodeIdx dt.FrameEgRehashEpoch live nc
+        dt.FrameEgResetEpoch <- domGrowNodeIdx dt.FrameEgResetEpoch live nc
+        dt.FrameEgContradiction <- domGrowInt dt.FrameEgContradiction live nc
+        dt.FrameEgDirty <- domGrowByteTag dt.FrameEgDirty live nc
+        dt.FrameEgHasIndex <- domGrowByteTag dt.FrameEgHasIndex live nc
+        dt.FrameEgSkolemSeq <- domGrowInt dt.FrameEgSkolemSeq live nc
+        dt.FrameEgVarGenSeq <- domGrowInt dt.FrameEgVarGenSeq live nc
+        dt.FrameEgConflict <- domGrowInt dt.FrameEgConflict (live * 5) (nc * 5)
+        need <= dt.FrameTrailTop.Length
+
+let domTrailEnsureRecs (dt: DomTrailSoA) (needRecs: int) (needData: int) : bool =
+    if needRecs < 0 || needData < 0 || needRecs > 50000000 || needData > 200000000 then false
+    else
+        if needRecs > dt.TrailTag.Length then
+            let cur = dt.TrailTag.Length
+            let dbl = if cur >= 64 && cur <= 25000000 then cur * 2 else needRecs
+            let nc = if dbl >= needRecs then dbl else needRecs
+            let live = if dt.TrailCnt.[0] >= 0 then dt.TrailCnt.[0] else 0
+            dt.TrailTag <- domGrowByteTag dt.TrailTag live nc
+            dt.TrailOff <- domGrowNodeIdx dt.TrailOff live nc
+        if needData > dt.TrailData.Length then
+            let curD = dt.TrailData.Length
+            let dblD = if curD >= 256 && curD <= 100000000 then curD * 2 else needData
+            let ncD = if dblD >= needData then dblD else needData
+            let liveD = if dt.TrailCnt.[1] >= 0 then dt.TrailCnt.[1] else 0
+            dt.TrailData <- domGrowInt dt.TrailData liveD ncD
+        needRecs <= dt.TrailTag.Length && needRecs <= dt.TrailOff.Length && needData <= dt.TrailData.Length
+
+let domTrailEnsureResetSnap (dt: DomTrailSoA) (needSnaps: int) (needWords: int) : bool =
+    if needSnaps < 0 || needWords < 0 || needSnaps > 1000000 || needWords > 200000000 then false
+    else
+        let needMeta = needSnaps * 16
+        if needMeta > dt.ResetSnapMeta.Length then
+            let curM = dt.ResetSnapMeta.Length
+            let dblM = if curM >= 16 && curM <= 8000000 then curM * 2 else needMeta
+            let ncM = if dblM >= needMeta then dblM else needMeta
+            let liveM = if dt.ResetSnapCnt.[0] >= 0 then dt.ResetSnapCnt.[0] * 16 else 0
+            dt.ResetSnapMeta <- domGrowInt dt.ResetSnapMeta liveM ncM
+        if needWords > dt.ResetSnapData.Length then
+            let curW = dt.ResetSnapData.Length
+            let dblW = if curW >= 64 && curW <= 100000000 then curW * 2 else needWords
+            let ncW = if dblW >= needWords then dblW else needWords
+            let liveW = if dt.ResetSnapCnt.[1] >= 0 then dt.ResetSnapCnt.[1] else 0
+            dt.ResetSnapData <- domGrowInt dt.ResetSnapData liveW ncW
+        needMeta <= dt.ResetSnapMeta.Length && needWords <= dt.ResetSnapData.Length
+
+let domTrailPush2 (dt: DomTrailSoA) (tag: int) (a0: int) (a1: int) : bool =
+    require (tag >= 1 && tag <= 255)
+    let r = dt.TrailCnt.[0]
+    let d = dt.TrailCnt.[1]
+    if r >= 0 && d >= 0 && domTrailEnsureRecs dt (r + 1) (d + 2) && r < dt.TrailTag.Length && r < dt.TrailOff.Length && d + 2 <= dt.TrailData.Length then
+        dt.TrailTag.[r] <- byteTag tag
+        dt.TrailOff.[r] <- nodeIndex d
+        dt.TrailData.[d] <- a0
+        dt.TrailData.[d + 1] <- a1
+        dt.TrailCnt.[0] <- r + 1
+        dt.TrailCnt.[1] <- d + 2
+        true
+    else false
+
+let domTrailPush3 (dt: DomTrailSoA) (tag: int) (a0: int) (a1: int) (a2: int) : bool =
+    require (tag >= 1 && tag <= 255)
+    let r = dt.TrailCnt.[0]
+    let d = dt.TrailCnt.[1]
+    if r >= 0 && d >= 0 && domTrailEnsureRecs dt (r + 1) (d + 3) && r < dt.TrailTag.Length && r < dt.TrailOff.Length && d + 3 <= dt.TrailData.Length then
+        dt.TrailTag.[r] <- byteTag tag
+        dt.TrailOff.[r] <- nodeIndex d
+        dt.TrailData.[d] <- a0
+        dt.TrailData.[d + 1] <- a1
+        dt.TrailData.[d + 2] <- a2
+        dt.TrailCnt.[0] <- r + 1
+        dt.TrailCnt.[1] <- d + 3
+        true
+    else false
+
+let domTrailPush4 (dt: DomTrailSoA) (tag: int) (a0: int) (a1: int) (a2: int) (a3: int) : bool =
+    require (tag >= 1 && tag <= 255)
+    let r = dt.TrailCnt.[0]
+    let d = dt.TrailCnt.[1]
+    if r >= 0 && d >= 0 && domTrailEnsureRecs dt (r + 1) (d + 4) && r < dt.TrailTag.Length && r < dt.TrailOff.Length && d + 4 <= dt.TrailData.Length then
+        dt.TrailTag.[r] <- byteTag tag
+        dt.TrailOff.[r] <- nodeIndex d
+        dt.TrailData.[d] <- a0
+        dt.TrailData.[d + 1] <- a1
+        dt.TrailData.[d + 2] <- a2
+        dt.TrailData.[d + 3] <- a3
+        dt.TrailCnt.[0] <- r + 1
+        dt.TrailCnt.[1] <- d + 4
+        true
+    else false
+
+let domTrailPushUnionFull (dt: DomTrailSoA) (win: int) (lose: int) (tailU: int) (oldWinHead: int) (oldLoseHead: int) (oldLoseSize: int) : bool =
+    let r = dt.TrailCnt.[0]
+    let d = dt.TrailCnt.[1]
+    if r >= 0 && d >= 0 && domTrailEnsureRecs dt (r + 1) (d + 6) && r < dt.TrailTag.Length && r < dt.TrailOff.Length && d + 6 <= dt.TrailData.Length then
+        dt.TrailTag.[r] <- byteTag TRAIL_EG_UNION_FULL
+        dt.TrailOff.[r] <- nodeIndex d
+        dt.TrailData.[d] <- win
+        dt.TrailData.[d + 1] <- lose
+        dt.TrailData.[d + 2] <- tailU
+        dt.TrailData.[d + 3] <- oldWinHead
+        dt.TrailData.[d + 4] <- oldLoseHead
+        dt.TrailData.[d + 5] <- oldLoseSize
+        dt.TrailCnt.[0] <- r + 1
+        dt.TrailCnt.[1] <- d + 6
+        true
+    else false
+
+let domTrailPushRehash (dt: DomTrailSoA) (pNode: int) (oldHash: int) (oldSlot: int) (newSlot: int) : bool =
+    domTrailPush4 dt TRAIL_EG_REHASH pNode oldHash oldSlot newSlot
+
+let domTrailPushIntern (dt: DomTrailSoA) (nodeId: int) (newSlot: int) : bool =
+    domTrailPush2 dt TRAIL_EG_INTERN nodeId newSlot
+
+let domTrailPushUsePush (dt: DomTrailSoA) (childClass: int) (oldUseHead: int) : bool =
+    domTrailPush2 dt TRAIL_EG_USE_PUSH childClass oldUseHead
+
+let domTrailPushEgScalar (dt: DomTrailSoA) (colTag: int) (row: int) (oldVal: int) : bool =
+    domTrailPush3 dt TRAIL_EG_SCALAR colTag row oldVal
+
+let domTrailPushEgReset (dt: DomTrailSoA) (snapIdx: int) : bool =
+    domTrailPush2 dt TRAIL_EG_RESET snapIdx 0
+
+/// Discard frames `>= targetFrame` on commit (`ccPoolRewindTop`): if `targetFrame = 0`, clear the entire trail;
+/// if `targetFrame > 0`, retain trail records so parent frame `targetFrame - 1` still unwinds them soundly.
+let domTrailCommitRewind (dt: DomTrailSoA) (targetFrame: int) : unit =
+    if targetFrame <= 0 then
+        domTrailReset dt
+    elif targetFrame < dt.FrameCnt.[DOM_STAT_TOP] then
+        dt.FrameCnt.[DOM_STAT_TOP] <- targetFrame
+
+// `ProofDagSoA` is defined in `Fidelity.PHG.PhgCertEmitted` (embedded directly in `PkAuditScratch`).
+
+// -------------------------------------------------------------------------
+// 6. Stage 3 (Spec 5 §3.3): Fused `WholeFits`/`WidthByte` Store & `WholeBounds.result_in`
+//    Replaces legacy `runNtuAnalysisCore` width seeding with verified `WidthByte`
+//    + bound `ProvenCertIdx`, strictly preserving N1 safety.
+// -------------------------------------------------------------------------
+
+let literal WF_OP_ADD = 1
+let literal WF_OP_SUB = 2
+let literal WF_OP_NEG = 3
+let literal WF_OP_MUL = 4
+let literal WF_OP_DIV = 5
+let literal WF_OP_REM = 6
+let literal WF_OP_SHL = 7
+let literal WF_OP_SHR = 8
+let literal WF_OP_BAND = 9
+let literal WF_OP_BOR = 10
+let literal WF_OP_BXOR = 11
+
+let literal WF_FLAG_NONE = 0
+let literal WF_FLAG_DIRECT = 1
+let literal WF_FLAG_OPERAND_BOX = 2
+let literal WF_FLAG_N1_UNSAFE = 4
+
+/// Sound overflow-safe integer interval enclosure (`WholeBounds.result_in`) for Sum (`+`,`-`,`neg`)
+/// and nonlinear Work (`*`,`/`,`%`,`<<<`,`>>>`,`&&&`,`|||`,`^^^`) operations.
+let wholeBoundsResultIn (op: int) (loA: int) (hiA: int) (loB: int) (hiB: int) (outRange: int array) : bool =
+    require (outRange.Length >= 2)
+    let lim = CERT_SAFE_FAC
+    if loA > hiA || loB > hiB ||
+       not (certSafeMag loA lim) || not (certSafeMag hiA lim) ||
+       not (certSafeMag loB lim) || not (certSafeMag hiB lim) then false
+    elif op = WF_OP_ADD then
+        let lo = loA + loB
+        let hi = hiA + hiB
+        if lo <= hi && certSafeMag lo CERT_SAFE_ACC && certSafeMag hi CERT_SAFE_ACC then
+            outRange.[0] <- lo
+            outRange.[1] <- hi
+            true
+        else false
+    elif op = WF_OP_SUB then
+        let lo = loA - hiB
+        let hi = hiA - loB
+        if lo <= hi && certSafeMag lo CERT_SAFE_ACC && certSafeMag hi CERT_SAFE_ACC then
+            outRange.[0] <- lo
+            outRange.[1] <- hi
+            true
+        else false
+    elif op = WF_OP_NEG then
+        let lo = 0 - hiA
+        let hi = 0 - loA
+        if lo <= hi && certSafeMag lo CERT_SAFE_ACC && certSafeMag hi CERT_SAFE_ACC then
+            outRange.[0] <- lo
+            outRange.[1] <- hi
+            true
+        else false
+    elif op = WF_OP_MUL then
+        let p00 = loA * loB
+        let p01 = loA * hiB
+        let p10 = hiA * loB
+        let p11 = hiA * hiB
+        let lo0 = if p00 <= p01 then p00 else p01
+        let lo1 = if p10 <= p11 then p10 else p11
+        let lo = if lo0 <= lo1 then lo0 else lo1
+        let hi0 = if p00 >= p01 then p00 else p01
+        let hi1 = if p10 >= p11 then p10 else p11
+        let hi = if hi0 >= hi1 then hi0 else hi1
+        if lo <= hi && certSafeMag lo CERT_SAFE_ACC && certSafeMag hi CERT_SAFE_ACC then
+            outRange.[0] <- lo
+            outRange.[1] <- hi
+            true
+        else false
+    elif op = WF_OP_DIV then
+        if (loB <= 0 && hiB >= 0) || loB = 0 || hiB = 0 then false
+        else
+            let q00 = loA / loB
+            let q01 = loA / hiB
+            let q10 = hiA / loB
+            let q11 = hiA / hiB
+            let lo0 = if q00 <= q01 then q00 else q01
+            let lo1 = if q10 <= q11 then q10 else q11
+            let lo = if lo0 <= lo1 then lo0 else lo1
+            let hi0 = if q00 >= q01 then q00 else q01
+            let hi1 = if q10 >= q11 then q10 else q11
+            let hi = if hi0 >= hi1 then hi0 else hi1
+            if lo <= hi then
+                outRange.[0] <- lo
+                outRange.[1] <- hi
+                true
+            else false
+    elif op = WF_OP_REM then
+        if (loB <= 0 && hiB >= 0) || loB = 0 || hiB = 0 then false
+        else
+            let absB0 = if loB < 0 then 0 - loB else loB
+            let absB1 = if hiB < 0 then 0 - hiB else hiB
+            let maxB = if absB0 >= absB1 then absB0 else absB1
+            let maxRem = if maxB > 0 then maxB - 1 else 0
+            let lo = if loA >= 0 then 0 else 0 - maxRem
+            let hi = if hiA <= 0 then 0 else maxRem
+            if lo <= hi then
+                outRange.[0] <- lo
+                outRange.[1] <- hi
+                true
+            else false
+    elif op = WF_OP_SHL then
+        if loA >= 0 && loB >= 0 && loB <= 30 && hiB >= 0 && hiB <= 30 && hiA <= 1073741823 then
+            let lo = loA <<< loB
+            let hi = hiA <<< hiB
+            if lo >= 0 && lo <= hi && certSafeMag hi CERT_SAFE_ACC then
+                outRange.[0] <- lo
+                outRange.[1] <- hi
+                true
+            else false
+        else false
+    elif op = WF_OP_SHR then
+        if loA >= 0 && loB >= 0 && loB <= 62 && hiB >= 0 && hiB <= 62 then
+            let lo = loA >>> hiB
+            let hi = hiA >>> loB
+            if lo >= 0 && lo <= hi then
+                outRange.[0] <- lo
+                outRange.[1] <- hi
+                true
+            else false
+        else false
+    elif op = WF_OP_BAND then
+        if loA >= 0 && loB >= 0 then
+            let hi = if hiA <= hiB then hiA else hiB
+            outRange.[0] <- 0
+            outRange.[1] <- hi
+            true
+        else false
+    elif op = WF_OP_BOR || op = WF_OP_BXOR then
+        if loA >= 0 && loB >= 0 && hiA <= 2147483647 && hiB <= 2147483647 then
+            let mutable m = hiA ||| hiB
+            m <- m ||| (m >>> 1)
+            m <- m ||| (m >>> 2)
+            m <- m ||| (m >>> 4)
+            m <- m ||| (m >>> 8)
+            m <- m ||| (m >>> 16)
+            outRange.[0] <- 0
+            outRange.[1] <- m
+            true
+        else false
+    else false
+
+type WholeFitsSoA =
+    { mutable Flags: ByteTag array
+      mutable Width: WidthByte array
+      mutable Lo: int array
+      mutable Hi: int array
+      mutable CertIdx: NodeIndex array
+      Counts: int array }
+
+let wholeFitsCreate (initCap: int) : WholeFitsSoA =
+    ensure fun r -> r.Counts.Length = 4
+    let c = if initCap >= 64 then initCap else 64
+    let cnts : int array = Array.zeroCreate 4
+    cnts.[0] <- c
+    { Flags = Array.zeroCreate c
+      Width = Array.create c (widthByteUnsettled ())
+      Lo = Array.zeroCreate c
+      Hi = Array.zeroCreate c
+      CertIdx = Array.create c (nodeIndex (-1))
+      Counts = cnts }
+
+let wholeFitsEnsureCap (wf: WholeFitsSoA) (need: int) : bool =
+    if need <= 0 then true
+    elif need > 50000000 then false
+    elif need <= wf.Flags.Length then true
+    else
+        let cur = wf.Flags.Length
+        let dbl = if cur >= 64 && cur <= 25000000 then cur * 2 else need
+        let nc = if dbl >= need then dbl else need
+        let nFl = domGrowByteTag wf.Flags cur nc
+        let nW : WidthByte array = Array.create nc (widthByteUnsettled ())
+        if cur > 0 && cur <= wf.Width.Length then Array.blit wf.Width 0 nW 0 cur
+        let nLo = domGrowInt wf.Lo cur nc
+        let nHi = domGrowInt wf.Hi cur nc
+        let nCi : NodeIndex array = Array.create nc (nodeIndex (-1))
+        if cur > 0 && cur <= wf.CertIdx.Length then Array.blit wf.CertIdx 0 nCi 0 cur
+        wf.Flags <- nFl
+        wf.Width <- nW
+        wf.Lo <- nLo
+        wf.Hi <- nHi
+        wf.CertIdx <- nCi
+        wf.Counts.[0] <- nc
+        need <= wf.Flags.Length
+
+/// Record a verified `WholeFits` width into `wf` for node `nid`.
+/// Strictly enforces N1: if `flags` has `WF_FLAG_N1_UNSAFE` OR `nid` was previously marked N1-unsafe,
+/// forces `Width <- unsettled` and `CertIdx <- -1` so mutable/loop/shadowed nodes can NEVER narrow!
+let wholeFitsRecord (wf: WholeFitsSoA) (nid: int) (lo: int) (hi: int) (w: WidthByte) (certIdx: int) (flags: int) : bool =
+    if nid < 0 || not (wholeFitsEnsureCap wf (nid + 1)) ||
+       nid >= wf.Flags.Length || nid >= wf.Width.Length || nid >= wf.Lo.Length || nid >= wf.Hi.Length || nid >= wf.CertIdx.Length then
+        false
+    else
+        let prevFl = wf.Flags.[nid].Val
+        if (flags &&& WF_FLAG_N1_UNSAFE) <> 0 || (prevFl &&& WF_FLAG_N1_UNSAFE) <> 0 then
+            wf.Flags.[nid] <- byteTag WF_FLAG_N1_UNSAFE
+            wf.Width.[nid] <- widthByteUnsettled ()
+            wf.CertIdx.[nid] <- nodeIndex (-1)
+            wf.Counts.[3] <- wf.Counts.[3] + 1
+            true
+        elif lo <= hi && w.Settled then
+            wf.Flags.[nid] <- byteTag (flags &&& 3)
+            wf.Width.[nid] <- w
+            wf.Lo.[nid] <- lo
+            wf.Hi.[nid] <- hi
+            wf.CertIdx.[nid] <- nodeIndex certIdx
+            if (flags &&& WF_FLAG_DIRECT) <> 0 then wf.Counts.[1] <- wf.Counts.[1] + 1
+            elif (flags &&& WF_FLAG_OPERAND_BOX) <> 0 then wf.Counts.[2] <- wf.Counts.[2] + 1
+            true
+        else false
+
+let wholeFitsMarkUnsafe (wf: WholeFitsSoA) (nid: int) : unit =
+    let _ = wholeFitsRecord wf nid 0 0 (widthByteUnsettled ()) (-1) WF_FLAG_N1_UNSAFE
+    ()
+
+let wholeFitsHasNarrow (wf: WholeFitsSoA) (nid: int) : bool =
+    if nid < 0 || nid >= wf.Flags.Length || nid >= wf.Width.Length then false
+    else
+        let fl = wf.Flags.[nid].Val
+        (fl &&& WF_FLAG_N1_UNSAFE) = 0 && (fl &&& 3) <> 0 && wf.Width.[nid].Settled
+
+let wholeFitsCertIdx (wf: WholeFitsSoA) (nid: int) : int =
+    if wholeFitsHasNarrow wf nid && nid < wf.CertIdx.Length then wf.CertIdx.[nid].Idx else -1
+
+let wholeFitsWidth (wf: WholeFitsSoA) (nid: int) : WidthByte =
+    if wholeFitsHasNarrow wf nid && nid < wf.Width.Length then wf.Width.[nid] else widthByteUnsettled ()
+
 prove fsw_stores_layout_laws =
     ensure (
         FPM_LEN = 8 &&
         MS_LEN = 6 &&
         DH_LEN = 8 &&
+        DOM_WM_SLOTS = 16 &&
+        DOM_STAT_LEN = 8 &&
+        PDAG_LEN = 8 &&
         EFLAG_IS_CLAUSE = 16 &&
         NGUARD_NO_COPY = 1 &&
         NGUARD_SIGNATURE = 1024 &&

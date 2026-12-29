@@ -747,30 +747,8 @@ let certBufGrow (cb: CertBufSoA) (minCerts: int) (minI32: int) (minI64: int) (mi
         cb.Hdr.[CH_OVERFLOW] <- 1
         cb
     else
-        // Reuse `cb.Scratch` directly instead of calling `certBufCreate` (prevents 134 KiB leak per doubling!).
-        let n : CertBufSoA =
-            { CertFamily = Array.zeroCreate wantC
-              CertFlags = Array.zeroCreate wantC
-              CertSite = Array.zeroCreate wantC
-              CertOwner = Array.zeroCreate wantC
-              CertNeedId = Array.create wantC (nodeIndex (-1))
-              CertGoalTag = Array.zeroCreate wantC
-              CertPremiseHash = Array.zeroCreate wantC
-              CertGoalHash = Array.zeroCreate wantC
-              CertPremiseOff = Array.zeroCreate wantC
-              CertPremiseLen = Array.zeroCreate wantC
-              CertI32Off = Array.zeroCreate wantC
-              CertI32Len = Array.zeroCreate wantC
-              CertI64Off = Array.zeroCreate wantC
-              CertI64Len = Array.zeroCreate wantC
-              CertByteOff = Array.zeroCreate wantC
-              CertByteLen = Array.zeroCreate wantC
-              CertVerdict = Array.zeroCreate wantC
-              I32Pool = Array.zeroCreate want32
-              I64Pool = Array.zeroCreate want64
-              BytePool = Array.zeroCreate wantB
-              Scratch = cb.Scratch
-              Hdr = Array.zeroCreate CH_HDR_LEN }
+        // Stage 3: Column-selective demand growth — ONLY allocate the column group(s) that actually grew
+        // and reuse unchanged arrays + `cb.Scratch` + `cb.Hdr` directly (eliminates 600+ MB non-GC doubling leaks!).
         let c0 = cb.Hdr.[CH_CERT_CNT]
         let copyC = if c0 < 0 then 0 elif c0 <= curC && c0 <= wantC then c0 elif curC <= wantC then curC else wantC
         let c32 = cb.Hdr.[CH_I32_TOP]
@@ -779,29 +757,87 @@ let certBufGrow (cb: CertBufSoA) (minCerts: int) (minI32: int) (minI64: int) (mi
         let copy64 = if c64 < 0 then 0 elif c64 <= cur64 && c64 <= want64 then c64 elif cur64 <= want64 then cur64 else want64
         let cB = cb.Hdr.[CH_BYTE_TOP]
         let copyB = if cB < 0 then 0 elif cB <= curB && cB <= wantB then cB elif curB <= wantB then curB else wantB
-        if copyC > 0 then
-            Array.blit cb.CertFamily 0 n.CertFamily 0 copyC
-            Array.blit cb.CertFlags 0 n.CertFlags 0 copyC
-            Array.blit cb.CertSite 0 n.CertSite 0 copyC
-            Array.blit cb.CertOwner 0 n.CertOwner 0 copyC
-            Array.blit cb.CertNeedId 0 n.CertNeedId 0 copyC
-            Array.blit cb.CertGoalTag 0 n.CertGoalTag 0 copyC
-            Array.blit cb.CertPremiseHash 0 n.CertPremiseHash 0 copyC
-            Array.blit cb.CertGoalHash 0 n.CertGoalHash 0 copyC
-            Array.blit cb.CertPremiseOff 0 n.CertPremiseOff 0 copyC
-            Array.blit cb.CertPremiseLen 0 n.CertPremiseLen 0 copyC
-            Array.blit cb.CertI32Off 0 n.CertI32Off 0 copyC
-            Array.blit cb.CertI32Len 0 n.CertI32Len 0 copyC
-            Array.blit cb.CertI64Off 0 n.CertI64Off 0 copyC
-            Array.blit cb.CertI64Len 0 n.CertI64Len 0 copyC
-            Array.blit cb.CertByteOff 0 n.CertByteOff 0 copyC
-            Array.blit cb.CertByteLen 0 n.CertByteLen 0 copyC
-            Array.blit cb.CertVerdict 0 n.CertVerdict 0 copyC
-        if copy32 > 0 then Array.blit cb.I32Pool 0 n.I32Pool 0 copy32
-        if copy64 > 0 then Array.blit cb.I64Pool 0 n.I64Pool 0 copy64
-        if copyB > 0 then Array.blit cb.BytePool 0 n.BytePool 0 copyB
-        Array.blit cb.Hdr 0 n.Hdr 0 CH_HDR_LEN
-        n
+        let nI32Pool =
+            if want32 > cur32 then
+                let a : NodeIndex array = Array.zeroCreate want32
+                if copy32 > 0 then Array.blit cb.I32Pool 0 a 0 copy32
+                a
+            else cb.I32Pool
+        let nI64Pool =
+            if want64 > cur64 then
+                let a : int array = Array.zeroCreate want64
+                if copy64 > 0 then Array.blit cb.I64Pool 0 a 0 copy64
+                a
+            else cb.I64Pool
+        let nBytePool =
+            if wantB > curB then
+                let a : ByteTag array = Array.zeroCreate wantB
+                if copyB > 0 then Array.blit cb.BytePool 0 a 0 copyB
+                a
+            else cb.BytePool
+        if wantC > curC then
+            let nFamily : ByteTag array = Array.zeroCreate wantC
+            let nFlags : Flags16 array = Array.zeroCreate wantC
+            let nSite : NodeIndex array = Array.zeroCreate wantC
+            let nOwner : NodeIndex array = Array.zeroCreate wantC
+            let nNeedId : NodeIndex array = Array.create wantC (nodeIndex (-1))
+            let nGoalTag : ByteTag array = Array.zeroCreate wantC
+            let nPremHash : int array = Array.zeroCreate wantC
+            let nGoalHash : int array = Array.zeroCreate wantC
+            let nPremOff : NodeIndex array = Array.zeroCreate wantC
+            let nPremLen : NodeIndex array = Array.zeroCreate wantC
+            let nI32Off : NodeIndex array = Array.zeroCreate wantC
+            let nI32Len : NodeIndex array = Array.zeroCreate wantC
+            let nI64Off : NodeIndex array = Array.zeroCreate wantC
+            let nI64Len : NodeIndex array = Array.zeroCreate wantC
+            let nByteOff : NodeIndex array = Array.zeroCreate wantC
+            let nByteLen : NodeIndex array = Array.zeroCreate wantC
+            let nVerdict : ByteTag array = Array.zeroCreate wantC
+            if copyC > 0 then
+                Array.blit cb.CertFamily 0 nFamily 0 copyC
+                Array.blit cb.CertFlags 0 nFlags 0 copyC
+                Array.blit cb.CertSite 0 nSite 0 copyC
+                Array.blit cb.CertOwner 0 nOwner 0 copyC
+                Array.blit cb.CertNeedId 0 nNeedId 0 copyC
+                Array.blit cb.CertGoalTag 0 nGoalTag 0 copyC
+                Array.blit cb.CertPremiseHash 0 nPremHash 0 copyC
+                Array.blit cb.CertGoalHash 0 nGoalHash 0 copyC
+                Array.blit cb.CertPremiseOff 0 nPremOff 0 copyC
+                Array.blit cb.CertPremiseLen 0 nPremLen 0 copyC
+                Array.blit cb.CertI32Off 0 nI32Off 0 copyC
+                Array.blit cb.CertI32Len 0 nI32Len 0 copyC
+                Array.blit cb.CertI64Off 0 nI64Off 0 copyC
+                Array.blit cb.CertI64Len 0 nI64Len 0 copyC
+                Array.blit cb.CertByteOff 0 nByteOff 0 copyC
+                Array.blit cb.CertByteLen 0 nByteLen 0 copyC
+                Array.blit cb.CertVerdict 0 nVerdict 0 copyC
+            { CertFamily = nFamily
+              CertFlags = nFlags
+              CertSite = nSite
+              CertOwner = nOwner
+              CertNeedId = nNeedId
+              CertGoalTag = nGoalTag
+              CertPremiseHash = nPremHash
+              CertGoalHash = nGoalHash
+              CertPremiseOff = nPremOff
+              CertPremiseLen = nPremLen
+              CertI32Off = nI32Off
+              CertI32Len = nI32Len
+              CertI64Off = nI64Off
+              CertI64Len = nI64Len
+              CertByteOff = nByteOff
+              CertByteLen = nByteLen
+              CertVerdict = nVerdict
+              I32Pool = nI32Pool
+              I64Pool = nI64Pool
+              BytePool = nBytePool
+              Scratch = cb.Scratch
+              Hdr = cb.Hdr }
+        else
+            { cb with
+                I32Pool = nI32Pool
+                I64Pool = nI64Pool
+                BytePool = nBytePool }
 
 /// O(1) watermark reset for reusing a flat `CertBufSoA` slab across functions/batches.
 let certBufReset (cb: CertBufSoA) : unit =
@@ -948,7 +984,8 @@ type LiveCertLedger =
       mutable SitePremPool: int array
       SitePremTop: int array
       LastState: int array
-      FamCounts: int array }
+      FamCounts: int array
+      BindPremOut: int array }
 
 let literal LCL_LAST_CERT = 0
 let literal LCL_LAST_PREM_HASH = 1
@@ -961,8 +998,13 @@ let literal LCL_LAST_LEN = 8
 let liveCertLedgerCreate (obsCap: int) (ctCap: int) : LiveCertLedger =
     let oCap = if obsCap >= 16 then obsCap else 16
     let cCap = if ctCap >= 16 then ctCap else 16
+    let initCerts = if oCap >= 4096 then 4096 else 256
+    let initI32 = if oCap >= 4096 then 16384 else 4096
+    let initI64 = if oCap >= 4096 then 16384 else 4096
+    let initBytes = if oCap >= 4096 then 4096 else 1024
+    let initPrems = if oCap >= 4096 then 8192 else 2048
     { Enabled = Array.zeroCreate 1
-      Buf = certBufCreate 256 4096 4096 1024
+      Buf = certBufCreate initCerts initI32 initI64 initBytes
       ObsCertIdx = Array.create oCap (nodeIndex (-1))
       ObsPremHash = Array.zeroCreate oCap
       ObsGoalHash = Array.zeroCreate oCap
@@ -978,10 +1020,11 @@ let liveCertLedgerCreate (obsCap: int) (ctCap: int) : LiveCertLedger =
       DeclGoalHash = Array.zeroCreate 64
       DeclPremOff = Array.zeroCreate 64
       DeclPremLen = Array.zeroCreate 64
-      SitePremPool = Array.zeroCreate 2048
+      SitePremPool = Array.zeroCreate initPrems
       SitePremTop = Array.zeroCreate 1
       LastState = Array.create LCL_LAST_LEN (-1)
-      FamCounts = Array.zeroCreate (CFAM_MAX + 2) }
+      FamCounts = Array.zeroCreate (CFAM_MAX + 2)
+      BindPremOut = Array.zeroCreate 3 }
 
 let liveCertIsEnabled (l: LiveCertLedger) : bool =
     l.Enabled.Length >= 1 && l.Enabled.[0] <> 0
@@ -1008,11 +1051,218 @@ let liveCertLedgerReset (l: LiveCertLedger) : unit =
         l.FamCounts.[fi] <- 0
         fi <- fi + 1
 
+// -------------------------------------------------------------------------
+// Stage 3 (Spec 5 §3.2): Single-Pass `ProofDagSoA` + Minimal-Core Extractor
+// Replaces double-solve + per-call heap churn in LIA UNSAT auditing.
+// -------------------------------------------------------------------------
+
+let literal PDAG_OP_INPUT = 1
+let literal PDAG_OP_COMBINE = 2
+let literal PDAG_OP_CUTDIV = 3
+
+let literal PDAG_STEP_CNT = 0
+let literal PDAG_CONTRA_STEP = 1
+let literal PDAG_MIN_STEP_CNT = 2
+let literal PDAG_TOTAL_SOLVES = 3
+let literal PDAG_TOTAL_UNSAT = 4
+let literal PDAG_LEN = 8
+
+type ProofDagSoA =
+    { Hdr: int array
+      mutable StepOp: ByteTag array
+      mutable StepA: NodeIndex array
+      mutable StepB: NodeIndex array
+      mutable StepM1: int array
+      mutable StepM2: int array
+      mutable UsedMark: ByteTag array
+      mutable RemapId: NodeIndex array
+      mutable WorkStk: NodeIndex array
+      mutable MinOp: int array
+      mutable MinA: int array
+      mutable MinB: int array
+      mutable MinM1: int array
+      mutable MinM2: int array }
+
+let pdagGrowNodeIdx (old: NodeIndex array) (live: int) (nextCap: int) : NodeIndex array =
+    require (live >= 0 && nextCap >= 1)
+    ensure fun r -> r.Length = nextCap
+    let dst : NodeIndex array = Array.zeroCreate nextCap
+    let cp = if live <= old.Length then (if live <= nextCap then live else nextCap) else (if old.Length <= nextCap then old.Length else nextCap)
+    if cp > 0 then Array.blit old 0 dst 0 cp
+    dst
+
+let pdagGrowByteTag (old: ByteTag array) (live: int) (nextCap: int) : ByteTag array =
+    require (live >= 0 && nextCap >= 1)
+    ensure fun r -> r.Length = nextCap
+    let dst : ByteTag array = Array.zeroCreate nextCap
+    let cp = if live <= old.Length then (if live <= nextCap then live else nextCap) else (if old.Length <= nextCap then old.Length else nextCap)
+    if cp > 0 then Array.blit old 0 dst 0 cp
+    dst
+
+let pdagGrowInt (old: int array) (live: int) (nextCap: int) : int array =
+    require (live >= 0 && nextCap >= 1)
+    ensure fun r -> r.Length = nextCap
+    let dst : int array = Array.zeroCreate nextCap
+    let cp = if live <= old.Length then (if live <= nextCap then live else nextCap) else (if old.Length <= nextCap then old.Length else nextCap)
+    if cp > 0 then Array.blit old 0 dst 0 cp
+    dst
+
+let proofDagCreate (initCap: int) : ProofDagSoA =
+    ensure fun r -> r.Hdr.Length = PDAG_LEN
+    let c = if initCap >= 32 then initCap else 32
+    let hdr : int array = Array.zeroCreate PDAG_LEN
+    hdr.[PDAG_CONTRA_STEP] <- -1
+    { Hdr = hdr
+      StepOp = Array.zeroCreate c
+      StepA = Array.zeroCreate c
+      StepB = Array.zeroCreate c
+      StepM1 = Array.zeroCreate c
+      StepM2 = Array.zeroCreate c
+      UsedMark = Array.zeroCreate c
+      RemapId = Array.zeroCreate c
+      WorkStk = Array.zeroCreate c
+      MinOp = Array.zeroCreate c
+      MinA = Array.zeroCreate c
+      MinB = Array.zeroCreate c
+      MinM1 = Array.zeroCreate c
+      MinM2 = Array.zeroCreate c }
+
+let proofDagReset (dag: ProofDagSoA) : unit =
+    dag.Hdr.[PDAG_STEP_CNT] <- 0
+    dag.Hdr.[PDAG_CONTRA_STEP] <- -1
+    dag.Hdr.[PDAG_MIN_STEP_CNT] <- 0
+
+let proofDagEnsureCap (dag: ProofDagSoA) (need: int) : bool =
+    if need <= 0 then true
+    elif need > 10000000 then false
+    elif need <= dag.StepOp.Length then true
+    else
+        let cur = dag.StepOp.Length
+        let dbl = if cur >= 32 && cur <= 5000000 then cur * 2 else need
+        let nc = if dbl >= need then dbl else need
+        let live = if dag.Hdr.[PDAG_STEP_CNT] >= 0 then dag.Hdr.[PDAG_STEP_CNT] else 0
+        dag.StepOp <- pdagGrowByteTag dag.StepOp live nc
+        dag.StepA <- pdagGrowNodeIdx dag.StepA live nc
+        dag.StepB <- pdagGrowNodeIdx dag.StepB live nc
+        dag.StepM1 <- pdagGrowInt dag.StepM1 live nc
+        dag.StepM2 <- pdagGrowInt dag.StepM2 live nc
+        dag.UsedMark <- pdagGrowByteTag dag.UsedMark 0 nc
+        dag.RemapId <- pdagGrowNodeIdx dag.RemapId 0 nc
+        dag.WorkStk <- pdagGrowNodeIdx dag.WorkStk 0 nc
+        dag.MinOp <- pdagGrowInt dag.MinOp 0 nc
+        dag.MinA <- pdagGrowInt dag.MinA 0 nc
+        dag.MinB <- pdagGrowInt dag.MinB 0 nc
+        dag.MinM1 <- pdagGrowInt dag.MinM1 0 nc
+        dag.MinM2 <- pdagGrowInt dag.MinM2 0 nc
+        need <= dag.StepOp.Length
+
+let proofDagPushStep (dag: ProofDagSoA) (op: int) (a: int) (b: int) (m1: int) (m2: int) : int =
+    require (op >= 1 && op <= 3)
+    ensure fun r -> r >= -1
+    let idx = dag.Hdr.[PDAG_STEP_CNT]
+    if idx >= 0 && proofDagEnsureCap dag (idx + 1) &&
+       idx < dag.StepOp.Length && idx < dag.StepA.Length && idx < dag.StepB.Length &&
+       idx < dag.StepM1.Length && idx < dag.StepM2.Length then
+        dag.StepOp.[idx] <- byteTag op
+        dag.StepA.[idx] <- nodeIndex a
+        dag.StepB.[idx] <- nodeIndex b
+        dag.StepM1.[idx] <- m1
+        dag.StepM2.[idx] <- m2
+        dag.Hdr.[PDAG_STEP_CNT] <- idx + 1
+        idx
+    else -1
+
+/// Iterative backward minimal-core extraction from `contraStep`: marks only ancestor steps
+/// reachable from `contraStep` and compacts them topologically into `MinOp/MinA/MinB/MinM1/MinM2`.
+let proofDagExtractMinimalCore (dag: ProofDagSoA) (contraStep: int) : int =
+    ensure fun r -> r >= 0
+    let stepCnt = dag.Hdr.[PDAG_STEP_CNT]
+    let stk = dag.WorkStk
+    let stkCap = if stk.Length <= 10000000 then stk.Length else 10000000
+    if contraStep < 0 || contraStep >= stepCnt || stepCnt > 10000000 || stkCap < 1 || stepCnt > dag.StepOp.Length ||
+       stepCnt > dag.UsedMark.Length || stepCnt > dag.RemapId.Length || stepCnt > stkCap ||
+       stepCnt > dag.MinOp.Length || stepCnt > dag.MinA.Length || stepCnt > dag.MinB.Length ||
+       stepCnt > dag.MinM1.Length || stepCnt > dag.MinM2.Length then
+        dag.Hdr.[PDAG_MIN_STEP_CNT] <- 0
+        0
+    else
+        let usedMark = dag.UsedMark
+        let stepOp = dag.StepOp
+        let stepA = dag.StepA
+        let stepB = dag.StepB
+        let mutable i = 0
+        while i <= contraStep do
+            invariant (0 <= i && i <= contraStep + 1)
+            decreases (contraStep + 1 - i)
+            usedMark.[i] <- byteTag 0
+            dag.RemapId.[i] <- nodeIndex (-1)
+            i <- i + 1
+        usedMark.[contraStep] <- byteTag 1
+        stk.[0] <- nodeIndex contraStep
+        let mutable top = 1
+        let mutable visited = 0
+        let maxVisits = contraStep + 1
+        while top > 0 && visited < maxVisits do
+            invariant (0 <= top && top <= stkCap && 0 <= visited && visited <= maxVisits)
+            decreases (maxVisits - visited)
+            let popIdx = top - 1
+            let mutable nextTop = popIdx
+            visited <- visited + 1
+            let s = stk.[popIdx].Idx
+            if s >= 0 && s <= contraStep then
+                let op = stepOp.[s].Val
+                if op = PDAG_OP_COMBINE then
+                    let a = stepA.[s].Idx
+                    let b = stepB.[s].Idx
+                    if a >= 0 && a < s && usedMark.[a].Val = 0 && nextTop >= 0 && nextTop < stkCap then
+                        usedMark.[a] <- byteTag 1
+                        stk.[nextTop] <- nodeIndex a
+                        nextTop <- nextTop + 1
+                    if b >= 0 && b < s && usedMark.[b].Val = 0 && nextTop >= 0 && nextTop < stkCap then
+                        usedMark.[b] <- byteTag 1
+                        stk.[nextTop] <- nodeIndex b
+                        nextTop <- nextTop + 1
+                elif op = PDAG_OP_CUTDIV then
+                    let a = stepA.[s].Idx
+                    if a >= 0 && a < s && usedMark.[a].Val = 0 && nextTop >= 0 && nextTop < stkCap then
+                        usedMark.[a] <- byteTag 1
+                        stk.[nextTop] <- nodeIndex a
+                        nextTop <- nextTop + 1
+            top <- if nextTop >= 0 && nextTop <= stkCap then nextTop else 0
+        let mutable outCnt = 0
+        let mutable s = 0
+        while s <= contraStep do
+            invariant (0 <= s && s <= contraStep + 1 && 0 <= outCnt && outCnt <= s)
+            decreases (contraStep + 1 - s)
+            if usedMark.[s].Val <> 0 then
+                let op = stepOp.[s].Val
+                let rawA = stepA.[s].Idx
+                let rawB = stepB.[s].Idx
+                let mapA =
+                    if op = PDAG_OP_INPUT then rawA
+                    elif rawA >= 0 && rawA < s then dag.RemapId.[rawA].Idx
+                    else -1
+                let mapB =
+                    if op = PDAG_OP_COMBINE && rawB >= 0 && rawB < s then dag.RemapId.[rawB].Idx
+                    else 0
+                dag.RemapId.[s] <- nodeIndex outCnt
+                dag.MinOp.[outCnt] <- op
+                dag.MinA.[outCnt] <- mapA
+                dag.MinB.[outCnt] <- mapB
+                dag.MinM1.[outCnt] <- dag.StepM1.[s]
+                dag.MinM2.[outCnt] <- dag.StepM2.[s]
+                outCnt <- outCnt + 1
+            s <- s + 1
+        dag.Hdr.[PDAG_CONTRA_STEP] <- contraStep
+        dag.Hdr.[PDAG_MIN_STEP_CNT] <- outCnt
+        outCnt
+
 /// Reusable per-compilation-unit witness-auditor scratch (eliminates non-GC per-proof slab leaks in ProofWitnessChecker).
 /// All step & resolution tables grow on demand (`rule.saturation.unbounded@0239`).
 type PkAuditScratch =
     { mutable Buf: CertBufSoA
       Ledger: LiveCertLedger
+      LiaDag: ProofDagSoA
       mutable StOp: int array
       mutable StA: int array
       mutable StB: int array
@@ -1029,14 +1279,24 @@ type PkAuditScratch =
       Elim: int array
       StateBox: int array
       PremOut: int array
+      Vars8: int array
+      OctLhs2: int array
+      OctRhs2: int array
+      OctTag2: int array
+      OctW2: int array
       mutable ClOff: int array
       mutable ClLen: int array
       mutable ResArena: int array }
 
 let pkAuditScratchCreate () : PkAuditScratch =
     let initCp = 256
+    let octL : int array = [ 1; 2 ]
+    let octR : int array = [ 2; 1 ]
+    let octT : int array = [ 1; 3 ]
+    let octW : int array = [ 0; 0 ]
     { Buf = certBufCreate 8 4096 4096 1024
       Ledger = liveCertLedgerCreate 16 16
+      LiaDag = proofDagCreate initCp
       StOp = Array.zeroCreate initCp
       StA = Array.zeroCreate initCp
       StB = Array.zeroCreate initCp
@@ -1053,6 +1313,11 @@ let pkAuditScratchCreate () : PkAuditScratch =
       Elim = Array.zeroCreate 8
       StateBox = Array.zeroCreate 3
       PremOut = Array.zeroCreate 3
+      Vars8 = Array.zeroCreate 8
+      OctLhs2 = octL
+      OctRhs2 = octR
+      OctTag2 = octT
+      OctW2 = octW
       ClOff = Array.zeroCreate 256
       ClLen = Array.zeroCreate 256
       ResArena = Array.zeroCreate 1024 }
@@ -1122,7 +1387,54 @@ let pkAuditScratchResetLedger (sc: PkAuditScratch) : LiveCertLedger =
     if sc.Ledger.Enabled.Length >= 1 then sc.Ledger.Enabled.[0] <- 1
     sc.Ledger
 
+/// Pin a certificate index `certIdx` about to be referenced as a child/premise by a parent
+/// `CFAM_SEQUENT_DAG` or `CFAM_STAR_HUB_BRIDGE` certificate so `liveCertReclaimUnclaimed`
+/// can NEVER reclaim or overwrite `certIdx` before the parent certificate commits.
+let liveCertPinCert (l: LiveCertLedger) (certIdx: int) : unit =
+    if certIdx >= 0 && l.LastState.Length >= LCL_LAST_LEN && l.LastState.[LCL_LAST_CERT] = certIdx then
+        l.LastState.[LCL_LAST_CERT] <- -1
+
+/// O(1) speculative cert reclamation: if the very top cert in `l.Buf` is an unclaimed speculative
+/// sub-goal cert (`NeedId = 0 && Site = 0 && GoalTag = CGOAL_CONTRACT` from E-Graph / Octagon / Cut)
+/// still sitting unclaimed in `l.LastState`, roll back pool tops to before that cert so unclaimed
+/// speculative certs NEVER bloat RSS (and NEVER touch recorded `Obs`/`Ct`/`Decl` certs!).
+let liveCertReclaimUnclaimed (l: LiveCertLedger) : unit =
+    if l.LastState.Length >= LCL_LAST_LEN && l.SitePremTop.Length >= 1 then
+        let cb = l.Buf
+        let lastC = l.LastState.[LCL_LAST_CERT]
+        let cnt = cb.Hdr.[CH_CERT_CNT]
+        if lastC >= 0 && lastC = cnt - 1 && lastC < cb.CertFamily.Length then
+            let fam = cb.CertFamily.[lastC].Val
+            if cb.CertNeedId.[lastC].Idx = 0 && cb.CertSite.[lastC].Idx = 0 &&
+               cb.CertGoalTag.[lastC].Val = CGOAL_CONTRACT &&
+               (fam = CFAM_EQUALITY_EGRAPH || fam = CFAM_LINEAR_OCTAGON || fam = CFAM_LINEAR_CUT) then
+                let o32 = cb.CertI32Off.[lastC].Idx
+                let l32 = cb.CertI32Len.[lastC].Idx
+                if l32 > 0 && o32 >= 0 && o32 + l32 = cb.Hdr.[CH_I32_TOP] then
+                    cb.Hdr.[CH_I32_TOP] <- o32
+                let oB = cb.CertByteOff.[lastC].Idx
+                let lB = cb.CertByteLen.[lastC].Idx
+                if lB > 0 && oB >= 0 && oB + lB = cb.Hdr.[CH_BYTE_TOP] then
+                    cb.Hdr.[CH_BYTE_TOP] <- oB
+                let pOff = cb.CertPremiseOff.[lastC].Idx
+                let pLen = cb.CertPremiseLen.[lastC].Idx
+                let o64 = cb.CertI64Off.[lastC].Idx
+                let l64 = cb.CertI64Len.[lastC].Idx
+                if pLen > 0 && pOff >= 0 && pOff + pLen = cb.Hdr.[CH_I64_TOP] then
+                    cb.Hdr.[CH_I64_TOP] <- pOff
+                if l64 > 0 && o64 >= 0 && o64 + l64 = cb.Hdr.[CH_I64_TOP] then
+                    cb.Hdr.[CH_I64_TOP] <- o64
+                if pLen > 0 && pOff >= 0 && pOff + pLen = cb.Hdr.[CH_I64_TOP] then
+                    cb.Hdr.[CH_I64_TOP] <- pOff
+                let spOff = l.LastState.[LCL_LAST_PREM_OFF]
+                let spLen = l.LastState.[LCL_LAST_PREM_LEN]
+                if spOff >= 0 && spLen >= 0 && spOff + spLen = l.SitePremTop.[0] then
+                    l.SitePremTop.[0] <- spOff
+                cb.Hdr.[CH_CERT_CNT] <- lastC
+                l.LastState.[LCL_LAST_CERT] <- -1
+
 let liveCertEnsureBuf (l: LiveCertLedger) (addCerts: int) (addI32: int) (addI64: int) (addBytes: int) : bool =
+    liveCertReclaimUnclaimed l
     let cb = l.Buf
     let needC = cb.Hdr.[CH_CERT_CNT] + (if addCerts > 0 then addCerts else 1)
     let need32 = cb.Hdr.[CH_I32_TOP] + (if addI32 > 0 then addI32 else 1)
@@ -1184,6 +1496,8 @@ let liveCertRecordObs (l: LiveCertLedger) (obIdx: int) (certIdx: int) (premHash:
             l.ObsGoalHash.[obIdx] <- goalHash
             l.ObsPremOff.[obIdx] <- nodeIndex premOff
             l.ObsPremLen.[obIdx] <- nodeIndex premLen
+            if l.LastState.Length >= LCL_LAST_LEN && l.LastState.[LCL_LAST_CERT] = certIdx then
+                l.LastState.[LCL_LAST_CERT] <- -1
 
 let liveCertRecordCt (l: LiveCertLedger) (ctIdx: int) (certIdx: int) (premHash: int) (goalHash: int) (premOff: int) (premLen: int) : unit =
     if ctIdx >= 0 && certIdx >= 0 then
@@ -1200,6 +1514,8 @@ let liveCertRecordCt (l: LiveCertLedger) (ctIdx: int) (certIdx: int) (premHash: 
             l.CtGoalHash.[ctIdx] <- goalHash
             l.CtPremOff.[ctIdx] <- nodeIndex premOff
             l.CtPremLen.[ctIdx] <- nodeIndex premLen
+            if l.LastState.Length >= LCL_LAST_LEN && l.LastState.[LCL_LAST_CERT] = certIdx then
+                l.LastState.[LCL_LAST_CERT] <- -1
 
 let liveCertRecordDecl (l: LiveCertLedger) (declIdx: int) (certIdx: int) (premHash: int) (goalHash: int) (premOff: int) (premLen: int) : unit =
     if declIdx >= 0 && certIdx >= 0 then
@@ -1217,6 +1533,8 @@ let liveCertRecordDecl (l: LiveCertLedger) (declIdx: int) (certIdx: int) (premHa
             l.DeclGoalHash.[declIdx] <- goalHash
             l.DeclPremOff.[declIdx] <- nodeIndex premOff
             l.DeclPremLen.[declIdx] <- nodeIndex premLen
+            if l.LastState.Length >= LCL_LAST_LEN && l.LastState.[LCL_LAST_CERT] = certIdx then
+                l.LastState.[LCL_LAST_CERT] <- -1
 
 let liveCertSetLast (l: LiveCertLedger) (certIdx: int) (fam: int) (site: int) (premHash: int) (premOff: int) (premLen: int) : unit =
     if l.LastState.Length >= LCL_LAST_LEN then
