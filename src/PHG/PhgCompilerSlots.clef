@@ -162,7 +162,7 @@ let literal COND_OB_INIT = 65536
 
 prove cond_premise_layout_sound =
     ensure (
-        int CondPremKind.None = 0 && int CondPremKind.GeZero = 1 && int CondPremKind.LtLen = 2 && int CondPremKind.SumLeLen = 3 && int CondPremKind.LeLen = 4
+        int CondPremKind.None = 0 && int CondPremKind.GeZero = 1 && int CondPremKind.LtLen = 2 && int CondPremKind.SumLeLen = 3 && int CondPremKind.LeLen = 4 && int CondPremKind.ArrMinLen = 5 && int CondPremKind.RecFldLtLen = 6 && int CondPremKind.RecFldSumLeLen = 7
         && COND_PREM_PER_FN = 4 && COND_PREM_STRIDE = 5 && COND_FN_META_STRIDE = 8
         && int ModeShiftState.None = 0 && int ModeShiftState.OpenPending = 1 && int ModeShiftState.ClosedDischarged = 2 && int ModeShiftState.ClosedBlocked = 3
         && COND_FN_INIT = 4096 && COND_OB_INIT = 65536

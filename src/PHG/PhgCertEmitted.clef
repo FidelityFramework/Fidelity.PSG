@@ -1290,7 +1290,64 @@ type PkAuditScratch =
       OctW2: int array
       mutable ClOff: int array
       mutable ClLen: int array
-      mutable ResArena: int array }
+      mutable ResArena: int array
+      LiaFmScratch: int array
+      mutable CdclVals: int array
+      mutable CdclHints: int array
+      mutable CsUsedStep: int array
+      mutable CsOrigToComp: int array
+      mutable CsCompToOrig: int array
+      mutable CsStepMap: int array
+      mutable CongHead: int array
+      mutable CongNext: int array
+      mutable CongBaseOk: int array
+      mutable CongPar: int array
+      mutable CongWt: int array
+      mutable CongFHead: int array
+      mutable CongFNext: int array
+      mutable CongReady: int array
+      mutable CongQueued: bool array
+      mutable CongDone: bool array
+      mutable CongTopo: int array
+      mutable NegDist: int array
+      mutable NegDistStr: int array
+      mutable NegPredV: int array
+      mutable NegPredE: int array
+      mutable NegRevEdges: int array
+      mutable NegCycEdges: int array
+      mutable TrigQueue: int array
+      mutable TrigHistory: int array
+      mutable TrigSeen: int array
+      mutable TrigBindings: int array
+      mutable TrigSavedP: int array
+      mutable TrigSavedA: int array
+      TrigCount1: int array
+      EgDummy1: int array
+      LinMeta4: int array
+      EmptyArr0: int array
+      AuditOut2: int array
+      CoreMask1: int array
+      mutable CutVars: int array
+      mutable CutIds: int array
+      mutable CutPos: int array
+      mutable CutNeg: int array
+      mutable BranchUp: int array
+      mutable BranchDown: int array
+      mutable BranchKeys: int array
+      mutable BranchUpper: int array
+      mutable BranchLower: int array
+      mutable BranchConn: int array
+      mutable FmInU: int array
+      mutable FmInD: int array
+      mutable FmOutW: int array
+      mutable FmOutD: int array
+      mutable SimpBindEg: int array
+      mutable SimpTrail: int array
+      SimpSymHead: int array
+      mutable SimpSymNext: int array
+      SimpBatchCand: int array
+      SimpBatchRhs: int array
+      mutable SimpFired: int array }
 
 let pkAuditScratchCreate () : PkAuditScratch =
     let initCp = 256
@@ -1324,7 +1381,86 @@ let pkAuditScratchCreate () : PkAuditScratch =
       OctW2 = octW
       ClOff = Array.zeroCreate 256
       ClLen = Array.zeroCreate 256
-      ResArena = Array.zeroCreate 1024 }
+      ResArena = Array.zeroCreate 1024
+      LiaFmScratch = Array.zeroCreate 1160
+      CdclVals = Array.zeroCreate 64
+      CdclHints = Array.zeroCreate 64
+      CsUsedStep = Array.zeroCreate 128
+      CsOrigToComp = Array.zeroCreate 64
+      CsCompToOrig = Array.zeroCreate 64
+      CsStepMap = Array.zeroCreate 128
+      CongHead = Array.zeroCreate 64
+      CongNext = Array.zeroCreate 64
+      CongBaseOk = Array.zeroCreate 64
+      CongPar = Array.zeroCreate 64
+      CongWt = Array.zeroCreate 64
+      CongFHead = Array.zeroCreate 64
+      CongFNext = Array.zeroCreate 256
+      CongReady = Array.zeroCreate 64
+      CongQueued = Array.zeroCreate 64
+      CongDone = Array.zeroCreate 64
+      CongTopo = Array.zeroCreate 192
+      NegDist = Array.zeroCreate 64
+      NegDistStr = Array.zeroCreate 64
+      NegPredV = Array.zeroCreate 64
+      NegPredE = Array.zeroCreate 64
+      NegRevEdges = Array.zeroCreate 64
+      NegCycEdges = Array.zeroCreate 64
+      TrigQueue = Array.zeroCreate 640
+      TrigHistory = Array.zeroCreate 384
+      TrigSeen = Array.zeroCreate 1024
+      TrigBindings = Array.zeroCreate 128
+      TrigSavedP = Array.zeroCreate 8
+      TrigSavedA = Array.zeroCreate 8
+      TrigCount1 = Array.zeroCreate 1
+      EgDummy1 = Array.zeroCreate 1
+      LinMeta4 = Array.zeroCreate 4
+      EmptyArr0 = Array.zeroCreate 0
+      AuditOut2 = Array.zeroCreate 2
+      CoreMask1 = Array.zeroCreate 1
+      CutVars = Array.zeroCreate 16
+      CutIds = Array.zeroCreate 16
+      CutPos = Array.zeroCreate 16
+      CutNeg = Array.zeroCreate 16
+      BranchUp = Array.zeroCreate 64
+      BranchDown = Array.zeroCreate 64
+      BranchKeys = Array.zeroCreate 64
+      BranchUpper = Array.zeroCreate 64
+      BranchLower = Array.zeroCreate 64
+      BranchConn = Array.zeroCreate 64
+      FmInU = Array.zeroCreate 64
+      FmInD = Array.zeroCreate 64
+      FmOutW = Array.zeroCreate 64
+      FmOutD = Array.zeroCreate 64
+      SimpBindEg = Array.zeroCreate 16
+      SimpTrail = Array.zeroCreate 16
+      SimpSymHead = Array.zeroCreate 64
+      SimpSymNext = Array.zeroCreate 256
+      SimpBatchCand = Array.zeroCreate 32
+      SimpBatchRhs = Array.zeroCreate 32
+      SimpFired = Array.zeroCreate 64 }
+
+let pkAuditEnsureInt (cur: int array) (need: int) : int array =
+    require (need >= 0)
+    ensure fun r -> r.Length >= need
+    if need <= cur.Length then cur
+    else
+        let c = cur.Length
+        let n2 = if c > 0 && c <= CERT_SAFE_INT_LIMIT / 2 then c + c else need
+        let cap = if n2 >= need then n2 else need
+        let dst : int array = Array.zeroCreate cap
+        dst
+
+let pkAuditEnsureBool (cur: bool array) (need: int) : bool array =
+    require (need >= 0)
+    ensure fun r -> r.Length >= need
+    if need <= cur.Length then cur
+    else
+        let c = cur.Length
+        let n2 = if c > 0 && c <= CERT_SAFE_INT_LIMIT / 2 then c + c else need
+        let cap = if n2 >= need then n2 else need
+        let dst : bool array = Array.zeroCreate cap
+        dst
 
 let pkAuditGrowInt (src: int array) (keep: int) (newCap: int) : int array =
     require (newCap >= 1)

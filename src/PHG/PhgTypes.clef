@@ -879,6 +879,9 @@ type CondPremKind =
     | LtLen = 2
     | SumLeLen = 3
     | LeLen = 4
+    | ArrMinLen = 5
+    | RecFldLtLen = 6
+    | RecFldSumLeLen = 7
 
 type ModeShiftState =
     | None = 0
@@ -2662,6 +2665,9 @@ let toCondPremKind (raw: int) : CondPremKind =
     | 2 -> CondPremKind.LtLen
     | 3 -> CondPremKind.SumLeLen
     | 4 -> CondPremKind.LeLen
+    | 5 -> CondPremKind.ArrMinLen
+    | 6 -> CondPremKind.RecFldLtLen
+    | 7 -> CondPremKind.RecFldSumLeLen
     | _ -> CondPremKind.None
 
 let toModeShiftState (raw: int) : ModeShiftState =

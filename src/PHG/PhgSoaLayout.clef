@@ -471,9 +471,19 @@ type SymRecLayoutSoA =
     { LayoutKind: int array; AlignAndMeta: int array; TotalBits: int array; CarrierBits: int array }
     invariant (AlignAndMeta.Length = LayoutKind.Length && TotalBits.Length = LayoutKind.Length && CarrierBits.Length = LayoutKind.Length)
 
+let literal REC_META_LAZY_LEN_INV = 16777216
+let literal REC_META_HAS_LEN_REL = 33554432
+
 type SymRecBitFldSoA =
     { BitOff: int array; BitWidth: int array; Bias: int array; Flags: int array }
     invariant (BitWidth.Length = BitOff.Length && Bias.Length = BitOff.Length && Flags.Length = BitOff.Length)
+
+/// Generalized per-field record length-relation metadata extracted from proved `type invariant`s (`rule.saturation.unbounded@0239`).
+/// All four columns are zero-initialized: `AnchorFldPlus1 = 0` means no anchor (`a + 1` -> local field `a`),
+/// `Delta ∈ {-1, 0, +1}`, `ConstLo > 0` means `Length >= ConstLo`, `ConstHiPlus1 = k + 1` means `Length <= k`.
+type SymRecLenRelSoA =
+    { AnchorFldPlus1: int array; Delta: int array; ConstLo: int array; ConstHiPlus1: int array }
+    invariant (Delta.Length = AnchorFldPlus1.Length && ConstLo.Length = AnchorFldPlus1.Length && ConstHiPlus1.Length = AnchorFldPlus1.Length)
 
 type SymAbbrevSoA =
     { C0: int array; C1: int array; C2: int array; C3: int array
@@ -876,6 +886,14 @@ let symRecBitFldSoaCreate () : SymRecBitFldSoA =
     let c3 = symInitIntCol n
     { BitOff = c0; BitWidth = c1; Bias = c2; Flags = c3 }
 
+let symRecLenRelSoaCreate () : SymRecLenRelSoA =
+    let n = 256
+    let c0 = symInitIntCol n
+    let c1 = symInitIntCol n
+    let c2 = symInitIntCol n
+    let c3 = symInitIntCol n
+    { AnchorFldPlus1 = c0; Delta = c1; ConstLo = c2; ConstHiPlus1 = c3 }
+
 let symAbbrevSoaCreate () : SymAbbrevSoA =
     let n = 32
     let c0 = symInitIntCol n
@@ -984,7 +1002,7 @@ type SymExtSoA =
       mutable TParam: SymTParamSoA; mutable MonoType: SymMonoTypeSoA; mutable TSub: SymTSubSoA; mutable MonoFn: SymMonoFnSoA
       mutable MatchPlan: SymMatchPlanSoA; mutable Enum: SymEnumSoA; mutable EnumCase: SymEnumCaseSoA; mutable Rfn: SymRfnSoA
       mutable CeOp: SymCeOpSoA; mutable CeSeq: SymCeSeqSoA; mutable CeExt: SymCeExtSoA; mutable CeOpen: SymCeOpenSoA
-      mutable DocAttr: SymDocAttrSoA; mutable RecLayout: SymRecLayoutSoA; mutable RecBitFld: SymRecBitFldSoA }
+      mutable DocAttr: SymDocAttrSoA; mutable RecLayout: SymRecLayoutSoA; mutable RecBitFld: SymRecBitFldSoA; mutable RecLenRel: SymRecLenRelSoA }
 
 type SymCsSoA =
     { mutable Abbrev: SymAbbrevSoA; mutable CsConstr: SymCsConstrSoA; mutable CsMem: SymCsMemSoA
@@ -1057,7 +1075,13 @@ type PhgProofInput : struct =
       Batch: int }
 
 let phgProofInputs (count: int) : PhgProofInput array =
-    Array.create (max 0 count) { ProofWords = Array.zeroCreate 0; Batch = 0 }
+    ensure fun r -> (count < 0 && r.Length = 0) || (count >= 0 && r.Length = count)
+    if count < 0 then
+        let r : PhgProofInput array = Array.create 0 { ProofWords = Array.zeroCreate 0; Batch = 0 }
+        r
+    else
+        let r : PhgProofInput array = Array.create count { ProofWords = Array.zeroCreate 0; Batch = 0 }
+        r
 
 let phgInputLength (row: PhgProofInput) : int =
     ensure fun r -> r >= 0 && r <= row.ProofWords.Length
@@ -1270,6 +1294,7 @@ type PhgDistanceClosure =
     { Journal: PhgJournal
       mutable Rows: PhgTraceBlock array
       mutable ParentEdge: int array
+      mutable Touched: int array
       mutable Vertices: int
       mutable Graph: int
       mutable Limit: int }
@@ -1277,7 +1302,7 @@ type PhgDistanceClosure =
 let phgEmptyDistanceBlock : PhgTraceBlock = { Words = Array.zeroCreate 0 }
 
 let phgDistances (journal: PhgJournal) : PhgDistanceClosure =
-    { Journal = journal; Rows = Array.zeroCreate 0; ParentEdge = Array.zeroCreate 0; Vertices = 0; Graph = 0; Limit = 0 }
+    { Journal = journal; Rows = Array.zeroCreate 0; ParentEdge = Array.zeroCreate 0; Touched = Array.zeroCreate 16; Vertices = 0; Graph = 0; Limit = 0 }
 
 /// The row header records adjacency revision, source, source identity, edge
 /// count, arithmetic limit and mutation sequence. Each vertex has a distance,
@@ -1319,15 +1344,10 @@ let phgOpenDistances (closure: PhgDistanceClosure) (vertices: int) (limit: int) 
             closure.ParentEdge <- Array.zeroCreate pCap
         if needV > closure.Rows.Length then
             let rCap = max needV (max 16 (closure.Rows.Length * 2))
-            closure.Rows <- Array.create rCap phgEmptyDistanceBlock
-        else
-            let clrLim = if closure.Vertices > needV then (if closure.Vertices <= closure.Rows.Length then closure.Vertices else closure.Rows.Length) else needV
-            let mutable i = 0
-            while i < clrLim do
-                invariant (0 <= i && i <= clrLim && clrLim <= closure.Rows.Length)
-                decreases (clrLim - i)
-                closure.Rows.[i] <- phgEmptyDistanceBlock
-                i <- i + 1
+            let prevRows = closure.Rows
+            let nextRows = Array.create rCap phgEmptyDistanceBlock
+            if prevRows.Length > 0 then Array.blit prevRows 0 nextRows 0 prevRows.Length
+            closure.Rows <- nextRows
         closure.Vertices <- needV
 
 let literal PHG_DISTANCE_WORDS = 12
@@ -1918,8 +1938,9 @@ let symEnsureRecCap (sym: SymStore) (need: int) : unit =
 let symEnsureRecFldCap (sym: SymStore) (need: int) : unit =
     let t = sym.Core.RecFld
     let bf = sym.Ext.RecBitFld
+    let lr = sym.Ext.RecLenRel
     let w = sym.Work
-    if need >= 1 && (need > t.NameOff.Length || need > bf.BitOff.Length || need > w.RecFldTy.Length) then
+    if need >= 1 && (need > t.NameOff.Length || need > bf.BitOff.Length || need > lr.AnchorFldPlus1.Length || need > w.RecFldTy.Length) then
         let nc = symNextCap t.NameOff.Length need
         let c0 = symGrowIntColAll t.NameOff nc
         let c1 = symGrowIntColAll t.NameLen nc
@@ -1931,6 +1952,11 @@ let symEnsureRecFldCap (sym: SymStore) (need: int) : unit =
         let b2 = symGrowIntColAll bf.Bias nc
         let b3 = symGrowIntColAll bf.Flags nc
         sym.Ext.RecBitFld <- { BitOff = b0; BitWidth = b1; Bias = b2; Flags = b3 }
+        let r0 = symGrowIntColAll lr.AnchorFldPlus1 nc
+        let r1 = symGrowIntColAll lr.Delta nc
+        let r2 = symGrowIntColAll lr.ConstLo nc
+        let r3 = symGrowIntColAll lr.ConstHiPlus1 nc
+        sym.Ext.RecLenRel <- { AnchorFldPlus1 = r0; Delta = r1; ConstLo = r2; ConstHiPlus1 = r3 }
         w.RecFldTy <- symGrowIntColAll w.RecFldTy nc
 
 let symEnsureDuCap (sym: SymStore) (need: int) : unit =
@@ -2405,7 +2431,7 @@ let symStoreCreate (cap: int) : SymStore =
           TParam = symTParamSoaCreate (); MonoType = symMonoTypeSoaCreate (); TSub = symTSubSoaCreate (); MonoFn = symMonoFnSoaCreate ()
           MatchPlan = symMatchPlanSoaCreate (); Enum = symEnumSoaCreate (); EnumCase = symEnumCaseSoaCreate (); Rfn = symRfnSoaCreate ()
           CeOp = symCeOpSoaCreate (); CeSeq = symCeSeqSoaCreate (); CeExt = symCeExtSoaCreate (); CeOpen = symCeOpenSoaCreate ()
-          DocAttr = symDocAttrSoaCreate (); RecLayout = symRecLayoutSoaCreate (); RecBitFld = symRecBitFldSoaCreate () }
+          DocAttr = symDocAttrSoaCreate (); RecLayout = symRecLayoutSoaCreate (); RecBitFld = symRecBitFldSoaCreate (); RecLenRel = symRecLenRelSoaCreate () }
       Cs =
         { Abbrev = symAbbrevSoaCreate (); CsConstr = symCsConstrSoaCreate (); CsMem = symCsMemSoaCreate ()
           CsLaw = symCsLawSoaCreate (); CsAblaw = symCsAblawSoaCreate () }
@@ -2456,6 +2482,7 @@ let symStoreReset (sym: SymStore) : unit =
     symClearIntCol e.DocAttr.ItemKind; symClearIntCol e.DocAttr.ItemId; symClearIntCol e.DocAttr.DocFlags; symClearIntCol e.DocAttr.DocGroupTok; symClearIntCol e.DocAttr.LifeMsgTok; symClearIntCol e.DocAttr.MustUseMsgTok
     symClearIntCol e.RecLayout.LayoutKind; symClearIntCol e.RecLayout.AlignAndMeta; symClearIntCol e.RecLayout.TotalBits; symClearIntCol e.RecLayout.CarrierBits
     symClearIntCol e.RecBitFld.BitOff; symClearIntCol e.RecBitFld.BitWidth; symClearIntCol e.RecBitFld.Bias; symClearIntCol e.RecBitFld.Flags
+    symClearIntCol e.RecLenRel.AnchorFldPlus1; symClearIntCol e.RecLenRel.Delta; symClearIntCol e.RecLenRel.ConstLo; symClearIntCol e.RecLenRel.ConstHiPlus1
     let cs = sym.Cs
     symClearIntCol cs.Abbrev.C0; symClearIntCol cs.Abbrev.C1; symClearIntCol cs.Abbrev.C2; symClearIntCol cs.Abbrev.C3; symClearIntCol cs.Abbrev.C4; symClearIntCol cs.Abbrev.C5; symClearIntCol cs.Abbrev.C6; symClearIntCol cs.Abbrev.C7; symClearIntCol cs.Abbrev.Owner
     symClearIntCol cs.CsConstr.C0; symClearIntCol cs.CsConstr.C1; symClearIntCol cs.CsConstr.C2; symClearIntCol cs.CsConstr.C3; symClearIntCol cs.CsConstr.C4; symClearIntCol cs.CsConstr.C5; symClearIntCol cs.CsConstr.C6; symClearIntCol cs.CsConstr.C7
@@ -2518,6 +2545,7 @@ let symStoreCopyInto (dst: SymStore) (src: SymStore) : unit =
     let nDa = se.DocAttr.ItemKind.Length in let da0 = symCloneIntColLen se.DocAttr.ItemKind nDa in let da1 = symCloneIntColLen se.DocAttr.ItemId nDa in let da2 = symCloneIntColLen se.DocAttr.DocFlags nDa in let da3 = symCloneIntColLen se.DocAttr.DocGroupTok nDa in let da4 = symCloneIntColLen se.DocAttr.LifeMsgTok nDa in let da5 = symCloneIntColLen se.DocAttr.MustUseMsgTok nDa in de.DocAttr <- { ItemKind = da0; ItemId = da1; DocFlags = da2; DocGroupTok = da3; LifeMsgTok = da4; MustUseMsgTok = da5 }
     let nRl = se.RecLayout.LayoutKind.Length in let rl0 = symCloneIntColLen se.RecLayout.LayoutKind nRl in let rl1 = symCloneIntColLen se.RecLayout.AlignAndMeta nRl in let rl2 = symCloneIntColLen se.RecLayout.TotalBits nRl in let rl3 = symCloneIntColLen se.RecLayout.CarrierBits nRl in de.RecLayout <- { LayoutKind = rl0; AlignAndMeta = rl1; TotalBits = rl2; CarrierBits = rl3 }
     let nRb = se.RecBitFld.BitOff.Length in let rb0 = symCloneIntColLen se.RecBitFld.BitOff nRb in let rb1 = symCloneIntColLen se.RecBitFld.BitWidth nRb in let rb2 = symCloneIntColLen se.RecBitFld.Bias nRb in let rb3 = symCloneIntColLen se.RecBitFld.Flags nRb in de.RecBitFld <- { BitOff = rb0; BitWidth = rb1; Bias = rb2; Flags = rb3 }
+    let nLr = se.RecLenRel.AnchorFldPlus1.Length in let lr0 = symCloneIntColLen se.RecLenRel.AnchorFldPlus1 nLr in let lr1 = symCloneIntColLen se.RecLenRel.Delta nLr in let lr2 = symCloneIntColLen se.RecLenRel.ConstLo nLr in let lr3 = symCloneIntColLen se.RecLenRel.ConstHiPlus1 nLr in de.RecLenRel <- { AnchorFldPlus1 = lr0; Delta = lr1; ConstLo = lr2; ConstHiPlus1 = lr3 }
     let dcs = dst.Cs
     let scs = src.Cs
     let nAb = scs.Abbrev.C0.Length in let ab0 = symCloneIntColLen scs.Abbrev.C0 nAb in let ab1 = symCloneIntColLen scs.Abbrev.C1 nAb in let ab2 = symCloneIntColLen scs.Abbrev.C2 nAb in let ab3 = symCloneIntColLen scs.Abbrev.C3 nAb in let ab4 = symCloneIntColLen scs.Abbrev.C4 nAb in let ab5 = symCloneIntColLen scs.Abbrev.C5 nAb in let ab6 = symCloneIntColLen scs.Abbrev.C6 nAb in let ab7 = symCloneIntColLen scs.Abbrev.C7 nAb in let ab8 = symCloneIntColLen scs.Abbrev.Owner nAb in dcs.Abbrev <- { C0 = ab0; C1 = ab1; C2 = ab2; C3 = ab3; C4 = ab4; C5 = ab5; C6 = ab6; C7 = ab7; Owner = ab8 }
@@ -2846,12 +2874,20 @@ type PhgOperandGraph : struct =
       FirstConsumer: int array
       TypedFacts: PhgProofInput array
       InputFacts: PhgProofInput array }
+    invariant (VisitedBy.Length = FirstOperand.Length && PendingNodes.Length = FirstOperand.Length && FirstConsumer.Length = FirstOperand.Length && OperandRoles.Length = 1 && TypedFacts.Length = 1 && InputFacts.Length = 1)
 
 let phgOperandGraph (count: int) (args: int array) : PhgOperandGraph =
     require (count >= 0)
-    { FirstOperand = Array.zeroCreate count; OperandRoles = phgProofInputs 1
-      ArgumentNodes = args; VisitedBy = Array.zeroCreate count; PendingNodes = Array.zeroCreate count
-      FirstConsumer = Array.zeroCreate count; TypedFacts = phgProofInputs 1; InputFacts = phgProofInputs 1 }
+    let fo : int array = Array.zeroCreate count
+    let vb : int array = Array.zeroCreate count
+    let pn : int array = Array.zeroCreate count
+    let fc : int array = Array.zeroCreate count
+    let roles = phgProofInputs 1
+    let typed = phgProofInputs 1
+    let inp = phgProofInputs 1
+    { FirstOperand = fo; OperandRoles = roles
+      ArgumentNodes = args; VisitedBy = vb; PendingNodes = pn
+      FirstConsumer = fc; TypedFacts = typed; InputFacts = inp }
 
 /// @spec-rule: rule.saturation.dependencies@0239
 let phgLinkOperand (graph: PhgOperandGraph) (parent: int) (child: int) (slot: int) : unit =
@@ -2953,7 +2989,7 @@ let phgBeginJudgments (store: PhgCtsSoA) (nodes: int) : int =
     else
         store.Dependents <- Array.zeroCreate 0
         if store.Journal.State.Length > 5 then store.Journal.State.[5] <- 1
-    store.Support <- Array.zeroCreate 0
+    store.Support <- Array.zeroCreate (if nodes >= 524288 then 4194304 elif nodes >= 65536 then 262144 else 0)
     store.ProofSym <- phgEmptyProofSym
     store.ProofTokens <- tokenSoaCreate 0
     store.ProofSource <- Array.zeroCreate 0
@@ -3118,7 +3154,7 @@ type AstSoA : struct(alignment = CacheLine) =
       Definition: View<NodeIndex>
       EagerMark: View<bool>
       Work: AstWorkSoA array }
-    invariant (F1.Length = Kind.Length && F2.Length = Kind.Length && F3.Length = Kind.Length && F4.Length = Kind.Length && F5.Length = Kind.Length && Ty.Length = Kind.Length && Aux.Length = Kind.Length && Owner.Length = Kind.Length && Target.Length = Kind.Length && FirstUse.Length = Kind.Length && NextUse.Length = Kind.Length && FirstCaller.Length = Kind.Length && NextCaller.Length = Kind.Length && Erased.Length = Kind.Length && Escapes.Length = Kind.Length && Pure.Length = Kind.Length && DirectCalls.Length = Kind.Length && CheckPredicate.Length = Kind.Length && Definition.Length = Kind.Length && EagerMark.Length = Kind.Length && Extent.Length = Kind.Length && EnumProof.Length = Kind.Length && DuCoverage.Length = Kind.Length && Control.Length = Kind.Length && FirstWrite.Length = Kind.Length && NextWrite.Length = Kind.Length && LoopOwner.Length = Kind.Length && WriteStart.Length = Kind.Length && WriteSites.Length = Kind.Length && WriteCount.Length = Kind.Length && GuardTerms.Length = Kind.Length && Arithmetic.Length = Kind.Length + 1 && BlockBindings.Length = Kind.Length && StorageEffects.Length = Kind.Length && ResolvedWrites.Length = Kind.Length && ValueArgs.Length = Kind.Length && Work.Length = 1)
+    invariant (F1.Length = Kind.Length && F2.Length = Kind.Length && F3.Length = Kind.Length && F4.Length = Kind.Length && F5.Length = Kind.Length && Ty.Length = Kind.Length && Aux.Length = Kind.Length && Owner.Length = Kind.Length && Target.Length = Kind.Length && FirstUse.Length = Kind.Length && NextUse.Length = Kind.Length && FirstCaller.Length = Kind.Length && NextCaller.Length = Kind.Length && Erased.Length = Kind.Length && Escapes.Length = Kind.Length && Pure.Length = Kind.Length && DirectCalls.Length = Kind.Length && CheckPredicate.Length = Kind.Length && Definition.Length = Kind.Length && EagerMark.Length = Kind.Length && Extent.Length = Kind.Length && EnumProof.Length = Kind.Length && DuCoverage.Length = Kind.Length && Control.Length = Kind.Length && FirstWrite.Length = Kind.Length && NextWrite.Length = Kind.Length && LoopOwner.Length = Kind.Length && WriteStart.Length = Kind.Length && WriteSites.Length = Kind.Length && WriteCount.Length = Kind.Length && GuardTerms.Length = Kind.Length && Arithmetic.Length = Kind.Length + 1 && BlockBindings.Length = Kind.Length && StorageEffects.Length = Kind.Length && ResolvedWrites.Length = Kind.Length && ValueArgs.Length = Kind.Length && Values.Length = 1 && Checks.Length = 1 && Work.Length = 1)
 
 let astSoaCreate (cap: int) : AstSoA =
     let n = if cap > AST_MAX_ROWS then 0 elif cap > 0 then cap else 1
@@ -3131,10 +3167,12 @@ let astSoaCreate (cap: int) : AstSoA =
     let c5 : View<int> = Arena.alloc a n
     let c6 : View<NodeIndex> = Arena.alloc a n
     let c7 : View<int> = Arena.alloc a n
+    let valRows = if n >= 524288 then 8388608 elif n >= 65536 then 524288 else 64
+    let valSlots = valRows / 2
     { Kind = c0; F1 = c1; F2 = c2; F3 = c3; F4 = c4; F5 = c5; Ty = c6; Aux = c7
       Owner = Arena.alloc a n; Target = Arena.alloc a n
       FirstUse = Arena.alloc a n; NextUse = Arena.alloc a n
-      Values = Array.create 1 { Rows = Array.zeroCreate 64; Slots = Array.zeroCreate 32; Used = 0 }
+      Values = Array.create 1 { Rows = Array.zeroCreate valRows; Slots = Array.zeroCreate valSlots; Used = 0 }
       FirstCaller = Arena.alloc a n; NextCaller = Arena.alloc a n
       Pure = Arena.alloc a n
       DirectCalls = Arena.alloc a n
