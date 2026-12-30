@@ -8,7 +8,7 @@ open PHG.PhgScopeDelta
 open PHG.PhgForm
 open PHG.PhgCertEmitted
 open PHG.PhgFswStores
-open Fidelity.Data.Json
+open Data.Json
 
 let endpointRoundTrip (value: IntrinsicWriteEndpoint) : bool =
     match encodeWriteEndpoint value, writeEndpointJson value with

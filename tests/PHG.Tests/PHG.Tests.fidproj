@@ -7,7 +7,7 @@ target = "cpu"
 
 [dependencies]
 PHG = { path = "../../src/PHG/PHG.fidproj" }
-Fidelity.Data = { path = "../../../Fidelity.Data/clef/Fidelity.Data.fidproj" }
+Data = { path = "../../../Data/clef/Data.fidproj" }
 
 [build]
 output_kind = "console"
