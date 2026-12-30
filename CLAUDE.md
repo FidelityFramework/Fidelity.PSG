@@ -1,6 +1,6 @@
-# Fidelity.PHG — Agent Rules, Anti-Drift Contract & Specification Authority
+# PHG — Agent Rules, Anti-Drift Contract & Specification Authority
 
-- **Repository Role:** Pure-Clef immutable Struct-of-Arrays (SoA) Program HyperGraph (PHG) contract (`src/Fidelity.PHG/Fidelity.PHG.fidproj`): `PhgTypes.clef`, `PhgSoaLayout.clef`, `PhgPhysicalStores.clef`, `PhgCsrGraph.clef`, `PhgScopeDelta.clef`, `PhgByteHelpers.clef`, `PhgCompilerSlots.clef`.
+- **Repository Role:** Pure-Clef immutable Struct-of-Arrays (SoA) Program HyperGraph (PHG) contract (`src/PHG/PHG.fidproj`): `PhgTypes.clef`, `PhgSoaLayout.clef`, `PhgPhysicalStores.clef`, `PhgCsrGraph.clef`, `PhgScopeDelta.clef`, `PhgByteHelpers.clef`, `PhgCompilerSlots.clef`.
 - **Governing Spec Chapters (under `$SpecRoot`):** `spec/09-representation.md` (PHG, AccessLattice, regions, borrowing, FFI/BAREWire), `spec/04-erasable-contracts.md`, `spec/06-types.md`, `spec/diagnostics-catalog.md`, plus `spine/FORMAT.md` §9 (`@spec-*` traceability).
 - **Embedded Skill:** `.agents/skills/clef-proofkernel-dev/SKILL.md` (9 Cardinal Sins, vectorized SoA, proof-first contracts, Red-to-Green + Red-Team delivery loop).
 - **Repo-Specific Invariants:**

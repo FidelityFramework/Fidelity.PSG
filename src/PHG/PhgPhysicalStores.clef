@@ -1,8 +1,8 @@
-module Fidelity.PHG.PhgPhysicalStores
-open Fidelity.PHG.PhgTypes
-open Fidelity.PHG.PhgCompilerSlots
-open Fidelity.PHG.PhgSoaLayout
-open Fidelity.PHG.PhgByteHelpers
+module PHG.PhgPhysicalStores
+open PHG.PhgTypes
+open PHG.PhgCompilerSlots
+open PHG.PhgSoaLayout
+open PHG.PhgByteHelpers
 
 // =========================================================================
 // Physical Symbol/Type/Layout Lookup, NTU Storage Carrier & Node Codata

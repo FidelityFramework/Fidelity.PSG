@@ -1,5 +1,5 @@
-module Fidelity.PHG.PhgCompilerSlots
-open Fidelity.PHG.PhgTypes
+module PHG.PhgCompilerSlots
+open PHG.PhgTypes
 
 // =========================================================================
 // Compiler Scalar Slot Indices, Structural Strides & Bit-Disjointness Proves

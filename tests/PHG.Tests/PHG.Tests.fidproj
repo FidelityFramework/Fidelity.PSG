@@ -1,12 +1,12 @@
 [package]
-name = "Fidelity.PHG.Tests"
+name = "PHG.Tests"
 version = "0.5.0"
 
 [compilation]
 target = "cpu"
 
 [dependencies]
-Fidelity.PHG = { path = "../../src/Fidelity.PHG/Fidelity.PHG.fidproj" }
+PHG = { path = "../../src/PHG/PHG.fidproj" }
 Fidelity.Data = { path = "../../../Fidelity.Data/clef/Fidelity.Data.fidproj" }
 
 [build]

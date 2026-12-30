@@ -1,6 +1,6 @@
-module Fidelity.PHG.PhgSoaLayout
-open Fidelity.PHG.PhgTypes
-open Fidelity.PHG.PhgCompilerSlots
+module PHG.PhgSoaLayout
+open PHG.PhgTypes
+open PHG.PhgCompilerSlots
 
 // =========================================================================
 // Struct-of-Arrays (SoA) PHG, Symbol, Token, AST & Side-Store Layouts

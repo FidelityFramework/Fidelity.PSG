@@ -1,8 +1,8 @@
-module Fidelity.PHG.PhgScopeDelta
-open Fidelity.PHG.PhgTypes
-open Fidelity.PHG.PhgCompilerSlots
-open Fidelity.PHG.PhgSoaLayout
-open Fidelity.PHG.PhgCsrGraph
+module PHG.PhgScopeDelta
+open PHG.PhgTypes
+open PHG.PhgCompilerSlots
+open PHG.PhgSoaLayout
+open PHG.PhgCsrGraph
 
 // =========================================================================
 // FPHGIDX4 Schema v2 Zero-Copy Binary Revision & Scope Codec

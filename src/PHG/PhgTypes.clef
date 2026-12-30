@@ -1,4 +1,4 @@
-module Fidelity.PHG.PhgTypes
+module PHG.PhgTypes
 
 // =========================================================================
 // Pure Published PHG Types, Wire Tags, Bitfield Codecs & Invariants

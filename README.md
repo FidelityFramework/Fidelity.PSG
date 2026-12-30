@@ -1,8 +1,8 @@
-# Fidelity.PHG
+# PHG
 
-This repository contains the [Clef library](src/Fidelity.PHG/Fidelity.PHG.fidproj) for the immutable Program HyperGraph (Fidelity.PHG) data contract, Struct-of-Arrays binary image (`FPHGIDX4` Schema v2), CSR adjacency index, scope delta batch, frozen `FormSoA` / `CertBufSoA` stores, and checked BAREWire boundary store used to publish compiler revisions.
+This repository contains the [Clef library](src/PHG/PHG.fidproj) for the immutable Program Hypergraph (PHG) data contract, Struct-of-Arrays binary image (`FPHGIDX4` Schema v2), CSR adjacency index, scope delta batch, frozen `FormSoA` / `CertBufSoA` stores, and checked BAREWire boundary store used to publish compiler revisions.
 
-The repository retains the name `Fidelity.PSG`. The native project and its [tests](tests/Fidelity.PHG.Tests/Fidelity.PHG.Tests.fidproj) use the name `Fidelity.PHG`.
+The repository, project and module root are all named `PHG`. The [contract tests](tests/PHG.Tests/PHG.Tests.fidproj) consume that same library.
 
 ## Specification & Proofs
 
@@ -13,8 +13,8 @@ The repository retains the name `Fidelity.PSG`. The native project and its [test
 ## Check the project
 
 ```sh
-clef compile src/Fidelity.PHG/Fidelity.PHG.fidproj --check-only --analysis --no-cache
-clef compile tests/Fidelity.PHG.Tests/Fidelity.PHG.Tests.fidproj --no-cache -o tests/Fidelity.PHG.Tests/bin/Fidelity.PHG.Tests.exe
+clef compile src/PHG/PHG.fidproj --check-only --analysis --no-cache
+clef compile tests/PHG.Tests/PHG.Tests.fidproj --no-cache -o tests/PHG.Tests/bin/PHG.Tests.exe
 ```
 
 The project check is separate from the extraction drift and Alex boundary gates (`extraction-drift-gate`, `alex-boundary-gate`). See [AGENTS.md](AGENTS.md) for the required gates. Running them requires a compatible specification checkout with the referenced verification runners.

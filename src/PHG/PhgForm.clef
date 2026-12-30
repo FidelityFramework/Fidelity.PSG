@@ -1,10 +1,10 @@
-module Fidelity.PHG.PhgForm
+module PHG.PhgForm
 
-open Fidelity.PHG.PhgTypes
-open Fidelity.PHG.PhgCompilerSlots
-open Fidelity.PHG.PhgSoaLayout
-open Fidelity.PHG.PhgByteHelpers
-open Fidelity.PHG.PhgScopeDelta
+open PHG.PhgTypes
+open PHG.PhgCompilerSlots
+open PHG.PhgSoaLayout
+open PHG.PhgByteHelpers
+open PHG.PhgScopeDelta
 
 // =========================================================================
 // Frozen Prelude-Stable Author-Fidelity `Form` SoA & Stated Side Tables

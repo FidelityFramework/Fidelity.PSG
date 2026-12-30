@@ -1,7 +1,7 @@
-module Fidelity.PHG.PhgCsrGraph
-open Fidelity.PHG.PhgTypes
-open Fidelity.PHG.PhgCompilerSlots
-open Fidelity.PHG.PhgSoaLayout
+module PHG.PhgCsrGraph
+open PHG.PhgTypes
+open PHG.PhgCompilerSlots
+open PHG.PhgSoaLayout
 
 // =========================================================================
 // PHG Obligations, Contracts & Vectorized 4-Wide Bitsets/Scans

@@ -1,13 +1,13 @@
-module Fidelity.PHG.Tests
-open Fidelity.PHG.PhgTypes
-open Fidelity.PHG.PhgCompilerSlots
-open Fidelity.PHG.PhgSoaLayout
-open Fidelity.PHG.PhgByteHelpers
-open Fidelity.PHG.PhgPhysicalStores
-open Fidelity.PHG.PhgScopeDelta
-open Fidelity.PHG.PhgForm
-open Fidelity.PHG.PhgCertEmitted
-open Fidelity.PHG.PhgFswStores
+module PHG.Tests
+open PHG.PhgTypes
+open PHG.PhgCompilerSlots
+open PHG.PhgSoaLayout
+open PHG.PhgByteHelpers
+open PHG.PhgPhysicalStores
+open PHG.PhgScopeDelta
+open PHG.PhgForm
+open PHG.PhgCertEmitted
+open PHG.PhgFswStores
 open Fidelity.Data.Json
 
 let endpointRoundTrip (value: IntrinsicWriteEndpoint) : bool =

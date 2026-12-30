@@ -1,8 +1,8 @@
-module Fidelity.PHG.PhgFswStores
+module PHG.PhgFswStores
 
-open Fidelity.PHG.PhgTypes
-open Fidelity.PHG.PhgForm
-open Fidelity.PHG.PhgCertEmitted
+open PHG.PhgTypes
+open PHG.PhgForm
+open PHG.PhgCertEmitted
 
 // =========================================================================
 // Gate 3 (Spec 5 Stage B & C): Pure-Clef Narrow Split Pre/Post-Mono Linear
@@ -1608,7 +1608,7 @@ let domTrailCommitRewind (dt: DomTrailSoA) (targetFrame: int) : unit =
     elif targetFrame < dt.FrameCnt.[DOM_STAT_TOP] then
         dt.FrameCnt.[DOM_STAT_TOP] <- targetFrame
 
-// `ProofDagSoA` is defined in `Fidelity.PHG.PhgCertEmitted` (embedded directly in `PkAuditScratch`).
+// `ProofDagSoA` is defined in `PHG.PhgCertEmitted` (embedded directly in `PkAuditScratch`).
 
 // -------------------------------------------------------------------------
 // 6. Stage 3 (Spec 5 §3.3): Fused `WholeFits`/`WidthByte` Store & `WholeBounds.result_in`

@@ -1,6 +1,6 @@
-module Fidelity.PHG.PhgByteHelpers
-open Fidelity.PHG.PhgTypes
-open Fidelity.PHG.PhgSoaLayout
+module PHG.PhgByteHelpers
+open PHG.PhgTypes
+open PHG.PhgSoaLayout
 
 // =========================================================================
 // Pure Byte-Slice, Hashing, Token Literal, Stack & Text Emission Helpers
