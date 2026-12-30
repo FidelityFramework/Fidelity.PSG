@@ -1675,6 +1675,7 @@ type TyparSort =
     | Basis = 3
     | Frame = 4
     | Axis = 5
+    | Algebra = 6
 
 // Settled PHG/IR node kinds (stride 8: kind, a, b, c, d, e, ty, aux)
 type NodeKind =
@@ -1856,6 +1857,7 @@ prove phg_rfc0012_enum_values =
             && int NodeKind.DeclAlgebra = 121
             && int TyparSort.Basis = 3
             && int TyparSort.Frame = 4
+            && int TyparSort.Algebra = 6
             && int DiagKind.FrameMismatch = 103
             && int DiagKind.DuplicateBasisInDecl = 104
             && int DiagKind.FramesNotReorientable = 105
@@ -2237,6 +2239,45 @@ let isEnumTy (t: int) : bool =
 
 let isTyVarTy (t: int) : bool =
     t >= (int TypeRange.TvarBase) && t < (int TypeRange.FloatDimBase)
+
+// Sort-tagged non-value type arguments (`frame`, `algebra`, `basis`, `axis`, `dimension`, `effDim`)
+// carried in `TSub.ConcreteTy` / `inferred` / `MonoType` / `MonoFn` keys.
+// Strictly disjoint from all value `TypeRange` IDs (< 2^30).
+let literal SORT_TAG_BASE = 1073741824
+let literal SORT_TAG_STRIDE = 16777216
+let literal SORT_TAG_FRAME = 1
+let literal SORT_TAG_ALGEBRA = 2
+let literal SORT_TAG_BASIS = 3
+let literal SORT_TAG_AXIS = 4
+let literal SORT_TAG_DIM = 5
+let literal SORT_TAG_EFFDIM = 6
+let literal SORT_TAG_WIT_BASE = 8388608
+
+let makeSortTag (kind: int) (payload: int) : int =
+    require (kind >= 1 && kind <= 7 && payload >= 0 && payload < SORT_TAG_STRIDE)
+    SORT_TAG_BASE + kind * SORT_TAG_STRIDE + payload
+
+let isSortTag (t: int) : bool =
+    t >= SORT_TAG_BASE + SORT_TAG_STRIDE && t < SORT_TAG_BASE + 8 * SORT_TAG_STRIDE
+
+let sortTagKind (t: int) : int =
+    if isSortTag t then (t - SORT_TAG_BASE) / SORT_TAG_STRIDE else 0
+
+let sortTagVal (t: int) : int =
+    if isSortTag t then (t - SORT_TAG_BASE) &&& (SORT_TAG_STRIDE - 1) else 0
+
+let isSortTagKind (t: int) (kind: int) : bool =
+    sortTagKind t = kind
+
+let isWitSortVal (v: int) : bool =
+    v >= SORT_TAG_WIT_BASE && v < SORT_TAG_STRIDE
+
+prove phg_sort_tag_layout_disjoint =
+    ensure (
+        (int TypeRangeMax.FnPtrMax) < SORT_TAG_BASE
+        && SORT_TAG_STRIDE = TYPE_RANGE_STRIDE
+        && SORT_TAG_WIT_BASE * 2 = SORT_TAG_STRIDE
+    )
 
 let isViewTy (t: int) : bool =
     t = (int PrimType.OctetView) || (t >= (int TypeRange.ViewBase) && t <= (int TypeRangeMax.ViewMax))

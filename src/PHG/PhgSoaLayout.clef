@@ -409,8 +409,8 @@ type SymGTypeSoA =
     invariant (NameLen.Length = NameOff.Length && Kind.Length = NameOff.Length && DeclNode.Length = NameOff.Length && TpStart.Length = NameOff.Length && TpCnt.Length = NameOff.Length && OwnerMod.Length = NameOff.Length && NameHash.Length = NameOff.Length)
 
 type SymTParamSoA =
-    { Off: int array; Len: int array }
-    invariant (Len.Length = Off.Length)
+    { Off: int array; Len: int array; Sort: int array; BoundStart: int array; BoundCnt: int array }
+    invariant (Len.Length = Off.Length && Sort.Length = Off.Length && BoundStart.Length = Off.Length && BoundCnt.Length = Off.Length)
 
 type SymMonoTypeSoA =
     { KindAndTid: int array; ArgCnt: int array; A0: int array; A1: int array
@@ -735,7 +735,10 @@ let symTParamSoaCreate () : SymTParamSoA =
     let n = 64
     let c0 = symInitIntCol n
     let c1 = symInitIntCol n
-    { Off = c0; Len = c1 }
+    let c2 = symInitIntCol n
+    let c3 = symInitIntCol n
+    let c4 = symInitIntCol n
+    { Off = c0; Len = c1; Sort = c2; BoundStart = c3; BoundCnt = c4 }
 
 let symMonoTypeSoaCreate () : SymMonoTypeSoA =
     let n = 64
@@ -2063,7 +2066,10 @@ let symEnsureTParamCap (sym: SymStore) (need: int) : unit =
         let nc = symNextCap t.Off.Length need
         let c0 = symGrowIntColAll t.Off nc
         let c1 = symGrowIntColAll t.Len nc
-        sym.Ext.TParam <- { Off = c0; Len = c1 }
+        let c2 = symGrowIntColAll t.Sort nc
+        let c3 = symGrowIntColAll t.BoundStart nc
+        let c4 = symGrowIntColAll t.BoundCnt nc
+        sym.Ext.TParam <- { Off = c0; Len = c1; Sort = c2; BoundStart = c3; BoundCnt = c4 }
 
 let symEnsureMonoTypeCap (sym: SymStore) (need: int) : unit =
     let t = sym.Ext.MonoType
@@ -2435,7 +2441,7 @@ let symStoreReset (sym: SymStore) : unit =
     symClearIntCol e.Cap.Off; symClearIntCol e.Cap.Len; symClearIntCol e.Cap.Ty; symClearIntCol e.Cap.Flags
     symClearIntCol e.LamMeta.CapStart; symClearIntCol e.LamMeta.CapCnt; symClearIntCol e.LamMeta.Flags; symClearIntCol e.LamMeta.OwnerLetN
     symClearIntCol e.GType.NameOff; symClearIntCol e.GType.NameLen; symClearIntCol e.GType.Kind; symClearIntCol e.GType.DeclNode; symClearIntCol e.GType.TpStart; symClearIntCol e.GType.TpCnt; symClearIntCol e.GType.OwnerMod; symClearIntCol e.GType.NameHash; symClearIntCol e.GType.Key
-    symClearIntCol e.TParam.Off; symClearIntCol e.TParam.Len
+    symClearIntCol e.TParam.Off; symClearIntCol e.TParam.Len; symClearIntCol e.TParam.Sort; symClearIntCol e.TParam.BoundStart; symClearIntCol e.TParam.BoundCnt
     symClearIntCol e.MonoType.KindAndTid; symClearIntCol e.MonoType.ArgCnt; symClearIntCol e.MonoType.A0; symClearIntCol e.MonoType.A1; symClearIntCol e.MonoType.A2; symClearIntCol e.MonoType.ConcreteId; symClearIntCol e.MonoType.Key
     symClearIntCol e.TSub.Off; symClearIntCol e.TSub.Len; symClearIntCol e.TSub.ConcreteTy
     symClearIntCol e.MonoFn.TemplateFi; symClearIntCol e.MonoFn.ArgCnt; symClearIntCol e.MonoFn.A0; symClearIntCol e.MonoFn.A1; symClearIntCol e.MonoFn.A2; symClearIntCol e.MonoFn.A3; symClearIntCol e.MonoFn.ConcreteFi; symClearIntCol e.MonoFn.Flags; symClearIntCol e.MonoFn.Key
@@ -2497,7 +2503,7 @@ let symStoreCopyInto (dst: SymStore) (src: SymStore) : unit =
     let nCp = se.Cap.Off.Length in let cp0 = symCloneIntColLen se.Cap.Off nCp in let cp1 = symCloneIntColLen se.Cap.Len nCp in let cp2 = symCloneIntColLen se.Cap.Ty nCp in let cp3 = symCloneIntColLen se.Cap.Flags nCp in de.Cap <- { Off = cp0; Len = cp1; Ty = cp2; Flags = cp3 }
     let nLm = se.LamMeta.CapStart.Length in let lm0 = symCloneIntColLen se.LamMeta.CapStart nLm in let lm1 = symCloneIntColLen se.LamMeta.CapCnt nLm in let lm2 = symCloneIntColLen se.LamMeta.Flags nLm in let lm3 = symCloneIntColLen se.LamMeta.OwnerLetN nLm in de.LamMeta <- { CapStart = lm0; CapCnt = lm1; Flags = lm2; OwnerLetN = lm3 }
     let nGt = se.GType.NameOff.Length in let gt0 = symCloneIntColLen se.GType.NameOff nGt in let gt1 = symCloneIntColLen se.GType.NameLen nGt in let gt2 = symCloneIntColLen se.GType.Kind nGt in let gt3 = symCloneIntColLen se.GType.DeclNode nGt in let gt4 = symCloneIntColLen se.GType.TpStart nGt in let gt5 = symCloneIntColLen se.GType.TpCnt nGt in let gt6 = symCloneIntColLen se.GType.OwnerMod nGt in let gt7 = symCloneIntColLen se.GType.NameHash nGt in let gt8 = symCloneIntCol se.GType.Key in de.GType <- { NameOff = gt0; NameLen = gt1; Kind = gt2; DeclNode = gt3; TpStart = gt4; TpCnt = gt5; OwnerMod = gt6; NameHash = gt7; Key = gt8 }
-    let nTp = se.TParam.Off.Length in let tp0 = symCloneIntColLen se.TParam.Off nTp in let tp1 = symCloneIntColLen se.TParam.Len nTp in de.TParam <- { Off = tp0; Len = tp1 }
+    let nTp = se.TParam.Off.Length in let tp0 = symCloneIntColLen se.TParam.Off nTp in let tp1 = symCloneIntColLen se.TParam.Len nTp in let tp2 = symCloneIntColLen se.TParam.Sort nTp in let tp3 = symCloneIntColLen se.TParam.BoundStart nTp in let tp4 = symCloneIntColLen se.TParam.BoundCnt nTp in de.TParam <- { Off = tp0; Len = tp1; Sort = tp2; BoundStart = tp3; BoundCnt = tp4 }
     let nMt = se.MonoType.KindAndTid.Length in let mt0 = symCloneIntColLen se.MonoType.KindAndTid nMt in let mt1 = symCloneIntColLen se.MonoType.ArgCnt nMt in let mt2 = symCloneIntColLen se.MonoType.A0 nMt in let mt3 = symCloneIntColLen se.MonoType.A1 nMt in let mt4 = symCloneIntColLen se.MonoType.A2 nMt in let mt5 = symCloneIntColLen se.MonoType.ConcreteId nMt in let mt6 = symCloneIntCol se.MonoType.Key in de.MonoType <- { KindAndTid = mt0; ArgCnt = mt1; A0 = mt2; A1 = mt3; A2 = mt4; ConcreteId = mt5; Key = mt6 }
     let nTs = se.TSub.Off.Length in let ts0 = symCloneIntColLen se.TSub.Off nTs in let ts1 = symCloneIntColLen se.TSub.Len nTs in let ts2 = symCloneIntColLen se.TSub.ConcreteTy nTs in de.TSub <- { Off = ts0; Len = ts1; ConcreteTy = ts2 }
     let nMf = se.MonoFn.TemplateFi.Length in let mf0 = symCloneIntColLen se.MonoFn.TemplateFi nMf in let mf1 = symCloneIntColLen se.MonoFn.ArgCnt nMf in let mf2 = symCloneIntColLen se.MonoFn.A0 nMf in let mf3 = symCloneIntColLen se.MonoFn.A1 nMf in let mf4 = symCloneIntColLen se.MonoFn.A2 nMf in let mf5 = symCloneIntColLen se.MonoFn.A3 nMf in let mf6 = symCloneIntColLen se.MonoFn.ConcreteFi nMf in let mf7 = symCloneIntColLen se.MonoFn.Flags nMf in let mf8 = symCloneIntCol se.MonoFn.Key in de.MonoFn <- { TemplateFi = mf0; ArgCnt = mf1; A0 = mf2; A1 = mf3; A2 = mf4; A3 = mf5; ConcreteFi = mf6; Flags = mf7; Key = mf8 }
