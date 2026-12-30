@@ -73,7 +73,9 @@ let tcFlagIdx (slot: TcFlagSlot) : int =
     int SymRegion.TcFlags + int slot
 
 // Structural row strides (row geometry, never capacity caps)
-let literal SYM_DIM_STRIDE = 64
+let literal SYM_DIM_USER_SLOTS = 64
+let literal SYM_DIM_WIT_SLOTS = 32
+let literal SYM_DIM_STRIDE = 96
 let literal MP_STRIDE = 4
 let literal SYM_ENUM_STRIDE = 8
 let literal SYM_ENUM_CASE_STRIDE = 4
