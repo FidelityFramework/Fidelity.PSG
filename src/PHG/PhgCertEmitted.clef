@@ -962,6 +962,14 @@ let certBindRow (cb: CertBufSoA) (idx: int) (needId: int) (site: int) (owner: in
         true
 
 /// Pure-Clef live per-solver certificate ledger (PHG001-PHG003 compliant).
+let literal LCL_LAST_CERT = 0
+let literal LCL_LAST_PREM_HASH = 1
+let literal LCL_LAST_PREM_OFF = 2
+let literal LCL_LAST_PREM_LEN = 3
+let literal LCL_LAST_FAM = 4
+let literal LCL_LAST_SITE = 5
+let literal LCL_LAST_LEN = 8
+
 /// Streams real premise/goal-bound derivations from Baker, static checks, and live solvers during verification.
 type LiveCertLedger =
     { Enabled: int array
@@ -986,14 +994,7 @@ type LiveCertLedger =
       LastState: int array
       FamCounts: int array
       BindPremOut: int array }
-
-let literal LCL_LAST_CERT = 0
-let literal LCL_LAST_PREM_HASH = 1
-let literal LCL_LAST_PREM_OFF = 2
-let literal LCL_LAST_PREM_LEN = 3
-let literal LCL_LAST_FAM = 4
-let literal LCL_LAST_SITE = 5
-let literal LCL_LAST_LEN = 8
+    invariant (Enabled.Length = 1 && SitePremTop.Length = 1 && LastState.Length = LCL_LAST_LEN && FamCounts.Length = CFAM_MAX + 2 && BindPremOut.Length = 3)
 
 let liveCertLedgerCreateSized (obsCap: int) (ctCap: int) (certCap: int) : LiveCertLedger =
     let oCap = if obsCap >= 16 then obsCap else 16
@@ -1086,6 +1087,7 @@ type ProofDagSoA =
       mutable MinB: int array
       mutable MinM1: int array
       mutable MinM2: int array }
+    invariant (Hdr.Length = PDAG_LEN)
 
 let pdagGrowNodeIdx (old: NodeIndex array) (live: int) (nextCap: int) : NodeIndex array =
     require (live >= 0 && nextCap >= 1)
@@ -1348,6 +1350,7 @@ type PkAuditScratch =
       SimpBatchCand: int array
       SimpBatchRhs: int array
       mutable SimpFired: int array }
+    invariant (CurRows.Length = 512 && CurRhs.Length = 64 && CurSid.Length = 64 && NxtRows.Length = 512 && NxtRhs.Length = 64 && NxtSid.Length = 64 && Elim.Length = 8 && StateBox.Length = 3 && PremOut.Length = 3 && Vars8.Length = 8 && OctLhs2.Length = 2 && OctRhs2.Length = 2 && OctTag2.Length = 2 && OctW2.Length = 2 && LiaFmScratch.Length = 1160 && TrigCount1.Length = 1 && EgDummy1.Length = 1 && LinMeta4.Length = 4 && AuditOut2.Length = 2 && CoreMask1.Length = 1 && SimpSymHead.Length = 64 && SimpBatchCand.Length = 32 && SimpBatchRhs.Length = 32)
 
 let pkAuditScratchCreate () : PkAuditScratch =
     let initCp = 256
@@ -3796,6 +3799,7 @@ type EmittedSoA =
       mutable ConstRealFmt: ByteTag array
       mutable ConstRealBits: int array
       Counts: int array }
+    invariant (Counts.Length = EC_LEN)
 
 let emittedSoaCreate (rowCap: int) (argCap: int) : EmittedSoA =
     require (rowCap >= 1 && argCap >= 1)

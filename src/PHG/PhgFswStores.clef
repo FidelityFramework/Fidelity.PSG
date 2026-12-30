@@ -1177,6 +1177,7 @@ type DemandHoudiniSoA =
       mutable HintVerdict: ByteTag array
       mutable HintPool: NodeIndex array
       Counts: int array }
+    invariant (Counts.Length = DH_LEN)
 
 let demandHoudiniCreate (itemCap: int) (varBitCap: int) : DemandHoudiniSoA =
     require (itemCap >= 1 && varBitCap >= 1)
@@ -1407,6 +1408,7 @@ type DomTrailSoA =
       ResetSnapCnt: int array
       mutable ResetSnapMeta: int array
       mutable ResetSnapData: int array }
+    invariant (FrameCnt.Length = DOM_STAT_LEN && TrailCnt.Length = 2 && ResetSnapCnt.Length = 2)
 
 let domGrowNodeIdx (old: NodeIndex array) (live: int) (nextCap: int) : NodeIndex array =
     require (live >= 0 && nextCap >= 1)
@@ -1761,6 +1763,7 @@ type WholeFitsSoA =
       mutable Hi: int array
       mutable CertIdx: NodeIndex array
       Counts: int array }
+    invariant (Counts.Length = 4)
 
 let wholeFitsCreate (initCap: int) : WholeFitsSoA =
     ensure fun r -> r.Counts.Length = 4

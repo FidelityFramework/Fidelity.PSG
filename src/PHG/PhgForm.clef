@@ -801,6 +801,7 @@ type FormSoA =
       TargetInfo: int array
       FreezeDigest: int array
       Counts: int array }
+    invariant (Counts.Length = FC_COUNTS_LEN && TargetInfo.Length = FT_TARGET_LEN && FreezeDigest.Length = FREEZE_DIGEST_WORDS && FrontChecksMask.Length = 1)
 
 let formClampCap (v: int) (minCap: int) (maxCap: int) : int =
     require (minCap >= 1 && minCap <= maxCap)

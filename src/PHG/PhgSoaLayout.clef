@@ -1146,11 +1146,6 @@ let phgDecodeInputs (src: int array) (first: int) (stop: int) (count: int) (batc
 
 /// A compilation owns its journal. Grow by copying only when the current
 /// segment fills. Neither the worklist nor the evidence has an event budget.
-type PhgTraceBlock : struct = { Words: int array }
-type PhgJournal : struct =
-    { State: int array
-      Block: PhgTraceBlock array }
-
 let literal PHG_JOURNAL_STATE_LEN = 24
 let literal PHG_INC_TOTAL = 13
 let literal PHG_INC_FORALL_UNROLL = 14
@@ -1160,6 +1155,12 @@ let literal PHG_INC_WHILE_PATH = 17
 let literal PHG_INC_EGRAPH_SIMP = 18
 let literal PHG_INC_LINEAR_ACCUM = 19
 let literal PHG_INC_CDCL = 20
+
+type PhgTraceBlock : struct = { Words: int array }
+type PhgJournal : struct =
+    { State: int array
+      Block: PhgTraceBlock array }
+    invariant (State.Length >= PHG_JOURNAL_STATE_LEN && Block.Length >= 2)
 
 let phgNewJournal () : PhgJournal =
     { State = Array.zeroCreate PHG_JOURNAL_STATE_LEN
@@ -1398,6 +1399,7 @@ type PhgPurityUse =
 type PhgPurityRequests : struct =
     { Count: int array
       Block: PhgTraceBlock array }
+    invariant (Count.Length >= 1 && Block.Length >= 1)
 
 let phgRequestPurity (requests: PhgPurityRequests) (kind: PhgPurityUse) (fi: int) (site: int) (detail: int) : unit =
     let pos = requests.Count.[0]
@@ -1436,6 +1438,7 @@ type PhgFunctionEffects =
     { Bits: int array
       Count: int array
       Fields: PhgTraceBlock array }
+    invariant (Count.Length = Bits.Length && Fields.Length = Bits.Length)
 
 let phgFunctionEffects (n: int) : PhgFunctionEffects =
     let size = max 0 n
@@ -1525,6 +1528,7 @@ type PhgShortcutFlow : struct =
       Left: View<int>
       Right: View<int>
       Writes: View<int> }
+    invariant (Left.Length = Route.Length && Right.Length = Route.Length && Writes.Length = Route.Length)
 
 /// A row relates a loop head to the state entering its body and the back edge.
 /// First is the condition for a while loop and the first demand for a range.
@@ -1539,6 +1543,7 @@ type PhgLoopFlow : struct =
       // Minimum integral store on every possible path, identified by its
       // source expression plus one. Zero means empty and -1 means unknown.
       StoreFloor: View<int> }
+    invariant (First.Length = Site.Length && Step.Length = Site.Length && Last.Length = Site.Length && Body.Length = Site.Length && HeadWrites.Length = Site.Length && BodyWrites.Length = Site.Length && StoreFloor.Length = Site.Length)
 
 /// One control relation per arm. The match and arm both index the row.
 /// Reverse incidence from operands follows Control. Rejection continues at
@@ -1562,6 +1567,7 @@ type PhgMatchFlow : struct =
       Rejected: View<int>
       FirstGuard: View<int>
       NextGuard: View<int> }
+    invariant (Choice.Length = Slot.Length && MatchSite.Length = Arm.Length && NeedsCoverage.Length = Arm.Length && Previous.Length = Arm.Length && Effects.Length = Arm.Length && Incoming.Length = Arm.Length && Pattern.Length = Arm.Length && Guard.Length = Arm.Length && Selected.Length = Arm.Length && Rejected.Length = Arm.Length && FirstGuard.Length = Arm.Length && NextGuard.Length = Arm.Length)
 
 type PhgMatchIndex = { mutable Current: PhgMatchFlow }
 
@@ -1698,6 +1704,7 @@ type SymWorkSoA =
       State: int array
       mutable MatchPlan: SymMatchPlanSoA
       mutable MatchLut: int array }
+    invariant (State.Length = SYM_WORK_STATE_LEN)
 
 let symWorkSoaCreate () : SymWorkSoA =
     { FnFlags = symInitIntCol 256
@@ -1720,6 +1727,7 @@ type SymSigElemStore =
       mutable CsTpStart: int array
       mutable CsTpCnt: int array
       Count: int array }
+    invariant (Count.Length = 1)
 
 let symSigElemStoreCreate () : SymSigElemStore =
     let initCap = 256
@@ -1749,6 +1757,7 @@ type SymStore : struct =
       InvariantReach: SymIntMap
       Dir: DirState
       Work: SymWorkSoA }
+    invariant (Raw.Length >= SYM_SCALAR_LEN)
 
 /// Ensure `sym.SigElems` holds at least `need` slots via unbounded doubling (`rule.saturation.unbounded@0239`).
 let symSigElemEnsureCap (sym: SymStore) (need: int) : unit =
@@ -8069,6 +8078,7 @@ type PhgComponents =
       First: int array
       Next: int array
       mutable Count: int }
+    invariant (Parent.Length = Keys.Length && Rank.Length = Keys.Length && First.Length = Keys.Length && Next.Length = Keys.Length)
 
 let phgComponents (capacity: int) : PhgComponents =
     let size = max 1 capacity
@@ -8119,6 +8129,7 @@ type PhgFrontier : struct =
       Cause: int array
       Count: int array
       First: int }
+    invariant (Queued.Length = Pending.Length && Cause.Length = Pending.Length && Count.Length = 1)
 
 let phgSchedule (work: PhgFrontier) (fi: int) : unit =
     if fi >= work.First && fi < work.Queued.Length && work.Queued.[fi] = 0 then
