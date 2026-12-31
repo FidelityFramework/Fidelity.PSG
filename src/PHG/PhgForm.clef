@@ -4250,7 +4250,7 @@ let formRealDigitsToIeee64Bits (sign: int) (digits: ByteTag array) (dOff: int) (
                     let p5 = if decExp <= 1200 then decExp else 1200
                     numLen <- formF64BigMulPow5 num numLen p5
                 elif decExp < 0 then
-                    let p5 = if 0 - decExp <= 1200 then 0 - decExp else 1200
+                    let p5 = if decExp >= -1200 then 0 - decExp else 1200
                     denLen <- formF64BigMulPow5 den denLen p5
                 let blN = formF64BigBitLen num numLen
                 let blD = formF64BigBitLen den denLen
