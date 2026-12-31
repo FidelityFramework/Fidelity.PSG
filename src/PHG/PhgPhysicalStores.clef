@@ -1028,7 +1028,7 @@ let phgCsUnivFind (u: PhgCsUnivSoA) (univCnt: int) (canonHash: int) (resolvedTy:
     require (univCnt >= 0 && univCnt <= u.Hash.Length)
     let mutable found = -1
     let mutable i = 0
-    while found < 0 && i + 4 <= univCnt do
+    while found < 0 && i <= univCnt - 4 do
         invariant (0 <= i && i <= univCnt)
         decreases (univCnt - i)
         let mutable m = Simd.matchEq4 u.Hash i canonHash

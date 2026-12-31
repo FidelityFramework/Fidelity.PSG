@@ -1508,20 +1508,22 @@ let domTrailEnsureRecs (dt: DomTrailSoA) (needRecs: int) (needData: int) : bool 
         needRecs <= dt.TrailTag.Length && needRecs <= dt.TrailOff.Length && needData <= dt.TrailData.Length
 
 let domTrailEnsureResetSnap (dt: DomTrailSoA) (needSnaps: int) (needWords: int) : bool =
-    if needSnaps < 0 || needWords < 0 || needSnaps > 1000000 || needWords > 200000000 then false
+    let liveSnaps = dt.ResetSnapCnt.[0]
+    let liveW = dt.ResetSnapCnt.[1]
+    if needSnaps < 0 || needWords < 0 || needSnaps > 1000000 || needWords > 200000000 ||
+       liveSnaps < 0 || liveSnaps > 1000000 || liveW < 0 || liveW > 200000000 then false
     else
         let needMeta = needSnaps * 16
         if needMeta > dt.ResetSnapMeta.Length then
             let curM = dt.ResetSnapMeta.Length
             let dblM = if curM >= 16 && curM <= 8000000 then curM * 2 else needMeta
             let ncM = if dblM >= needMeta then dblM else needMeta
-            let liveM = if dt.ResetSnapCnt.[0] >= 0 && dt.ResetSnapCnt.[0] <= 288230376151711743 then dt.ResetSnapCnt.[0] * 16 else 0
+            let liveM = liveSnaps * 16
             dt.ResetSnapMeta <- domGrowInt dt.ResetSnapMeta liveM ncM
         if needWords > dt.ResetSnapData.Length then
             let curW = dt.ResetSnapData.Length
             let dblW = if curW >= 64 && curW <= 100000000 then curW * 2 else needWords
             let ncW = if dblW >= needWords then dblW else needWords
-            let liveW = if dt.ResetSnapCnt.[1] >= 0 then dt.ResetSnapCnt.[1] else 0
             dt.ResetSnapData <- domGrowInt dt.ResetSnapData liveW ncW
         needMeta <= dt.ResetSnapMeta.Length && needWords <= dt.ResetSnapData.Length
 

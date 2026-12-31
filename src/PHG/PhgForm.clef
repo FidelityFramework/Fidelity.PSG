@@ -4211,7 +4211,7 @@ let formF64BigSub (a: int array) (la: int) (b: int array) (lb: int) : int =
 /// When `preserveNegZero` is false (default `Form` / Spine Set 95), `-0.0` canonicalizes to `+0.0` (`0`);
 /// when `preserveNegZero` is true, explicit IEEE `-0.0` (`FORM_NEG_ZERO_BITS`) is preserved for IEEE `f64` lowering.
 let formRealDigitsToIeee64Bits (sign: int) (digits: ByteTag array) (dOff: int) (dLen: int) (decExpIn: int) (preserveNegZero: bool) : int =
-    if dOff < 0 || dLen <= 0 || dOff + dLen > digits.Length then
+    if dOff < 0 || dLen <= 0 || dOff > digits.Length || dLen > digits.Length - dOff then
         if preserveNegZero && sign = 1 then FORM_NEG_ZERO_BITS else 0
     else
         let sBit = if sign = 1 then 1 else 0
@@ -4232,9 +4232,13 @@ let formRealDigitsToIeee64Bits (sign: int) (digits: ByteTag array) (dOff: int) (
                 kept <- kept + 1
             else
                 if d <> 0 then sticky <- true
-                decExp <- decExp + 1
+                if decExp < 1000000 then decExp <- decExp + 1
             i <- i + 1
         if numLen <= 0 || kept <= 0 then
+            if preserveNegZero && sBit = 1 then FORM_NEG_ZERO_BITS else 0
+        elif decExp > 310 then
+            (sBit <<< 63) ||| (2047 <<< 52)
+        elif decExp < -1200 then
             if preserveNegZero && sBit = 1 then FORM_NEG_ZERO_BITS else 0
         else
             let sciExp = (kept - 1) + decExp
@@ -4250,7 +4254,7 @@ let formRealDigitsToIeee64Bits (sign: int) (digits: ByteTag array) (dOff: int) (
                     let p5 = if decExp <= 1200 then decExp else 1200
                     numLen <- formF64BigMulPow5 num numLen p5
                 elif decExp < 0 then
-                    let p5 = if decExp >= -1200 then 0 - decExp else 1200
+                    let p5 = if 0 - decExp <= 1200 then 0 - decExp else 1200
                     denLen <- formF64BigMulPow5 den denLen p5
                 let blN = formF64BigBitLen num numLen
                 let blD = formF64BigBitLen den denLen
@@ -4277,7 +4281,7 @@ let formRealDigitsToIeee64Bits (sign: int) (digits: ByteTag array) (dOff: int) (
                     let shiftS = targetBit - decExp
                     if shiftS > 0 && shiftS <= 2800 then
                         denLen <- formF64BigShiftLeft den denLen shiftS
-                    elif shiftS < 0 && shiftS >= -2800 then
+                    elif shiftS < 0 && 0 - shiftS <= 2800 then
                         numLen <- formF64BigShiftLeft num numLen (0 - shiftS)
                     let mutable q = 0
                     let qShift = formF64BigBitLen num numLen - formF64BigBitLen den denLen
