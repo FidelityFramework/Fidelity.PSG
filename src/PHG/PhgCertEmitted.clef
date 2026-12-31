@@ -520,6 +520,9 @@ let literal CSEQ_READ_OVER_WRITE_SAME = 1
 let literal CSEQ_READ_OVER_WRITE_DIFF = 2
 let literal CSEQ_SLICE_LEN = 3
 let literal CSEQ_SYMBOLIC_SIZED = 4
+let literal CSEQ_BOUND_WORDS = 11
+let literal CSEQ_INDEX = 1
+let literal CSEQ_INCLUSIVE = 2
 let literal CSEQ_RALIGN_PART = 5
 
 let literal CSEQ_CHUNK_ONE = 0
@@ -647,6 +650,36 @@ let certComputePremiseHash (site: int) (premCount: int) (premFold: int) : int =
     let h0 = certMix64 6364136223846793005 site
     let h1 = certMix64 h0 premCount
     certMix64 h1 premFold
+
+// Bind the frozen declaration metadata independently of the proof payload.
+// For named shapes PartStart/PartCnt are the parser's RHS span.
+let certFormDeclGoal (form: FormSoA) (row: int) : int =
+    let dc = form.Decl
+    if row < 0 || row >= dc.Shape.Length then 0
+    else
+        let span = certMix64 dc.PartStart.[row].Idx dc.PartCnt.[row].Idx
+        let metadata = certMix64 (certMix64 dc.SourceId.[row].Idx dc.ParamCnt.[row].Idx) span
+        certComputeGoalHash CGOAL_DECL row row dc.Shape.[row].Val metadata
+
+// A declaration quantifies over the complete blade basis. The physical
+// support word has 64 bits. Never truncate a larger signature.
+let certAlgebraSupport (packedSig: int) : int =
+    let n = formAlgebraP packedSig + formAlgebraQ packedSig + formAlgebraR packedSig
+    if packedSig <= 0 || n < 1 || n > 6 then 0
+    elif n = 6 then -1
+    else (1 <<< (1 <<< n)) - 1
+
+let certAlgebraPremise (p: int) (q: int) (r: int) (a: int) (b: int) (result: int) : int =
+    let sigH = certMix64 (certMix64 (certMix64 CFAM_ALGEBRA p) q) r
+    certMix64 (certMix64 (certMix64 sigH a) b) result
+
+let certDeclAlgebraPremise (packedSig: int) : int =
+    let mask = certAlgebraSupport packedSig
+    if mask = 0 then 0
+    else certAlgebraPremise (formAlgebraP packedSig) (formAlgebraQ packedSig) (formAlgebraR packedSig) mask mask mask
+
+let certSinglePremiseHash (site: int) (leaf: int) : int =
+    certComputePremiseHash site 1 (certMix64 1469598103934665603 leaf)
 
 let certPremiseInSlice (sitePrems: int array) (off: int) (len: int) (needle: int) : bool =
     if needle = 0 || off < 0 || len <= 0 || off + len > sitePrems.Length then false
@@ -2409,7 +2442,7 @@ let certCheckSeq (cb: CertBufSoA) (flags: int) (i32Off: int) (i32Len: int) (i64O
             let postV = cb.I64Pool.[i64Off + 4]
             arrLen > 0 && 0 <= wIdx && wIdx < arrLen && 0 <= rIdx && rIdx < arrLen && wIdx <> rIdx && preV = postV
     elif flags = CSEQ_SLICE_LEN then
-        if i64Len < 4 then false
+        if i32Len <> 0 || i64Len <> 4 then false
         else
             let arrLen = cb.I64Pool.[i64Off]
             let lo = cb.I64Pool.[i64Off + 1]
@@ -2417,10 +2450,35 @@ let certCheckSeq (cb: CertBufSoA) (flags: int) (i32Off: int) (i32Len: int) (i64O
             let cLen = cb.I64Pool.[i64Off + 3]
             arrLen >= 0 && 0 <= lo && lo <= hi && hi <= arrLen && cLen = hi - lo
     elif flags = CSEQ_SYMBOLIC_SIZED then
-        if i32Len < 1 then false
+        if i32Len = 0 && i64Len = CSEQ_BOUND_WORDS then
+            // Inclusive slice or single index. Lower premise L >= lower.
+            // Upper premise U = base + offset, base - extent <= delta,
+            // or U <= upper < extentFloor <= extent for the interval rule.
+            let extent = cb.I64Pool.[i64Off + 1]
+            let first = cb.I64Pool.[i64Off + 2]
+            let last = cb.I64Pool.[i64Off + 3]
+            let lower = cb.I64Pool.[i64Off + 4]
+            let baseKey = cb.I64Pool.[i64Off + 5]
+            let upper = cb.I64Pool.[i64Off + 6]
+            let offset = cb.I64Pool.[i64Off + 7]
+            let floor = cb.I64Pool.[i64Off + 8]
+            let mode = cb.I64Pool.[i64Off + 9]
+            let receiver = cb.I64Pool.[i64Off + 10]
+            receiver > 0 && extent <> 0 && first >= 0 && last >= 0 && lower >= 0 &&
+            ((mode = CSEQ_INDEX && first > 0 && first = last) || mode = CSEQ_INCLUSIVE) &&
+            (first <> 0 || lower = 0) &&
+            (if last = 0 then baseKey = extent && offset = -1 && upper = 0 && floor = 0
+             elif baseKey = 0 then offset = 0 && upper < floor && floor >= 0
+             else floor = 0 && (baseKey <> extent || upper = 0) &&
+                  offset >= -CERT_SAFE_ACC && offset <= CERT_SAFE_ACC && upper < 0 - offset)
+        elif i32Len = 2 && i64Len = 2 then
+            // A universal predicate over a proved empty collection.
+            cb.I32Pool.[i32Off].Idx > 0 && cb.I32Pool.[i32Off + 1].Idx > 0 &&
+            cb.I64Pool.[i64Off] <> 0 && cb.I64Pool.[i64Off + 1] = 0
+        elif i32Len < 1 then false
         else
             let chunkCnt = cb.I32Pool.[i32Off].Idx
-            if chunkCnt < 0 || i32Len < 1 + chunkCnt * 2 || i64Len < chunkCnt + 1 then false
+            if chunkCnt < 0 || chunkCnt > (i32Len - 1) / 2 || i32Len <> 1 + chunkCnt * 2 || i64Len <> chunkCnt + 1 then false
             else
                 let mutable tot = 0
                 let mutable ok = true
@@ -3341,6 +3399,41 @@ let certCheckOne (cb: CertBufSoA) (idx: int) : int =
     ensure fun r -> r = CERT_VERDICT_ACCEPTED || r = CERT_VERDICT_REJECTED || r = CERT_VERDICT_NOT_YET
     certCheckOneWithScratch cb cb.Scratch idx
 
+/// The PHG site determines one typed receiver and its evaluated operands.
+/// @spec-rule: rule.index.required@0062, rule.saturation.identity@0239
+let certIndexGoal (row: int) (site: int) (owner: int) (revision: int) (receiver: int) (first: int) (last: int) (mode: int) : int =
+    let context = certMix64 (certMix64 (certMix64 revision owner) receiver) mode
+    let endpoints = certMix64 (certMix64 context first) last
+    certComputeGoalHash CGOAL_OBLIGATION row site (int ObligationKind.ArrBounds) endpoints
+
+let certEmptyPremise (domain: int) (pred: int) (key: int) (upper: int) : int =
+    certMix64 (certMix64 (certMix64 CSEQ_SYMBOLIC_SIZED domain) pred) (certMix64 key upper)
+
+let certSlicePremise (extent: int) (lo: int) (hi: int) (size: int) : int =
+    certMix64 (certMix64 CSEQ_SLICE_LEN extent) (certMix64 lo (certMix64 hi size))
+
+/// Two independent leaves. The first is a unary lower bound on the
+/// evaluated lower endpoint. The second is an interval or difference
+/// bound on the evaluated upper endpoint and the receiver's extent.
+let certSeqBoundPremise (cb: CertBufSoA) (start: int) (owner: int) (goal: int) (lower: bool) : int =
+    if start < 0 || start > cb.I64Pool.Length - CSEQ_BOUND_WORDS then 0
+    else
+        let a = cb.I64Pool
+        let scope = certMix64 (certMix64 goal owner) a.[start]
+        if lower then certMix64 (certMix64 (certMix64 scope (int TokenKind.Ge)) a.[start + 2]) a.[start + 4]
+        else
+            let lhs = certMix64 (certMix64 scope (int TokenKind.Lt)) a.[start + 3]
+            let rhs = certMix64 (certMix64 lhs a.[start + 10]) a.[start + 1]
+            let baseH = certMix64 (certMix64 rhs a.[start + 5]) a.[start + 7]
+            certMix64 (certMix64 (certMix64 baseH a.[start + 6]) a.[start + 8]) a.[start + 9]
+
+let certMatchesSingleLeaf (cb: CertBufSoA) (idx: int) (leaf: int) : bool =
+    if idx < 0 || idx >= cb.CertFamily.Length || leaf = 0 then false
+    else
+        let pos = cb.CertPremiseOff.[idx].Idx
+        cb.CertPremiseLen.[idx].Idx = 1 && pos >= 0 && pos < cb.I64Pool.Length &&
+        cb.I64Pool.[pos] = leaf && cb.CertPremiseHash.[idx] = certSinglePremiseHash cb.CertSite.[idx].Idx leaf
+
 /// Verify leaf-axiom premise binding for a certificate (`N7` RUP original-clause binding,
 /// Farkas active-row, CutSAT input-row, Octagon cycle-edge, E-Graph base-equality, & Sequent DAG leaf/goal binding).
 let certVerifyLeafPremises (cb: CertBufSoA) (idx: int) (sitePrems: int array) (sitePremOff: int) (sitePremLen: int) (expectGoalHash: int) : bool =
@@ -3375,7 +3468,39 @@ let certVerifyLeafPremises (cb: CertBufSoA) (idx: int) (sitePrems: int array) (s
             // Fail closed: non-axiom-extracted bound certificates MUST carry >= 1 bound premise handle!
             ok <- false
         // 2. Family-specific leaf axiom & goal-root checks (closing `N7` across ALL proof-carrying families!)
-        if ok && fam = CFAM_PROP_RUP then
+        if ok && fam = CFAM_ALGEBRA then
+            ok <- cb.CertGoalTag.[idx].Val = CGOAL_DECL && cb.CertOwner.[idx].Idx = 0 &&
+                  fl = 0 && bLen = 0 && i32Len = 3 && i64Len = 3 &&
+                  i32Off >= 0 && i32Off <= cb.I32Pool.Length - 3 && i64Off >= 0 && i64Off <= cb.I64Pool.Length - 3
+            if ok then
+                let leaf = certAlgebraPremise cb.I32Pool.[i32Off].Idx cb.I32Pool.[i32Off + 1].Idx cb.I32Pool.[i32Off + 2].Idx cb.I64Pool.[i64Off] cb.I64Pool.[i64Off + 1] cb.I64Pool.[i64Off + 2]
+                ok <- certMatchesSingleLeaf cb idx leaf
+        elif ok && fam = CFAM_SEQ && fl = CSEQ_SYMBOLIC_SIZED && i32Len = 0 then
+            let owner = cb.CertOwner.[idx].Idx
+            ok <- cb.CertGoalTag.[idx].Val = CGOAL_OBLIGATION && owner >= 0 && i64Len = CSEQ_BOUND_WORDS && bLen = 0 &&
+                  i64Off >= 0 && i64Off <= cb.I64Pool.Length - CSEQ_BOUND_WORDS &&
+                  premLen = 2 && premOff >= 0 && premOff <= cb.I64Pool.Length - 2 &&
+                  sitePremLen = 2 && sitePremOff >= 0 && sitePremOff <= sitePrems.Length - 2
+            if ok then
+                let data = cb.I64Pool
+                let lowH = certSeqBoundPremise cb i64Off owner expectGoalHash true
+                let highH = certSeqBoundPremise cb i64Off owner expectGoalHash false
+                let fold = certMix64 (certMix64 1469598103934665603 lowH) highH
+                ok <- data.[premOff] = lowH && data.[premOff + 1] = highH &&
+                      sitePrems.[sitePremOff] = lowH && sitePrems.[sitePremOff + 1] = highH &&
+                      cb.CertPremiseHash.[idx] = certComputePremiseHash cb.CertSite.[idx].Idx 2 fold &&
+                      data.[i64Off + 10] > 0 && data.[i64Off + 2] >= 0 && data.[i64Off + 3] >= 0 &&
+                      expectGoalHash = certIndexGoal cb.CertNeedId.[idx].Idx cb.CertSite.[idx].Idx owner data.[i64Off]
+                          (data.[i64Off + 10] - 1) (data.[i64Off + 2] - 1) (data.[i64Off + 3] - 1) data.[i64Off + 9]
+        elif ok && fam = CFAM_SEQ && fl = CSEQ_SYMBOLIC_SIZED then
+            // Size alone cannot establish a non-empty universal claim.
+            ok <- cb.CertGoalTag.[idx].Val = CGOAL_CONTRACT && bLen = 0 && i32Len = 2 && i64Len = 2 &&
+                  i32Off >= 0 && i32Off <= cb.I32Pool.Length - 2 && i64Off >= 0 && i64Off <= cb.I64Pool.Length - 2 &&
+                  certMatchesSingleLeaf cb idx (certEmptyPremise cb.I32Pool.[i32Off].Idx cb.I32Pool.[i32Off + 1].Idx cb.I64Pool.[i64Off] cb.I64Pool.[i64Off + 1])
+        elif ok && fam = CFAM_SEQ && fl = CSEQ_SLICE_LEN then
+            ok <- i32Len = 0 && i64Len = 4 && i64Off >= 0 && i64Off <= cb.I64Pool.Length - 4 &&
+                  certMatchesSingleLeaf cb idx (certSlicePremise cb.I64Pool.[i64Off] cb.I64Pool.[i64Off + 1] cb.I64Pool.[i64Off + 2] cb.I64Pool.[i64Off + 3])
+        elif ok && fam = CFAM_PROP_RUP then
             // N7: Every original RUP clause (`isOrig = 1`) MUST have its exact canonical literal hash in `sitePrems`!
             if sitePremLen <= 0 || i32Len < 4 || i32Off < 0 || i32Off + i32Len > cb.I32Pool.Length then
                 ok <- false

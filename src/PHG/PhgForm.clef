@@ -2421,6 +2421,21 @@ let formAppendChain (f: FormSoA) (formNode: int) (usedMark: int) (unitId: int) (
         f.Counts.[FC_CHAIN] <- c + 1
         c
 
+// Only FDECL_NAME_ALGEBRA uses ParamCnt as three unsigned fields.
+// Keep the sign bit of the serialized NodeIndex clear. Zero denotes
+// unavailable metadata and must never be interpreted as a signature.
+let literal FORM_METRIC_BITS = 10
+let literal FORM_METRIC_MASK = (1 <<< FORM_METRIC_BITS) - 1
+
+let formAlgebraSignature (p: int) (q: int) (r: int) : int =
+    ensure fun result -> result >= 0
+    if p < 0 || q < 0 || r < 0 || p > FORM_METRIC_MASK || q > FORM_METRIC_MASK || r > FORM_METRIC_MASK then 0
+    else p ||| (q <<< FORM_METRIC_BITS) ||| (r <<< (2 * FORM_METRIC_BITS))
+
+let formAlgebraP (packedSig: int) : int = packedSig &&& FORM_METRIC_MASK
+let formAlgebraQ (packedSig: int) : int = (packedSig >>> FORM_METRIC_BITS) &&& FORM_METRIC_MASK
+let formAlgebraR (packedSig: int) : int = packedSig >>> (2 * FORM_METRIC_BITS)
+
 let formAppendDecl (f: FormSoA) (shape: int) (nameOff: int) (nameLen: int) (fileId: int)
                    (noCopy: int) (inPlace: int) (qualified: int) (laid: int) (aligned: int)
                    (eqKind: int) (ordKind: int) (eqMem: int) (ordMem: int) (disposedBy: int)
