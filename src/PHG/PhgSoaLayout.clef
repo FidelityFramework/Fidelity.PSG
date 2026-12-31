@@ -6151,7 +6151,7 @@ let phgScopedComparison (ast: AstSoA) (cts: PhgCtsSoA) (row: int) (goal: PhgComp
                 if prev = captured then captured <- next
                 prev <- max local captured
             order <- { order with Entry = order.Possible }
-            while path <= first - 5 do
+            while first >= 5 && path <= first - 5 do
                 decreases (first - path)
                 let selected = data.[path + 3]
                 let guard = if selected > 0 then selected - 1 else -1 - selected
@@ -6272,7 +6272,7 @@ let phgLocalBounds (ast: AstSoA) (cts: PhgCtsSoA) (row: int) (def: int) : PhgBou
             if prev = local then local <- next
             if prev = captured then captured <- next
             prev <- max local captured
-        while path > 0 && path <= first - 5 && first <= data.Length do
+        while path > 0 && first >= 5 && path <= first - 5 && first <= data.Length do
             decreases (first - path)
             let selected = data.[path + 3]
             let guard = if selected > 0 then selected - 1 else -1 - selected
@@ -7518,7 +7518,7 @@ let phgCheckFormula (ast: AstSoA) (cts: PhgCtsSoA) (row: int) : int =
     let first = cts.Support.[pos + PHG_INPUT_FIRST]
     let stop = cts.Support.[pos + PHG_INPUT_STOP]
     let data = cts.Operands.InputFacts.[0].ProofWords
-    if first <= 0 || stop > data.Length || first > stop - PHG_OPERAND_FIELDS - 1 ||
+    if first <= 0 || stop <= first || stop > data.Length || first > stop - PHG_OPERAND_FIELDS - 1 ||
        data.[first] <> cts.Rows.Pred.[row].Idx - 1 then 0
     else
         let width = stop - first

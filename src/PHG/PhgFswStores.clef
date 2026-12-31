@@ -1515,7 +1515,7 @@ let domTrailEnsureResetSnap (dt: DomTrailSoA) (needSnaps: int) (needWords: int) 
             let curM = dt.ResetSnapMeta.Length
             let dblM = if curM >= 16 && curM <= 8000000 then curM * 2 else needMeta
             let ncM = if dblM >= needMeta then dblM else needMeta
-            let liveM = if dt.ResetSnapCnt.[0] >= 0 then dt.ResetSnapCnt.[0] * 16 else 0
+            let liveM = if dt.ResetSnapCnt.[0] >= 0 && dt.ResetSnapCnt.[0] <= 288230376151711743 then dt.ResetSnapCnt.[0] * 16 else 0
             dt.ResetSnapMeta <- domGrowInt dt.ResetSnapMeta liveM ncM
         if needWords > dt.ResetSnapData.Length then
             let curW = dt.ResetSnapData.Length

@@ -1334,7 +1334,7 @@ let formSoaCreate (astCnt: int) : FormSoA =
     let initSmall = sideInit
     let initMed = sideInit
     let initStd = sideInit
-    let formOfCap = if safeAst + 16 < 16 then 16 else safeAst + 16
+    let formOfCap = if safeAst <= 4611686018427387903 then safeAst + 16 else safeAst
     let counts : int array = Array.zeroCreate FC_COUNTS_LEN
     counts.[FC_FORM] <- 1
     counts.[FC_AST_CNT] <- if astCnt < 0 then 0 else astCnt
@@ -1680,8 +1680,8 @@ let formInternType (f: FormSoA) (kind: int) (dataId: int) (args: int array) (arg
     else
         let t = f.Counts.[FC_TYPE]
         let aStart = f.Counts.[FC_TY_ARG]
-        let needArgs = if argCnt > 0 && aStart >= 0 then aStart + argCnt else 1
-        if f.Counts.[FC_FROZEN] <> 0 || t < 0 || aStart < 0 ||
+        let needArgs = if argCnt > 0 && aStart >= 0 && aStart <= 4611686018427387903 && argCnt <= 4611686018427387903 then aStart + argCnt else 1
+        if f.Counts.[FC_FROZEN] <> 0 || t < 0 || aStart < 0 || aStart > 4611686018427387903 || argCnt > 4611686018427387903 ||
            not (formEnsureTypeCap f (t + 1)) ||
            (argCnt > 0 && not (formEnsureTyArgsCap f needArgs)) ||
            t >= f.TypeTbl.Kind.Length || aStart + argCnt > f.TyArgs.Length then
@@ -1744,7 +1744,7 @@ let formInternConst (f: FormSoA) (kind: int) (v0: int) (v1: int) (tyRow: int) : 
 
 let formRealBigDigitsEq (f: FormSoA) (rowIdx: int) (sign: int) (digits: ByteTag array) (dOff: int) (dLen: int) (exp10: int) (tyRow: int) : bool =
     let co = f.ConstTbl
-    if rowIdx < 0 || rowIdx >= co.Kind.Length || dOff < 0 || dLen < 1 || dOff + dLen > digits.Length then false
+    if rowIdx < 0 || rowIdx >= co.Kind.Length || dOff < 0 || dLen < 1 || dOff > digits.Length || dLen > digits.Length || dOff + dLen > digits.Length then false
     elif co.Kind.[rowIdx].Val <> FCONST_REAL || co.Val1.[rowIdx] <> exp10 || co.Ty.[rowIdx].Idx <> tyRow then false
     else
         let v0 = co.Val0.[rowIdx]
@@ -1753,7 +1753,7 @@ let formRealBigDigitsEq (f: FormSoA) (rowIdx: int) (sign: int) (digits: ByteTag 
         else
             let pOff = co.BigOff.[rowIdx]
             let pool = f.RealDecDigits
-            if pOff < 0 || pOff + dLen > pool.Length then false
+            if pOff < 0 || pOff > pool.Length || dLen > pool.Length || pOff + dLen > pool.Length then false
             else
                 let mutable eq = true
                 let mutable k = 0
@@ -2009,8 +2009,8 @@ let formInternTypeFast (f: FormSoA) (ih: FormInternHash) (kind: int) (dataId: in
         else
             let t = f.Counts.[FC_TYPE]
             let aStart = f.Counts.[FC_TY_ARG]
-            let needArgs = if argCnt > 0 && aStart >= 0 then aStart + argCnt else 1
-            if f.Counts.[FC_FROZEN] <> 0 || t < 0 || aStart < 0 ||
+            let needArgs = if argCnt > 0 && aStart >= 0 && aStart <= 4611686018427387903 && argCnt <= 4611686018427387903 then aStart + argCnt else 1
+            if f.Counts.[FC_FROZEN] <> 0 || t < 0 || aStart < 0 || aStart > 4611686018427387903 || argCnt > 4611686018427387903 ||
                not (formEnsureTypeCap f (t + 1)) ||
                (argCnt > 0 && not (formEnsureTyArgsCap f needArgs)) ||
                t >= f.TypeTbl.Kind.Length || aStart + argCnt > f.TyArgs.Length then
@@ -2065,7 +2065,7 @@ let formConstHashRow (f: FormSoA) (row: int) : int =
     if ck = FCONST_REAL && formIsRealBigVal0 v0 then
         let off = co.BigOff.[row]
         let len = co.BigLen.[row]
-        if off >= 0 && len >= 1 && off + len <= f.RealDecDigits.Length then
+        if off >= 0 && len >= 1 && off <= f.RealDecDigits.Length && len <= f.RealDecDigits.Length && off + len <= f.RealDecDigits.Length then
             formRealBigHashKey (formRealBigSign v0) f.RealDecDigits off len v1 tyRow
         else
             formConstHashKey ck v0 v1 tyRow
@@ -2742,7 +2742,7 @@ let formMixUnitDeltaDigest (f: FormSoA) (u: int) (includeChainUsed: bool) (outDi
             phgFreezeMix outDigest bSign
             phgFreezeMix outDigest bLen
             phgFreezeMix outDigest cv1
-            if bOff >= 0 && bLen >= 0 && bOff + bLen <= f.RealDecDigits.Length then
+            if bOff >= 0 && bLen >= 0 && bOff <= f.RealDecDigits.Length && bLen <= f.RealDecDigits.Length && bOff + bLen <= f.RealDecDigits.Length then
                 let mutable dk = 0
                 while dk < bLen do
                     invariant (0 <= dk && dk <= bLen)
@@ -3737,7 +3737,7 @@ let formVerifyStructure (f: FormSoA) (errRowOut: int array) : int =
                 if formIsRealBigVal0 rv0 then
                     let bOff = coChk.BigOff.[rci]
                     let bLen = coChk.BigLen.[rci]
-                    if bLen < 19 || bOff < 0 || bOff + bLen > rdLim || bOff + bLen > rdChk.Length then
+                    if bLen < 19 || bOff < 0 || bOff > rdChk.Length || bLen > rdChk.Length || bOff + bLen > rdLim || bOff + bLen > rdChk.Length then
                         errRowOut.[0] <- rci
                         code <- FVER_BROKEN_OVERFLOW
                     else
@@ -4277,7 +4277,7 @@ let formRealDigitsToIeee64Bits (sign: int) (digits: ByteTag array) (dOff: int) (
                     let shiftS = targetBit - decExp
                     if shiftS > 0 && shiftS <= 2800 then
                         denLen <- formF64BigShiftLeft den denLen shiftS
-                    elif shiftS < 0 && 0 - shiftS <= 2800 then
+                    elif shiftS < 0 && shiftS >= -2800 then
                         numLen <- formF64BigShiftLeft num numLen (0 - shiftS)
                     let mutable q = 0
                     let qShift = formF64BigBitLen num numLen - formF64BigBitLen den denLen
