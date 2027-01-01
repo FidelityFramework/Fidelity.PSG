@@ -5221,11 +5221,13 @@ let phgCombineDirection (op: int) (a: PhgDirection) (b: PhgDirection) : PhgDirec
 type PhgDirectionFrame : struct =
     { Operator: int; Right: int; Call: int; Left: PhgDirection; HasLeft: bool }
 
+let phgEmptyDirections : PhgDirectionFrame array = Array.zeroCreate 0
+
 /// An actual is evaluated in the caller exactly once. Preserve the callee
 /// substitution on the pending right operand when descending into the left.
 /// @spec-rule: rule.arithmetic.integer-exact@0044, rule.saturation.evidence@0239
 let phgDirection (ast: AstSoA) (cts: PhgCtsSoA) (root: int) (application: int) (basis: int) : PhgDirection =
-    let mutable stack : PhgDirectionFrame array = Array.zeroCreate 4
+    let mutable stack = phgEmptyDirections
     let mutable top = 0
     let mutable node = root
     let mutable call = application
@@ -5261,8 +5263,8 @@ let phgDirection (ast: AstSoA) (cts: PhgCtsSoA) (root: int) (application: int) (
                                  (op = int TokenKind.Plus || op = int TokenKind.Minus || op = int TokenKind.Star)
                     if left >= 0 && left < node && (unary || binary) then
                         if top = stack.Length then
-                            let grown : PhgDirectionFrame array = Array.zeroCreate (stack.Length * 2)
-                            Array.blit stack 0 grown 0 top
+                            let grown : PhgDirectionFrame array = Array.zeroCreate (if top = 0 then 4 else top * 2)
+                            if top > 0 then Array.blit stack 0 grown 0 top
                             stack <- grown
                         if top >= 0 && top < stack.Length then
                             stack.[top] <- { Operator = op; Right = (if unary then -1 elif left = right then -2 else right)
@@ -5912,13 +5914,53 @@ let phgLengthOrder (ast: AstSoA) (cts: PhgCtsSoA) (owner: int) (goal: PhgCompari
                 let possible = phgShiftSigns mask delta
                 if g > 0 then possible else phgReverseSigns possible
 
+/// For max(n, floor), a unit decrement is exact on the path n > floor.
+/// Replay both comparisons against the same immutable entry parameter.
+/// @spec-rule: rule.decreases.smaller@0038, rule.premise.only-what-holds@0033
+let phgRankAbove (ast: AstSoA) (cts: PhgCtsSoA) (owner: int) (guard: int) (value: int) (floor: int) : bool =
+    let len = ast.Kind.Length
+    if guard < 0 || guard >= len || ast.Kind.[guard] <> NodeKind.Binop ||
+       ast.F1.[guard].Idx <> int TokenKind.Gt || ast.StorageEffects.[guard] <> 0 then false
+    else
+        let a = ast.F2.[guard].Idx
+        let b = ast.F3.[guard].Idx
+        a >= 0 && a < guard && b >= 0 && b < guard && ast.Kind.[a] = NodeKind.Var &&
+        ast.Kind.[b] = NodeKind.Int && ast.Definition.[a].Idx = ast.Definition.[value].Idx &&
+        phgEntryValue ast cts owner a (-1) && phgProofAtom ast cts a = phgProofAtom ast cts value &&
+        phgProofAtom ast cts b = floor && ast.Ty.[b].Idx = int PrimType.Int
+
+let phgGuardedRankDelta (ast: AstSoA) (cts: PhgCtsSoA) (site: int) (owner: int) (term: int) (op: int) : PhgOrderEvidence =
+    let value = ast.F2.[term].Idx
+    let other = ast.F3.[term].Idx
+    let floor = if other >= 0 && other < term && ast.Kind.[other] = NodeKind.Int then phgProofAtom ast cts other else -1
+    if floor < 0 || value < 0 || value >= term || ast.Kind.[value] <> NodeKind.Var ||
+       ast.Ty.[term].Idx <> int PrimType.Int || ast.StorageEffects.[term] <> 0 ||
+       ast.Control.[other] <> term || ast.Control.[value] <> term || not (phgEntryValue ast cts owner value (-1)) ||
+       not (phgRankAbove ast cts owner ast.F1.[term].Idx value floor) then phgUnknownOrder ()
+    else
+        let delta = phgConstantDifference ast cts value value site (-1) op
+        let mutable child = site
+        let mutable left = ast.Kind.Length
+        let mutable guarded = false
+        while left > 0 && not guarded && child >= 0 && child < ast.Kind.Length && child <> owner - 1 do
+            decreases left
+            let parent = ast.Control.[child]
+            guarded <- parent >= 0 && parent < ast.Kind.Length && ast.Kind.[parent] = NodeKind.If &&
+                       ast.F2.[parent].Idx = child && ast.F3.[parent].Idx <> child &&
+                       phgRankAbove ast cts owner ast.F1.[parent].Idx value floor
+            child <- parent
+            left <- left - 1
+        if guarded && delta.Rule = op && delta.Gap = -1 then delta else phgUnknownOrder ()
+
 /// When the measure is a fixed extent minus the position, substitution
 /// must preserve the extent. The change in the measure is then the old
 /// position minus the new one. A different receiver cannot cancel.
 /// @spec-rule: rule.decreases.smaller@0038, rule.array.supplied@0060, rule.view.supplied@0060
 let phgMeasureDelta (ast: AstSoA) (cts: PhgCtsSoA) (site: int) (owner: int) (term: int) (op: int) : PhgOrderEvidence =
     let direct = phgConstantDifference ast cts term term site (-1) op
-    if direct.Rule <> 0 || term < 0 || term >= ast.Kind.Length || ast.Kind.[term] <> NodeKind.Binop ||
+    if direct.Rule = 0 && term >= 0 && term < ast.Kind.Length && ast.Kind.[term] = NodeKind.If &&
+       phgMeasureAtCall ast cts site = term then phgGuardedRankDelta ast cts site owner term op
+    elif direct.Rule <> 0 || term < 0 || term >= ast.Kind.Length || ast.Kind.[term] <> NodeKind.Binop ||
        ast.Ty.[term].Idx <> int PrimType.Int || ast.StorageEffects.[term] <> 0 ||
        ast.F1.[term].Idx <> int TokenKind.Minus then direct
     else
@@ -7216,6 +7258,8 @@ type PhgFormulaFrame : struct =
       Operator: int
       Premise: int }
 
+let phgEmptyFormulas : PhgFormulaFrame array = Array.zeroCreate 0
+
 /// Replay in source order. Negation and a single permitted call are tail
 /// steps. Only a pending short-circuit operator needs a continuation.
 /// Zero means no certificate, a negative answer proves the negation and
@@ -7226,7 +7270,7 @@ let phgFormula (ast: AstSoA) (cts: PhgCtsSoA) (row: int) (root: int) (site: int)
     let mutable call = site
     let mutable sign = 1
     let mutable result = 0
-    let mutable stack : PhgFormulaFrame array = Array.zeroCreate 1
+    let mutable stack = phgEmptyFormulas
     let mutable top = 0
     let mutable visit = true
     while visit || (top > 0 && top <= stack.Length) do
@@ -7255,9 +7299,9 @@ let phgFormula (ast: AstSoA) (cts: PhgCtsSoA) (row: int) (root: int) (site: int)
                     visit <- true
                 elif kind = NodeKind.Binop && a >= 0 && b >= 0 && a < n && b < n then
                     if op = int TokenKind.And || op = int TokenKind.Or then
-                        if top = stack.Length && top > 0 then
-                            let grown : PhgFormulaFrame array = Array.zeroCreate (top * 2)
-                            Array.blit stack 0 grown 0 top
+                        if top = stack.Length then
+                            let grown : PhgFormulaFrame array = Array.zeroCreate (if top = 0 then 1 else top * 2)
+                            if top > 0 then Array.blit stack 0 grown 0 top
                             stack <- grown
                         if top >= 0 && top < stack.Length then
                             stack.[top] <- { Right = b; Site = call; Sign = sign; Operator = op; Premise = 0 }
@@ -8102,6 +8146,27 @@ let phgSliceParts (ast: AstSoA) (ex: int array) (site: int) : PhgSliceParts =
 
 let phgValueArgs (ast: AstSoA) (call: int) : int =
     if ast.ValueArgs.[call] > 0 then ast.ValueArgs.[call] - 1 else ast.F2.[call].Idx
+
+/// A forwarded function parameter has no concrete target at this call.
+/// It can stand for a predicate in a parametric proof, but cannot certify
+/// that invoking the callback preserves any of the caller's storage.
+/// @spec-rule: rule.mutable-storage.reads-same-value@0040, rule.saturation.dependencies@0239
+let phgForwardsCallback (ast: AstSoA) (ex: int array) (call: int) : bool =
+    if call < 0 || call >= ast.Kind.Length || ast.Kind.[call] <> NodeKind.Call then true
+    else
+        let start = phgValueArgs ast call
+        let count = ast.F3.[call].Idx
+        let mutable unknown = start < 0 || count < 0 || count > ex.Length - start
+        let mutable i = 0
+        while i < count && not unknown do
+            decreases (count - i)
+            let arg = ex.[start + i]
+            if arg < 0 || arg >= ast.Kind.Length then unknown <- true
+            elif ast.Kind.[arg] = NodeKind.Var && ast.Ty.[arg].Idx >= int TypeRange.FnBase && ast.Ty.[arg].Idx < int TypeRange.TvarBase then
+                let def = ast.Definition.[arg].Idx - 1
+                unknown <- def >= 0 && def < ast.Kind.Length && ast.Kind.[def] = NodeKind.Param
+            i <- i + 1
+        unknown
 
 /// Only a resolved module value defined directly by an integer literal can be
 /// substituted in a scan without speculating a call before the first demand.

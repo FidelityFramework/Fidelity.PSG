@@ -546,6 +546,7 @@ let literal COVER_MATCH = 13
 let literal COVER_EXTERNAL = 14
 let literal COVER_REPLY = 15
 let literal COVER_LOOP_RANK = 16
+let literal COVER_LENGTHS = 17
 
 let certCoverTag (role: int) : int =
     if role = COVER_FORALL || role = COVER_DISJOINT || role = COVER_SELECT || role = COVER_EXTERNAL || role = COVER_REPLY || role = COVER_LOOP_RANK then CGOAL_CONTRACT
@@ -554,7 +555,7 @@ let certCoverTag (role: int) : int =
 let certCoverCount (role: int) (count: int) : bool =
     if role = COVER_DEAD || role = COVER_DIVISOR then count = 3
     elif role = COVER_ARENA then count = 3 || (count >= 4 && (count &&& 1) = 0)
-    elif role = COVER_RANGE || role = COVER_POWER || role = COVER_DOT then count = 2
+    elif role = COVER_LENGTHS || role = COVER_RANGE || role = COVER_POWER || role = COVER_DOT then count = 2
     elif role = COVER_ABI then count = 8
     elif role = COVER_SELECT then count = 4
     elif role = COVER_MATCH then count = 3 || count >= 6
@@ -3783,6 +3784,7 @@ let certCoverObligation (cb: CertBufSoA) (idx: int) (kind: ObligationKind) : boo
             if role = COVER_DEAD then kind <> ObligationKind.ContractCheck && kind <> ObligationKind.None
             elif role = COVER_DIVISOR then kind = ObligationKind.DivNonZero
             elif role = COVER_MATCH then kind = ObligationKind.MatchExhaustive
+            elif role = COVER_LENGTHS then kind = ObligationKind.ArrBounds
             elif role = COVER_POWER then kind = ObligationKind.RealRange
             elif role = COVER_RANGE then kind = ObligationKind.RangeBounds
             elif role = COVER_ARENA then kind = ObligationKind.ArenaCapacity
@@ -3860,6 +3862,52 @@ let certMatchScope (ast: AstSoA) (ex: int array) (n: int) (seed: int) : int =
                     scope <- certMix64 (certMix64 scope ast.F2.[pat].Idx) ast.F5.[pat]
             i <- i + 1
         scope
+
+let certFreeElement (ast: AstSoA) (pat: int) : bool =
+    pat >= 0 && pat < ast.Kind.Length && (ast.Kind.[pat] = NodeKind.PatWild ||
+    (ast.Kind.[pat] = NodeKind.PatVar && ast.F4.[pat].Idx = int PatVarKind.Bind))
+
+/// Replay contiguous coverage independently. A tail at k needs k
+/// distinct exact lengths below it, so k cannot exceed the arm count.
+/// @spec-rule: rule.match.required@0043, rule.saturation.evidence@0239
+let certLengthCover (ast: AstSoA) (ex: int array) (n: int) : bool =
+    let scrut = ast.F1.[n].Idx
+    let start = ast.F2.[n].Idx
+    let count = ast.F3.[n].Idx
+    if ast.Kind.[n] <> NodeKind.Match || scrut < 0 || scrut >= ast.Kind.Length || not (isContiguousTy ast.Ty.[scrut].Idx) ||
+       count <= 0 || start < 0 || count > ex.Length - start then false
+    else
+        let exact : int array = Array.zeroCreate count
+        let mutable tail = count
+        let mutable i = 0
+        while i < count && tail > 0 do
+            decreases (count - i)
+            let arm = ex.[start + i]
+            if arm >= 0 && arm < ast.Kind.Length && ast.Kind.[arm] = NodeKind.MatchArm && ast.F2.[arm].Idx < 0 then
+                let mutable p = ast.F1.[arm].Idx
+                let mutable k = 0
+                while p >= 0 && p < ast.Kind.Length && k < tail && ast.Kind.[p] = NodeKind.PatCons &&
+                      certFreeElement ast ast.F1.[p].Idx do
+                    decreases (tail - k)
+                    p <- ast.F2.[p].Idx
+                    k <- k + 1
+                if certFreeElement ast p then tail <- min k tail
+                elif p >= 0 && p < ast.Kind.Length && ast.Kind.[p] = NodeKind.PatArr then
+                    let a = ast.F1.[p].Idx
+                    let size = ast.F2.[p].Idx
+                    let mutable ok = size >= 0 && size < count - k && (size = 0 || (a >= 0 && size <= ex.Length - a))
+                    let mutable j = 0
+                    while ok && j < size do
+                        decreases (size - j)
+                        ok <- certFreeElement ast ex.[a + j]
+                        j <- j + 1
+                    if ok && k + size >= 0 && k + size < exact.Length then exact.[k + size] <- 1
+            i <- i + 1
+        i <- 0
+        while i < tail && i < exact.Length && exact.[i] <> 0 do
+            decreases (tail - i)
+            i <- i + 1
+        tail < count && i = tail
 
 /// The short form closes the remaining path with a must-match arm. The
 /// interval form assigns one unguarded arm to each successive entry value.
@@ -4013,7 +4061,7 @@ let certCoverScope (ast: AstSoA) (ex: int array) (n: int) (role: int) (owner: in
         let pair = certMix64 (certMix64 head ast.F2.[n].Idx) ast.F3.[n].Idx
         let shape = certMix64 (certMix64 pair ast.F4.[n].Idx) ast.F5.[n]
         if role = COVER_DEAD || role = COVER_ABI || role = COVER_SELECT || role = COVER_EXTERNAL || role = COVER_REPLY || role = COVER_LOOP_RANK then certMix64 shape (certIndexStorage ast n)
-        elif role = COVER_MATCH then certMatchScope ast ex n shape
+        elif role = COVER_MATCH || role = COVER_LENGTHS then certMatchScope ast ex n shape
         elif role = COVER_DIVISOR then
             let operand = certDivisorOperand ast ex n
             if operand < 0 || operand >= ast.Kind.Length then 0 else certMix64 shape (certIndexStorage ast operand)
@@ -4097,6 +4145,9 @@ let certCoverMatches (cb: CertBufSoA) (idx: int) (ast: AstSoA) (ex: int array)
                          certAuthorityRow ast cb.CertNeedId.[idx].Idx site owner n ContractKind.Require revision
             elif valid && role = COVER_EXTERNAL then
                 valid <- certExternalCover ast ex cb.CertNeedId.[idx].Idx (cb.CertSite.[idx].Idx - 1) owner n revision cb.I64Pool (b + 2) count
+            elif valid && role = COVER_LENGTHS then
+                valid <- cb.CertSite.[idx].Idx = n + 1 && cb.I64Pool.[b + 2] = ast.F1.[n].Idx + 1 &&
+                         cb.I64Pool.[b + 3] = ast.F3.[n].Idx && certLengthCover ast ex n
             elif valid && role = COVER_MATCH then valid <- certMatchCover ast ex n cb.I64Pool (b + 2) count
             elif valid && role = COVER_DIVISOR then
                 let proof = cb.I64Pool.[b + 3]
@@ -4226,7 +4277,7 @@ let certSourceMatches (cb: CertBufSoA) (idx: int) (sp: int array) (off: int) : b
             valid <- f.[4 + i] = data.[b + 2 + i]
             i <- i + 1
         if not valid || f.Length < 4 then false
-        elif f.[3] <> COVER_FORALL then true
+        elif f.[3] <> COVER_FORALL && f.[3] <> COVER_LENGTHS then true
         else
             match cb.SourceAst with
             | Some ast -> certCoverMatches cb idx ast cb.SourceArgs (cb.I32Pool.[a].Idx - 1) f.[1] f.[2] f.[0]
@@ -4250,11 +4301,74 @@ let certSourceMatches (cb: CertBufSoA) (idx: int) (sp: int array) (off: int) : b
         f.[6] = data.[b + 5] && f.[7] = data.[b + 7] && f.[8] = data.[b + 6] && f.[9] = data.[b + 8] &&
         f.[10] = data.[b + 9] && f.[11] = data.[b + 10]
 
+/// A structural rank is bounded by construction. Reconstruct a strict
+/// step from the selected arm, the actual operand and the entry binder.
+/// @spec-rule: rule.decreases.not-negative@0038, rule.decreases.smaller@0038, rule.saturation.dependencies@0239
+let certStructuralRank (ast: AstSoA) (hdr: int array) (cts: PhgCtsSoA) (row: int) : bool =
+    let rows = cts.Rows
+    let site = rows.Clause.[row].Idx - 1
+    let measure = rows.Pred.[row].Idx - 1
+    let owner = rows.Owner.[row].Idx - 1
+    let len = ast.Kind.Length
+    if site < 0 || site >= len || measure < 0 || measure >= len || owner < 0 || owner >= len ||
+       ast.Kind.[measure] <> NodeKind.Var || ast.F4.[measure].Idx <> int VarKind.Local ||
+       phgProofMeasure ast cts owner <> measure then false
+    else
+        let ty = ast.Ty.[measure].Idx
+        let param = ast.Definition.[measure].Idx - 1
+        if (not (isBuiltinListTy ty) && (ty < int TypeRange.DuBase || ty >= int TypeRange.TupBase)) ||
+           param < 0 || param >= len || ast.Kind.[param] <> NodeKind.Param ||
+           phgProofAtom ast cts measure <= 0 || phgProofAtom ast cts measure <> phgProofAtom ast cts param then false
+        elif ast.Kind.[site] = NodeKind.Decreases then
+            ast.F2.[site].Idx = measure && ast.Control.[measure] = site && ast.LoopOwner.[site] < 0
+        elif ast.Kind.[site] <> NodeKind.Call || phgDescentDecl ast cts site measure <> owner then false
+        else
+            let entry = phgRankEntry ast cts row - 1
+            let actual = phgProofActual ast cts site measure
+            if entry < 0 || entry >= row || rows.Pred.[entry].Idx <> measure + 1 ||
+               rows.Packed.[entry].Kind <> int ContractKind.Decreases || rows.Packed.[entry].Discharge <> int ContractDischarge.Kernel ||
+               not (phgCurrentJudgment ast hdr cts entry) || actual < 0 || actual >= len ||
+               ast.Kind.[actual] <> NodeKind.Var || ast.F4.[actual].Idx <> int VarKind.Local ||
+               ast.Ty.[actual].Idx <> ty then false
+            else
+                let binder = ast.Definition.[actual].Idx - 1
+                let pat = if binder >= 0 && binder < len then ast.Control.[binder] else -1
+                let arm = if pat >= 0 && pat < len then ast.Control.[pat] else -1
+                let choice = if arm >= 0 && arm < len then ast.Control.[arm] else -1
+                let subject = if choice >= 0 && choice < len then ast.F1.[choice].Idx else -1
+                let args = cts.Operands.ArgumentNodes
+                if subject < 0 || subject >= len || ast.Kind.[choice] <> NodeKind.Match ||
+                   ast.Kind.[arm] <> NodeKind.MatchArm || ast.F1.[arm].Idx <> pat ||
+                   ast.Kind.[subject] <> NodeKind.Var || ast.Definition.[subject].Idx <> param + 1 ||
+                   phgProofAtom ast cts subject <> phgProofAtom ast cts measure ||
+                   ast.Kind.[binder] <> NodeKind.PatVar || ast.F4.[binder].Idx <> int PatVarKind.Bind then false
+                else
+                    let ti = ast.F1.[binder].Idx
+                    let mutable child = isBuiltinListTy ty && ast.Kind.[pat] = NodeKind.PatCons && ast.F2.[pat].Idx = binder
+                    if ast.Kind.[pat] = NodeKind.PatCtor && not (isBuiltinListTy ty) then
+                        let first = ast.F2.[pat].Idx
+                        let count = ast.F3.[pat].Idx
+                        let mutable i = 0
+                        while first >= 0 && count <= args.Length - first && i < count && not child do
+                            decreases (count - i)
+                            child <- args.[first + i] = binder
+                            i <- i + 1
+                    let mutable cur = site
+                    let mutable left = len
+                    while cur >= 0 && cur < len && cur <> ast.F3.[arm].Idx && left > 0 do
+                        decreases left
+                        left <- left - 1
+                        cur <- ast.Control.[cur]
+                    child && cur >= 0 && cur < len && cur = ast.F3.[arm].Idx && ast.Control.[cur] = arm &&
+                    ti >= 0 && ti < cts.ProofTokens.Start.Length && cts.ProofTokens.Start.[ti].Pos + 1 = phgProofAtom ast cts actual
+
 /// Replay a lemma application against the declaration and every linked
 /// requirement and descent row before projecting its conclusion.
 /// @spec-rule: rule.prove.premise@0039, rule.saturation.dependencies@0239
 let certCurrentFact (ast: AstSoA) (hdr: int array) (cts: PhgCtsSoA) (row: int) : bool =
     if not (phgCurrentJudgment ast hdr cts row) then false
+    elif cts.Rows.Packed.[row].Kind = int ContractKind.Decreases && cts.Rows.Packed.[row].Discharge = int ContractDischarge.Kernel &&
+         not (phgCheckDecided cts row) then certStructuralRank ast hdr cts row
     elif cts.Rows.Packed.[row].Kind <> int ContractKind.TheoremApp then phgCheckDecided cts row
     else
         let call = cts.Rows.Pred.[row].Idx - 1
@@ -4271,7 +4385,11 @@ let certDecidedSupport (cts: PhgCtsSoA) (row: int) : int =
     let pos = row * PHG_SUPPORT_WORDS
     let w = cts.Support
     let rows = cts.Rows
-    if rows.Packed.[row].Kind = int ContractKind.TheoremApp then
+    if rows.Packed.[row].Kind = int ContractKind.Decreases && rows.Packed.[row].Discharge = int ContractDischarge.Kernel &&
+       not (phgCheckDecided cts row) then
+        let edge = certMix64 w.[pos + PHG_DESCENT_ENTRY] w.[pos + PHG_DESCENT_EFFECTS]
+        certMix64 (certMix64 rows.Clause.[row].Idx rows.Pred.[row].Idx) (certMix64 edge w.[pos + PHG_PROOF_DECL])
+    elif rows.Packed.[row].Kind = int ContractKind.TheoremApp then
         let first = w.[pos + PHG_PREMISE_FIRST] - 1
         let mutable proof = certMix64 (certMix64 rows.Clause.[row].Idx rows.Pred.[row].Idx) w.[pos + PHG_PROOF_DECL]
         let mutable i = first
