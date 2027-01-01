@@ -12,9 +12,9 @@ open PHG.PhgForm
 // (`CertBufSoA`), & Unified 13-Family + Ext A/B `Derivation.check`
 //
 // Governing Specifications:
-// - `docs/plans/spec-1-form-emitted-widths.md` (§4 `EmittedSoA` & post-mono `Widths`)
-// - `docs/plans/spec-3-multi-theory-certificate-bridge.md` (§2–§3 13 families + Ext A/B)
-// - Spec 6 Throughput, Narrow SoA & Bitpacked Memory-Layout Policy (Rules 1–6)
+// - `docs/plans/spec-1-form-emitted-widths.md` (Â§4 `EmittedSoA` & post-mono `Widths`)
+// - `docs/plans/spec-3-multi-theory-certificate-bridge.md` (Â§2â€“Â§3 13 families + Ext A/B)
+// - Spec 6 Throughput, Narrow SoA & Bitpacked Memory-Layout Policy (Rules 1â€“6)
 // - `clef-lang-spec/spine/0239-phg-information-saturation.md`
 //   (`rule.saturation.unbounded@0239`, `rule.saturation.incomplete@0239`)
 // =========================================================================
@@ -446,7 +446,7 @@ let searchLimitHit (lim: int array) (kind: int) (curVal: int) : bool =
     else false
 
 // -------------------------------------------------------------------------
-// 4. Flat SoA Certificate Buffers (`CertBufSoA`) — Spec 6 Rule 4
+// 4. Flat SoA Certificate Buffers (`CertBufSoA`) â€” Spec 6 Rule 4
 //    All 13 `FullKernel.v` families + Ext A (Div/Mod + Nonlinear/SOS) + Ext B (Float/Relational)
 // -------------------------------------------------------------------------
 
@@ -600,7 +600,7 @@ let literal CQUIRE_POSIT_FULL = 1       // >= 16 * n bits for full-gamut posit<n
 let literal CQUIRE_BPOSIT_800 = 2       // >= 800-bit b-posit quire
 let literal CQUIRE_FIXED_SUPERACC = 3   // >= f + g + ceil(log2 N) fixed-point superaccumulator
 
-// Exact `FullKernel.v` 3-Bridge Star-Hub Opcodes (`BEV_*`, Spec 5 §3.2 & Gate 0 `5591c98`):
+// Exact `FullKernel.v` 3-Bridge Star-Hub Opcodes (`BEV_*`, Spec 5 Â§3.2 & Gate 0 `5591c98`):
 // Bridge 1 (`Linear` checked 64-bit `Clef64` star hub):
 let literal BEV_LIN_TO_EG_EQ = 1         // JnSame
 let literal BEV_EG_TO_LIN_EQ = 2         // JnFromSame
@@ -841,7 +841,7 @@ let certBufGrow (cb: CertBufSoA) (minCerts: int) (minI32: int) (minI64: int) (mi
         cb.Hdr.[CH_OVERFLOW] <- 1
         cb
     else
-        // Stage 3: Column-selective demand growth — ONLY allocate the column group(s) that actually grew
+        // Stage 3: Column-selective demand growth â€” ONLY allocate the column group(s) that actually grew
         // and reuse unchanged arrays + `cb.Scratch` + `cb.Hdr` directly (eliminates 600+ MB non-GC doubling leaks!).
         let c0 = cb.Hdr.[CH_CERT_CNT]
         let copyC = if c0 < 0 then 0 elif c0 <= curC && c0 <= wantC then c0 elif curC <= wantC then curC else wantC
@@ -1178,7 +1178,7 @@ let liveCertLedgerReset (l: LiveCertLedger) : unit =
         fi <- fi + 1
 
 // -------------------------------------------------------------------------
-// Stage 3 (Spec 5 §3.2): Single-Pass `ProofDagSoA` + Minimal-Core Extractor
+// Stage 3 (Spec 5 Â§3.2): Single-Pass `ProofDagSoA` + Minimal-Core Extractor
 // Replaces double-solve + per-call heap churn in LIA UNSAT auditing.
 // -------------------------------------------------------------------------
 
@@ -1912,7 +1912,7 @@ let certFloorDiv (a: int) (d: int) : int =
     if rem < 0 then q - 1 else q
 
 /// Family 1: Linear Farkas certificate (`A*x <= b`, `m >= 0`, `m^T A = 0`, `m^T b < 0`).
-/// Sparse CSR layout (`P3`, Spec 5 §4.5, O(rowCnt + varCnt + nnz), zero per-cert heap allocations via `WorkingScratchSoA`):
+/// Sparse CSR layout (`P3`, Spec 5 Â§4.5, O(rowCnt + varCnt + nnz), zero per-cert heap allocations via `WorkingScratchSoA`):
 ///   `i32 = [rowCnt, varCnt, nnz, rowOff_0 .. rowOff_{rowCnt}, varId_0 .. varId_{nnz-1}]` (len `3 + rowCnt + 1 + nnz`)
 ///   `i64 = [coeff_0 .. coeff_{nnz-1}, b_0 .. b_{rowCnt-1}, m_0 .. m_{rowCnt-1}]` (len `nnz + 2 * rowCnt`)
 /// Zero discretionary caps (`rule.saturation.unbounded@0239`): bounded strictly by slice capacity.
@@ -2319,7 +2319,7 @@ let certCheckEquality (cb: CertBufSoA) (ws: WorkingScratchSoA) (flags: int) (i32
 
 /// Family 5: Propositions / SAT (LRAT hint-indexed RUP refutation, O(sum |hints|), zero per-cert heap allocations).
 /// Layout: `i32 = [nVars, origCnt, learnedCnt, len_0..len_{total-1}, lits..., (hintCnt, h_0..h_{hintCnt-1}) * (learnedCnt + 1)]`.
-///   - Clauses `0 .. total-1` hold signed 1-based literals (`±1 .. ±nVars`).
+///   - Clauses `0 .. total-1` hold signed 1-based literals (`Â±1 .. Â±nVars`).
 ///   - Optional `byte = [isOrig_0 .. isOrig_{total-1}]` (`1` = original, `0` = learned) for arbitrary non-prefix clause ordering.
 ///   - Immediately after the literal stream follows one LRAT hint list `[hintCnt, h_0 .. h_{hintCnt-1}]` for each learned clause
 ///     in ascending order, followed by one final LRAT hint list for the empty clause `[]`.
@@ -2607,7 +2607,7 @@ let certCheckBits (cb: CertBufSoA) (ws: WorkingScratchSoA) (flags: int) (i32Off:
                         // GIn(exprId, bitIdx): bitIdx in 0..63
                         if ga < 0 || gb < 0 || gb > 63 then okG <- false
                     elif gk = 1 || gk = 2 then
-                        // GAnd / GXor over strictly earlier gate wires `1 .. g` (signed literal `±1 .. ±g`)
+                        // GAnd / GXor over strictly earlier gate wires `1 .. g` (signed literal `Â±1 .. Â±g`)
                         let aa = if ga < 0 then 0 - ga else ga
                         let ab = if gb < 0 then 0 - gb else gb
                         if aa < 1 || aa > g || ab < 1 || ab > g then okG <- false
@@ -3354,7 +3354,7 @@ let certCheckFloatRelational (cb: CertBufSoA) (flags: int) (i32Off: int) (i32Len
 let certIsLinearFam (fam: int) : bool =
     fam = CFAM_LINEAR_FARKAS || fam = CFAM_LINEAR_CUT || fam = CFAM_LINEAR_OCTAGON
 
-/// Exact `FullKernel.v` 3-Bridge Star-Hub topology guard (Spec 5 §3.2):
+/// Exact `FullKernel.v` 3-Bridge Star-Hub topology guard (Spec 5 Â§3.2):
 ///   - Bridge 1 (`Linear` star hub): `Linear <-> {E-Graph, CDCL, Bits, Seq, Axes, LinearUse}` + `Axes -> Axes` (`LkTwoExtents`).
 ///     STRICTLY FORBIDS direct `E-Graph <-> Seq` links (must route through `Linear`) and any `Scales`/`Frames` links (decoupled)!
 ///   - Bridge 2 (`Measures` `unit_sizes : Q`): `Measures <-> Algebra`, `Measures <-> PackedTensors`.
@@ -3382,7 +3382,7 @@ let certBridgeTopologyValid (op: int) (srcFam: int) (dstFam: int) : bool =
     elif op = BEV_ALG_TO_MOREALG then srcFam = CFAM_ALGEBRA && dstFam = CFAM_ALGEBRA
     else false
 
-/// Family 17: Exact `FullKernel.v` 3-Bridge Star-Hub Link Verifier (`BEV_*` stored in `flags`, Spec 5 §3.2 & Gate 0 `5591c98`).
+/// Family 17: Exact `FullKernel.v` 3-Bridge Star-Hub Link Verifier (`BEV_*` stored in `flags`, Spec 5 Â§3.2 & Gate 0 `5591c98`).
 /// Layout: `i32 = [srcFam, dstFam, premCertIdx, auxI0, auxI1, auxI2]`, `i64 = [a0, a1, a2, a3, ...]` (per-op exact side-conditions):
 ///   - If `premCertIdx >= 0`, requires `premCertIdx < curIdx && cb.CertVerdict.[premCertIdx].Val = CERT_VERDICT_ACCEPTED`.
 ///   - `BEV_LIN_TO_EG_EQ / BEV_EG_TO_LIN_EQ / BEV_LIN_TO_EG_DIFF / BEV_EG_TO_LIN_APART`:
@@ -3559,7 +3559,7 @@ let certCheckProjection (cb: CertBufSoA) (idx: int) (child: int) (pred: int) (pr
 
 /// Family 18: Shared Sequent DAG Combinators (`ByCut`, `ByCases`, `ByInduction` with tag-0 `ren` & tag-2 `mren` per Gate 0 `5591c98`).
 /// Layout:
-///   `flags`: header tag — MUST be `CDAG_HDR_PLAIN (0)` or `CDAG_HDR_CONTENTS (2)`.
+///   `flags`: header tag â€” MUST be `CDAG_HDR_PLAIN (0)` or `CDAG_HDR_CONTENTS (2)`.
 ///   `i32 = [stepCnt, renCnt, mrenCnt, (renSrc, renDst) * renCnt, (mrenSrc, mrenDst) * mrenCnt, (stepOp, argA, argB) * stepCnt]`
 ///   `i64 = [(hypHash, conclHash, aux0, aux1) * stepCnt]`
 ///   - Rejects `hdrTag = CDAG_HDR_PLAIN && mrenCnt > 0` fail-closed!
@@ -4074,7 +4074,17 @@ let certCoverScope (ast: AstSoA) (ex: int array) (n: int) (role: int) (owner: in
             if operand < 0 || operand >= ast.Kind.Length then 0 else certMix64 shape (certIndexStorage ast operand)
         elif role = COVER_POWER && k = NodeKind.Binop && ast.F1.[n].Idx = int TokenKind.Pow then
             certMix64 shape (certIndexStorage ast ast.F3.[n].Idx)
-        elif role = COVER_FORALL && k = NodeKind.Forall then shape
+        elif role = COVER_FORALL && k = NodeKind.Forall then
+            let tok = ast.Checks.[0].Contracts.ProofTokens
+            let index = ast.F1.[n].Idx
+            let binder = if index >= 0 && index < tok.Binder.Length then tok.Binder.[index] else 0
+            let step = ast.F5.[n] - 1
+            let dom = ast.F2.[n].Idx
+            let body = ast.F4.[n].Idx
+            let context = certMix64 (certMix64 (certMix64 shape binder) (certIndexStorage ast dom)) (certIndexStorage ast body)
+            if step < 0 then context
+            elif step >= ast.Kind.Length then 0
+            else certMix64 (certMix64 context (certIndexStorage ast step)) (phgClosedInteger ast ast.Checks.[0].Contracts step (-1))
         elif role = COVER_CALLERS && (k = NodeKind.Index || k = NodeKind.AssignIdx || phgSliceSite ast n) then shape
         elif k <> NodeKind.Call then 0
         else
@@ -4256,10 +4266,45 @@ let certClosedInt (ast: AstSoA) (n: int) : int =
         let bounds = certClosedValue ast n 0 (phgPoint PHG_NO_COMPONENT)
         if bounds.Basis > 0 && bounds.Least = bounds.Greatest then bounds.Least else PHG_NO_COMPONENT
 
+/// Recover the actual returned by a transparent one-argument identity.
+/// This path accepts only a checked declaration returning its own formal.
+/// @spec-rule: rule.saturation.identity@0239, rule.mutable-storage.reads-same-value@0040
+let certIdentityActual (ast: AstSoA) (call: int) : int =
+    let cts = ast.Checks.[0].Contracts
+    if call < 0 || call >= ast.Kind.Length || ast.Kind.[call] <> NodeKind.Call ||
+       ast.F4.[call].Idx <> int CallKind.User || ast.F3.[call].Idx <> 1 then -1
+    else
+        let target = ast.Target.[call]
+        let decl = phgFunctionWord cts target FnSlot.DeclNode
+        let body = phgApplicationBody ast cts call decl
+        let term = phgResultTerm ast cts body
+        if term < 0 || term >= ast.Kind.Length || ast.Kind.[term] <> NodeKind.Var ||
+           ast.F4.[term].Idx <> int VarKind.Local || ast.StorageEffects.[term] <> 0 ||
+           ast.Ty.[term].Idx <> ast.Ty.[call].Idx || hasFnFlag (phgFunctionWord cts target FnSlot.Flags) FnFlag.Extern then -1
+        else
+            let actual = phgProofActual ast cts call term
+            if actual >= 0 && actual < call && ast.Ty.[actual].Idx = ast.Ty.[call].Idx then actual else -1
+
+/// @spec-rule: rule.saturation.identity@0239, rule.saturation.dependencies@0239
 let certDomainRoot (ast: AstSoA) (n: int) : int =
     if n < 0 || n >= ast.Kind.Length then -1
-    elif ast.Kind.[n] = NodeKind.Var then phgArrayOrigin ast ast.Checks.[0].Contracts n (-1)
-    else n
+    elif ast.Kind.[n] <> NodeKind.Var then n
+    else
+        let cts = ast.Checks.[0].Contracts
+        let origin = phgArrayOrigin ast cts n (-1)
+        let def = ast.Definition.[n].Idx - 1
+        if origin >= 0 then origin
+        elif def < 0 || def >= n || ast.Kind.[def] <> NodeKind.Let || ast.F2.[def].Idx <> 0 ||
+             ast.Owner.[def] <> ast.Owner.[n] || ast.StorageEffects.[n] <> 0 ||
+             ast.F4.[n].Idx <> int VarKind.Local || not (isAnyArrTyPhg ast.Ty.[n].Idx) ||
+             ast.F5.[def] <> ast.Ty.[n].Idx then -1
+        else
+            let call = ast.F4.[def].Idx
+            let ti = ast.F1.[def].Idx
+            if call < 0 || call >= def || ast.Control.[call] <> def || ast.Owner.[call] <> ast.Owner.[n] ||
+               ast.Ty.[call].Idx <> ast.Ty.[n].Idx || ti < 0 || ti >= cts.ProofTokens.Start.Length ||
+               phgProofAtom ast cts n <> cts.ProofTokens.Start.[ti].Pos + 1 || certIdentityActual ast call < 0 then -1
+            else call
 
 /// @spec-rule: rule.saturation.identity@0239, rule.array-expression.makes@0060
 let certDomainLength (ast: AstSoA) (ex: int array) (domain: int) : int =
@@ -4275,6 +4320,56 @@ let certDomainLength (ast: AstSoA) (ex: int array) (domain: int) : int =
             certClosedInt ast ex.[pos]
         else -1
     else -1
+
+let certQuantifierOwner (ast: AstSoA) (q: int) : int =
+    if q < 0 || q >= ast.Kind.Length then 0
+    else phgFunctionWord ast.Checks.[0].Contracts ast.Owner.[q] FnSlot.DeclNode + 1
+
+/// Validate a dominating zero-length requirement on the same array formal.
+/// A call can forward the formal only when its body proves identity directly.
+/// @spec-rule: rule.require.premise@0038, rule.saturation.dependencies@0239, rule.saturation.revision@0239
+let certEmptySupport (ast: AstSoA) (ex: int array) (q: int) (owner: int) (rev: int) : bool =
+    let limit = ast.Kind.Length
+    if q < 0 || q >= limit || ast.Kind.[q] <> NodeKind.Forall || ast.F3.[q].Idx >= 0 || ast.F5.[q] <> 0 then false
+    else
+        let view = ast.Checks.[0]
+        let cts = view.Contracts
+        let dom = ast.F2.[q].Idx
+        if certDomainLength ast ex dom = 0 then true
+        elif owner <= 0 || owner > limit || owner <> certQuantifierOwner ast q ||
+             cts.Revision <> rev || view.Header.Length < 32 then false
+        else
+            let root = certDomainRoot ast dom
+            let arg = if root >= 0 && root < limit && ast.Kind.[root] = NodeKind.Call then certIdentityActual ast root else root
+            let refN = phgArrayOrigin ast cts arg (-1)
+            let formal = if refN >= 0 && refN < limit then phgArrayBinder ast refN else -1
+            let block = ast.F5.[owner - 1]
+            if formal < 0 || formal >= limit || ast.Kind.[formal] <> NodeKind.Param || ast.Control.[formal] <> owner - 1 ||
+               block < 0 || block >= limit || ast.Kind.[block] <> NodeKind.Block || ast.Control.[block] <> owner - 1 then false
+            else
+                let count = ast.F2.[block].Idx
+                let mutable i = 0
+                let mutable reached = false
+                let mutable proven = false
+                let mutable valid = count > 0 && count <= cts.Operands.ArgumentNodes.Length
+                while valid && not reached && i < count do
+                    decreases (count - i)
+                    let line = phgStatementAt ast cts block i
+                    if line < 0 || line >= limit then valid <- false
+                    elif ast.Kind.[line] = NodeKind.Prove && ast.F2.[line].Idx = q then reached <- true
+                    elif ast.Kind.[line] = NodeKind.Require then
+                        let pred = ast.F2.[line].Idx
+                        let prior = phgEntryRow ast cts owner line view.Header.[phgHdrSlot PhgHdrSlot.CtCnt]
+                        if prior > 0 && pred >= 0 && pred < limit && ast.Kind.[pred] = NodeKind.Binop &&
+                           ast.F1.[pred].Idx = int TokenKind.Eq && certAuthorityRow ast (prior - 1) line owner pred ContractKind.Require rev then
+                            let x = ast.F2.[pred].Idx
+                            let y = ast.F3.[pred].Idx
+                            let len = if certClosedInt ast y = 0 then x elif certClosedInt ast x = 0 then y else -1
+                            if len >= 0 && len < limit && ast.Kind.[len] = NodeKind.ArrLength then
+                                let receiver = phgArrayOrigin ast cts ast.F1.[len].Idx (-1)
+                                if receiver >= 0 && receiver < limit && phgArrayBinder ast receiver = formal then proven <- true
+                    i <- i + 1
+                valid && reached && proven
 
 let certForallCase (ast: AstSoA) (body: int) (binder: int) (item: PhgBounds) : bool =
     if body < 0 || body >= ast.Kind.Length || ast.Ty.[body].Idx <> int PrimType.Bool || (binder <= 0 && ast.Kind.[body] <> NodeKind.Forall) || item.Basis = 0 then false
@@ -4423,10 +4518,29 @@ let certPrefixStep (ast: AstSoA) (site: int) (arrayKey: int) (counter: int) (exp
                     valid && adjacent
                 else false
 
+/// Absence of a contradiction does not supply an exit proof. Require the
+/// live clause edge as well as checking every published exit and call.
+/// @spec-rule: rule.ensure.premise@0038, rule.saturation.dependencies@0239
+let certProvedExit (ast: AstSoA) (owner: int) (clause: int) (call: int) : bool =
+    let view = ast.Checks.[0]
+    let cts = view.Contracts
+    let id = clause + 1
+    let mutable edge = if id > 0 && id < cts.Dependents.Length && id <= ast.Kind.Length then cts.Dependents.[id] else 0
+    let mutable limit = cts.Support.Length + 1
+    let mutable found = false
+    while not found && edge > 0 && edge < limit do
+        decreases limit
+        limit <- edge
+        let row = (edge - 1) / PHG_SUPPORT_WORDS
+        found <- (edge - 1) % PHG_SUPPORT_WORDS = 1 &&
+                 certAuthorityRow ast row clause owner ast.F2.[clause].Idx ContractKind.Ensure cts.Revision
+        edge <- cts.Support.[edge - 1]
+    found && phgReturnUnrefuted ast view.Header cts owner clause call
+
 /// A higher-order call supplies a proposition only through its actual
 /// result binder. A predicate buried elsewhere in the body supplies none.
 /// @spec-rule: rule.ensure.obligation@0038, rule.saturation.identity@0239
-let certResultDefinition (ast: AstSoA) (code: int) : int =
+let certResultDefinition (ast: AstSoA) (code: int) (decl: int) (call: int) : int =
     let cts = ast.Checks.[0].Contracts
     let mutable found = -1
     if code >= 0 && code < ast.Kind.Length then
@@ -4441,7 +4555,8 @@ let certResultDefinition (ast: AstSoA) (code: int) : int =
             elif ast.Kind.[line] = NodeKind.Ensure then
                 let key = phgProofAtom ast cts line
                 let eq = ast.F2.[line].Idx
-                if key > 0 && eq >= 0 && eq < ast.Kind.Length && ast.Kind.[eq] = NodeKind.Binop && ast.F1.[eq].Idx = int TokenKind.Eq then
+                if key > 0 && eq >= 0 && eq < ast.Kind.Length && ast.Kind.[eq] = NodeKind.Binop &&
+                   ast.F1.[eq].Idx = int TokenKind.Eq && certProvedExit ast (decl + 1) line call then
                     if certLocalKey ast ast.F2.[eq].Idx = key then found <- ast.F3.[eq].Idx
                     elif certLocalKey ast ast.F3.[eq].Idx = key then found <- ast.F2.[eq].Idx
             elif ast.Kind.[line] <> NodeKind.Require && ast.Kind.[line] <> NodeKind.Decreases then active <- false
@@ -4472,7 +4587,7 @@ let certCallbackTest (ast: AstSoA) (arg: int) (expectedSigns: int) (threshold: i
             else
                 let param = args.[start]
                 let key = if param >= 0 && param < ast.Kind.Length && ast.Kind.[param] = NodeKind.Param then phgProofAtom ast cts param else 0
-                let post = if named then certResultDefinition ast code else -1
+                let post = if named then certResultDefinition ast code decl (-1) else -1
                 let test = if post >= 0 then post else phgResultTerm ast cts code
                 if key <= 0 || test < 0 || test >= ast.Kind.Length then false
                 elif init && ast.Ty.[test].Idx = int PrimType.Int then
@@ -4490,6 +4605,31 @@ let certLengthKey (ast: AstSoA) (hi: int) : int =
         if len >= 0 && len < ast.Kind.Length && ast.Kind.[len] = NodeKind.ArrLength then certLocalKey ast ast.F1.[len].Idx else 0
 
 /// Apply the callee's quantified result definition to these two actuals.
+/// Core sequence operations have no ordinary exit rows. Reconstruct the
+/// universal operation from its restricted declaration and both live inputs.
+/// No ordinary function can obtain authority from its spelling.
+/// @spec-rule: rule.saturation.identity@0239, rule.require.premise@0038
+let certSequenceUniversal (ast: AstSoA) (call: int) (target: int) (code: int) (arg: int) : bool =
+    let cts = ast.Checks.[0].Contracts
+    if code < 0 || code >= ast.Kind.Length || cts.ProofSym.Length = 0 || target < 0 ||
+       arg < 0 || arg >= ast.Kind.Length || ast.Ty.[call].Idx <> int PrimType.Bool ||
+       ast.F4.[call].Idx <> int CallKind.User || ast.Target.[call] <> target || ast.F5.[call] <> target then false
+    else
+        let sym = cts.ProofSym.[0].Core
+        let f = sym.Fn
+        let src = cts.ProofSource
+        let ri = ast.Ty.[arg].Idx - int TypeRange.RecBase
+        if target >= f.Flags.Length || f.ParamCnt.[target] <> 2 || not (hasFnFlag f.Flags.[target] FnFlag.CoreIntrinsic) ||
+           hasFnFlag f.Flags.[target] FnFlag.Extern || f.NameOff.[target] < 0 || f.NameOff.[target] > src.Length - 6 ||
+           not (bytesEqLit src f.NameOff.[target] f.NameLen.[target] "forall") ||
+           ri < 0 || ri >= sym.Rec.FldCnt.Length || ast.Ty.[arg].Idx >= int TypeRange.DuBase || sym.Rec.FldCnt.[ri] <> 1 then false
+        else
+            let field = sym.Rec.FldStart.[ri]
+            let fields = sym.RecFld
+            field >= 0 && field < fields.NameOff.Length && fields.NameOff.[field] >= 0 &&
+            fields.NameOff.[field] <= src.Length - 4 && bytesEqLit src fields.NameOff.[field] fields.NameLen.[field] "Iter" &&
+            fields.Ty.[field] >= int TypeRange.FnBase && fields.Ty.[field] < int TypeRange.TvarBase
+
 /// Both the collection and the callback must be the formals used by the
 /// quantifier. The projected item must be bound by that same quantifier.
 /// @spec-rule: rule.ensure.obligation@0038, rule.require.premise@0038, rule.saturation.identity@0239
@@ -4501,10 +4641,11 @@ let certQuantifiedCall (ast: AstSoA) (call: int) (collection: int) (expectedSign
     let decl = phgFunctionWord cts target FnSlot.DeclNode
     let ps = phgFunctionWord cts target FnSlot.ParamStart
     let code = phgApplicationBody ast cts call decl
-    let q = certResultDefinition ast code
-    if q < 0 || q >= ast.Kind.Length || ast.Kind.[q] <> NodeKind.Forall || ast.F5.[q] <> 0 ||
-       start < 0 || start > args.Length - 2 || ps < 0 || ps > args.Length - 2 || ast.F3.[call].Idx <> 2 ||
+    let q = certResultDefinition ast code decl call
+    if start < 0 || start > args.Length - 2 || ps < 0 || ps > args.Length - 2 || ast.F3.[call].Idx <> 2 ||
        certLocalKey ast args.[start + 1] <> collection || not (certCallbackTest ast args.[start] expectedSigns threshold false) then false
+    elif certSequenceUniversal ast call target code args.[start + 1] then true
+    elif q < 0 || q >= ast.Kind.Length || ast.Kind.[q] <> NodeKind.Forall || ast.F5.[q] <> 0 then false
     else
         let domain = ast.F2.[q].Idx
         let high = ast.F3.[q].Idx
@@ -5065,6 +5206,21 @@ let certSourceMode (ast: AstSoA) (ex: int array) (site: int) (f: int array) : in
                   else f.[14] = 0 || certSliceChild ast (site - 1) parts.Upper false f.[8] <> f.[14]) then -1
             else CSEQ_EMPTY_SLICE
 
+/// Reconstruct storage for each argument occurrence before comparing the
+/// instance digest. A stale argument cannot be justified by a fresh digest.
+/// @spec-rule: rule.saturation.dependencies@0239, rule.mutable-storage.reads-same-value@0040
+let certApplicationStorage (ast: AstSoA) (f: int array) : bool =
+    let mutable valid = f.Length >= 7 && (f.Length - 7) % 3 = 0 &&
+                        f.[5] > 0 && f.[5] <= ast.Kind.Length && f.[6] = certIndexStorage ast (f.[5] - 1)
+    let mutable j = 7
+    while valid && j <= f.Length - 3 do
+        decreases (f.Length - j)
+        let id = f.[j + 1]
+        valid <- if id < 0 then f.[3] > 0 && id = -f.[3] && f.[4] = int ContractKind.Ensure && f.[j + 2] <> 0
+                 else id > 0 && id <= ast.Kind.Length && f.[j + 2] = certIndexStorage ast (id - 1)
+        j <- j + 3
+    valid
+
 let certSourceMatches (cb: CertBufSoA) (idx: int) (sp: int array) (off: int) : bool =
     let f = cb.SourceFacts.[idx]
     let a = cb.CertI32Off.[idx].Idx
@@ -5108,6 +5264,7 @@ let certSourceMatches (cb: CertBufSoA) (idx: int) (sp: int array) (off: int) : b
         valid <- f.Length >= 7 && (f.Length - 7) % 3 = 0 && a >= 0 && a <= cb.I32Pool.Length - 6 &&
                  b >= 0 && b <= data.Length - 4 && f.[2] = data.[b + 2] && f.[3] = cb.CertSite.[idx].Idx &&
                  f.[4] = cb.I32Pool.[a + 4].Idx && f.[5] = cb.I32Pool.[a + 5].Idx
+        valid <- valid && (match cb.SourceAst with | Some ast -> certApplicationStorage ast f | None -> false)
         let mutable leaf = certMix64 CDAG_STEP_INSTANCE f.Length
         i <- 0
         while valid && i < f.Length do
@@ -5139,7 +5296,7 @@ let certSourceMatches (cb: CertBufSoA) (idx: int) (sp: int array) (off: int) : b
                 let pred = if f.Length = 7 then f.[4] - 1 else -1
                 f.Length = 7 && domain >= 0 && domain < ast.Kind.Length && pred >= 0 && pred < ast.Kind.Length &&
                 ast.Kind.[pred] = NodeKind.Forall && ast.F2.[pred].Idx = domain && ast.F3.[pred].Idx < 0 &&
-                certDomainLength ast cb.SourceArgs domain = 0 &&
+                certEmptySupport ast cb.SourceArgs pred f.[1] f.[2] &&
                 f.[5] = (certDomainRoot ast domain ||| (1 <<< 63))
         current && f.Length = 7 && a >= 0 && a <= cb.I32Pool.Length - 2 && b >= 0 && b <= data.Length - 3 &&
         f.[2] = data.[b + 2] && f.[3] = cb.I32Pool.[a].Idx && f.[4] = cb.I32Pool.[a + 1].Idx &&
@@ -5576,7 +5733,7 @@ let certVerifyLeafPremises (cb: CertBufSoA) (idx: int) (sitePrems: int array) (s
 /// Trusted premise/goal-bound certificate verification (`Gate 2` / `CertificateBridge.v` `covers_`):
 ///   1. Rejects unbound certificates (`CertGoalTag = CGOAL_NONE`, `NeedId < 0`, zero premise/goal hash).
 ///   2. Verifies exact `(NeedId, Site, PremiseHash, GoalHash)` binding against the site's expected obligation/contract.
-///   3. Verifies every leaf axiom (including EVERY `CFAM_PROP_RUP` original clause — closing `N7`!) matches `sitePrems`.
+///   3. Verifies every leaf axiom (including EVERY `CFAM_PROP_RUP` original clause â€” closing `N7`!) matches `sitePrems`.
 ///   4. Verifies the certificate derivation itself via `certCheckOneWithScratch`.
 /// @spec-rule: rule.saturation.unbounded@0239, rule.standing.unknown-not-reported-otherwise@0009, rule.premise.only-what-holds@0033
 let certVerifyBoundOne (cb: CertBufSoA) (ws: WorkingScratchSoA) (idx: int)
@@ -5645,7 +5802,7 @@ let certCheckAll (cb: CertBufSoA) : bool =
     certCheckAllWithScratch cb cb.Scratch
 
 // -------------------------------------------------------------------------
-// 6. Spec 1 §4.2 & Spec 6 Rules 1 & 5: Narrow `EmittedSoA` (`emitted`) &
+// 6. Spec 1 Â§4.2 & Spec 6 Rules 1 & 5: Narrow `EmittedSoA` (`emitted`) &
 //    1-Byte Post-Monomorphization `Widths` + `emitted -> Form` Structural Audit
 // -------------------------------------------------------------------------
 
@@ -5931,7 +6088,7 @@ let emittedVerifyCertBindings (em: EmittedSoA) (cb: CertBufSoA) (errRowOut: int 
             i <- i + 1
         code
 
-/// Deterministic structural trust-boundary audit for `emitted -> Form` (Spec 1 §4.3 + N7):
+/// Deterministic structural trust-boundary audit for `emitted -> Form` (Spec 1 Â§4.3 + N7):
 ///   1. Valid `OriginFormRow` in `[1 .. form.Counts.[FC_FORM] - 1]`.
 ///   2. Valid `em.Args` slice bounds and strict bottom-up DAG child ordering (`0 <= child < i`).
 ///   3. No unverified partial ops introduced absent from `Form` (derived from `Form.Con` as well as `EKIND_PRIM`/`EFLAG_PARTIAL_OP`).
@@ -6086,7 +6243,7 @@ let phgCertWireRequiredWords (cb: CertBufSoA) (sitePremCnt: int) : int =
     if total >= WIRE_CERT_HDR_WORDS + FREEZE_DIGEST_WORDS then total else WIRE_CERT_HDR_WORDS + FREEZE_DIGEST_WORDS
 
 /// Serialize `CertBufSoA` + `SitePremPool.[0..sitePremCnt-1]` into `dst.[off ..]` with a trailing 256-bit digest.
-/// Note: `CertVerdict` is intentionally NEVER serialized — receivers MUST re-verify from scratch via `certCheckOneWithScratch` / `certVerifyBoundOne`!
+/// Note: `CertVerdict` is intentionally NEVER serialized â€” receivers MUST re-verify from scratch via `certCheckOneWithScratch` / `certVerifyBoundOne`!
 /// Returns next offset after the 4-word digest, or `-1` on bounds/overflow error.
 let phgCertWireWrite (cb: CertBufSoA) (sitePrems: int array) (sitePremCnt: int) (dst: int array) (off: int) : int =
     if cb.Hdr.[CH_OVERFLOW] <> 0 then -1
