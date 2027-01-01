@@ -1697,7 +1697,9 @@ let literal SYM_WORK_MATCH_PLAN_CNT = 10
 let literal SYM_WORK_MATCH_LUT_CNT = 11
 
 type SymWorkSoA =
-    { mutable FnFlags: int array
+    { mutable ModuleHead: int array
+      mutable ModuleNext: int array
+      mutable FnFlags: int array
       mutable FnRetTy: int array
       mutable RecFldTy: int array
       mutable CapTy: int array
@@ -1707,7 +1709,9 @@ type SymWorkSoA =
     invariant (State.Length = SYM_WORK_STATE_LEN)
 
 let symWorkSoaCreate () : SymWorkSoA =
-    { FnFlags = symInitIntCol 256
+    { ModuleHead = Array.zeroCreate 0
+      ModuleNext = Array.zeroCreate 0
+      FnFlags = symInitIntCol 256
       FnRetTy = symInitIntCol 256
       RecFldTy = symInitIntCol 256
       CapTy = symInitIntCol 128

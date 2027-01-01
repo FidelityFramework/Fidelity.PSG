@@ -576,6 +576,8 @@ let literal CEUCLID_SOS_IDENTITY = 2
 let literal CEUCLID_TRUNC_DIVMOD = 3
 
 let literal CFLOAT_ENVELOPE = 1
+let literal CFLOAT_MUL_MICRO = 4
+let literal CFLOAT_MICRO_SCALE = 1000000
 let literal CFLOAT_RELATIONAL_COUPLE = 2
 
 // Format-tagged real-enclosure certificate tags (Houston Real-Number Alignment):
@@ -3128,7 +3130,8 @@ let certCeilLog2 (n: int) : int =
 /// Family 16 (Extension B): Format-Tagged Real-Enclosure Certificates (Houston Real-Number Alignment, `N6`)
 /// & Relational/DCont Coupling.
 ///   `CFLOAT_ENVELOPE (1)`:
-///     - `i32[0] = opKind` (`1=add`, `2=sub`, `3=div` with strict non-zero divisor & 4-corner quotient enclosure)
+///     - `i32[0] = opKind` (`1=add`, `2=sub`, `3=div` with strict non-zero divisor & 4-corner quotient enclosure,
+///       `4=mul` for IEEE64 singleton operands in millionths)
 ///     - `i32[1] = realFmtTag` (if `i32Len = 1`, defaults to `CREAL_FMT_IEEE64`; any unknown tag fails closed!):
 ///       * `CREAL_FMT_IEEE64 (1)` / `CREAL_FMT_IEEE32 (2)`:
 ///         `i64 = [loA, hiA, loB, hiB, ulp, loR, hiR]` with trusted IEEE ULP floor (`certFloatMinUlp` / `certFloatMinUlp32`).
@@ -3148,6 +3151,7 @@ let certCeilLog2 (n: int) : int =
 ///         `16 * n` full-gamut posit / `800` b-posit / `f + g + ceil(log2 N)` fixed superaccumulator!
 ///   `CFLOAT_RELATIONAL_COUPLE (2)`: product-program coupling step `|deltaIn| <= epsIn => |deltaOut| <= k * epsIn + c` with `k >= 0, c >= 0`.
 ///     `i64 = [epsIn, k, c, epsOutClaim]`.
+/// @spec-rule: rule.arithmetic.real-rounded@0047, rule.real-selection.coverage-required@0171
 let certCheckFloatRelational (cb: CertBufSoA) (flags: int) (i32Off: int) (i32Len: int) (i64Off: int) (i64Len: int) : bool =
     if i64Off < 0 || i64Off + i64Len > cb.I64Pool.Length then false
     elif flags = CFLOAT_ENVELOPE then
@@ -3178,6 +3182,11 @@ let certCheckFloatRelational (cb: CertBufSoA) (flags: int) (i32Off: int) (i32Len
                             loR <= loA + loB - ulp && hiR >= hiA + hiB + ulp
                         elif op = 2 then
                             loR <= loA - hiB - ulp && hiR >= hiA - loB + ulp
+                        elif op = CFLOAT_MUL_MICRO && i32Len = 2 && fmtTag = CREAL_FMT_IEEE64 && loA = hiA && loB = hiB then
+                            // The checked factors bound the integer product by 10^18.
+                            // Reserve one tick for truncation, separately from IEEE rounding.
+                            let q = (loA * loB) / CFLOAT_MICRO_SCALE
+                            loR <= q - 1 - ulp && hiR >= q + 1 + ulp
                         elif op = 3 then
                             if not (loB > 0 || hiB < 0) then false
                             else

@@ -1935,6 +1935,7 @@ let gate2BoundCertsStarHubAndDag () : bool =
 ///   1. Format-independent exact decimal canonicalization in `FormSoA` (`1.0 == 1.00 == 1e0`, >18-digit big-decimal pool, 0-ULP IEEE f64 realization)
 ///   2. Format-tagged `CREAL_FMT_*` real-enclosure certs (`IEEE64`, `IEEE32`, `FIXED`, `POSIT+NaR`, `QUIRE`) + tamper rejection
 ///   3. `PhgFswStores`: `FormPreMonoSoA` (Maranget, CSR, DomParent, Tarjan SCC, N!), `MonoSummarySoA`, `DemandHoudiniSoA`
+/// @spec-test: rule.arithmetic.real-rounded@0047, rule.real-selection.coverage-required@0171
 let gate3ExactDecimalsRealCertsAndFswStores () : bool =
     let mutable ok = true
     // 1. Exact decimal canonicalization & UnitDigest equality
@@ -1987,6 +1988,44 @@ let gate3ExactDecimalsRealCertsAndFswStores () : bool =
     testSetI64 cb (i64_f32 + 4) 1 // IEEE64 minUlp=1 is TOO TIGHT for IEEE32 (minUlp32=7) -> MUST REJECT!
     if certCheckOne cb cF32 <> CERT_VERDICT_REJECTED then ok <- false
     testSetI64 cb (i64_f32 + 4) 7
+
+    // 1.25 * 2 = 2.5, with one tick each for rescaling and rounding.
+    let m32 = certTopI32 cb
+    let _ = certPushI32 cb CFLOAT_MUL_MICRO
+    let _ = certPushI32 cb CREAL_FMT_IEEE64
+    let m64 = certTopI64 cb
+    let _ = certPushI64 cb 1250000
+    let _ = certPushI64 cb 1250000
+    let _ = certPushI64 cb 2000000
+    let _ = certPushI64 cb 2000000
+    let _ = certPushI64 cb 1
+    let _ = certPushI64 cb 2499998
+    let _ = certPushI64 cb 2500002
+    let mul = certCommit cb CFAM_FLOAT_RELATIONAL CFLOAT_ENVELOPE 13 0 m32 2 m64 7 0 0
+    if mul < 0 || certCheckOne cb mul <> CERT_VERDICT_ACCEPTED then ok <- false
+    testSetI64 cb (m64 + 6) 2500001
+    if certCheckOne cb mul <> CERT_VERDICT_REJECTED then ok <- false
+    testSetI64 cb (m64 + 6) 2500002
+    testSetI64 cb (m64 + 4) 0
+    if certCheckOne cb mul <> CERT_VERDICT_REJECTED then ok <- false
+    // Cover the larger IEEE32 ULP floor so rejection depends on the format.
+    testSetI64 cb (m64 + 4) 125
+    testSetI64 cb (m64 + 5) 2499874
+    testSetI64 cb (m64 + 6) 2500126
+    testSetI32 cb (m32 + 1) CREAL_FMT_IEEE32
+    if certCheckOne cb mul <> CERT_VERDICT_REJECTED then ok <- false
+    testSetI32 cb (m32 + 1) CREAL_FMT_IEEE64
+    testSetI64 cb (m64 + 1) 1250001
+    if certCheckOne cb mul <> CERT_VERDICT_REJECTED then ok <- false
+    // Multiplication by zero isolates the factor bound from the result bound.
+    testSetI64 cb m64 (CERT_SAFE_FAC + 1)
+    testSetI64 cb (m64 + 1) (CERT_SAFE_FAC + 1)
+    testSetI64 cb (m64 + 2) 0
+    testSetI64 cb (m64 + 3) 0
+    testSetI64 cb (m64 + 4) 239
+    testSetI64 cb (m64 + 5) (-240)
+    testSetI64 cb (m64 + 6) 240
+    if certCheckOne cb mul <> CERT_VERDICT_REJECTED then ok <- false
 
     // 2b. CREAL_FMT_FIXED: exact vs rounded division & invalid radix rejection
     let i32_fx = certTopI32 cb
