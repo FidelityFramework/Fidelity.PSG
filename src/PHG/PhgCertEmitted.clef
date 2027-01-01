@@ -5,6 +5,7 @@ open PHG.PhgCompilerSlots
 open PHG.PhgSoaLayout
 open PHG.PhgByteHelpers
 open PHG.PhgForm
+open PHG.PhgCsrGraph
 
 // =========================================================================
 // Stage 2A: Narrow Spec 6 SoA Structures, 1-Byte Post-Mono `Widths`,
@@ -745,6 +746,19 @@ let certPremiseInSlice (sitePrems: int array) (off: int) (len: int) (needle: int
             i <- i + 1
         found
 
+/// A checked local sequent is tied to its typed declaration inputs. Unlike
+/// SourceFacts, these premises never come from a certificate or wire frame.
+/// @spec-rule: rule.saturation.identity@0239, rule.saturation.evidence@0239
+type CertBoundProof : struct =
+    { Inputs: int array; Store: PhgProofInput array; Row: int; Site: int; Revision: int; Generation: int
+      First: int; Last: int; Receiver: int; Minimum: int; Maximum: int; LengthFloor: int
+      Extent: int; Base: int; Offset: int }
+
+let certNoBoundProof : CertBoundProof =
+    { Inputs = Array.zeroCreate 0; Store = phgProofInputs 0; Row = -1; Site = -1; Revision = -1; Generation = 0
+      First = -1; Last = -1; Receiver = -1; Minimum = 0; Maximum = 0; LengthFloor = 0
+      Extent = 0; Base = 0; Offset = 0 }
+
 type CertBufSoA =
     { CertFamily: ByteTag array
       CertFlags: Flags16 array
@@ -763,6 +777,10 @@ type CertBufSoA =
       CertByteOff: NodeIndex array
       CertByteLen: NodeIndex array
       SourceFacts: int array array
+      BoundProofs: CertBoundProof array
+      mutable BoundScopes: PhgProofInput array
+      mutable BoundQueue: PhgVisit
+      mutable BoundBlocks: int array
       mutable SourceAst: Option<AstSoA>
       mutable SourceArgs: int array
       CertVerdict: ByteTag array
@@ -787,7 +805,7 @@ type CertBufSoA =
         CertI64Len.Length = CertFamily.Length &&
         CertByteOff.Length = CertFamily.Length &&
         CertByteLen.Length = CertFamily.Length &&
-        SourceFacts.Length = CertFamily.Length &&
+        SourceFacts.Length = CertFamily.Length && BoundProofs.Length = CertFamily.Length &&
         CertVerdict.Length = CertFamily.Length &&
         Hdr.Length = CH_HDR_LEN)
 
@@ -813,6 +831,10 @@ let certBufCreate (certCap: int) (i32Cap: int) (i64Cap: int) (byteCap: int) : Ce
       CertByteOff = Array.zeroCreate certCap
       CertByteLen = Array.zeroCreate certCap
       SourceFacts = Array.create certCap certNoSourceFacts
+      BoundProofs = Array.create certCap certNoBoundProof
+      BoundScopes = phgProofInputs 0
+      BoundQueue = phgVisitCreate 0
+      BoundBlocks = certNoSourceFacts
       SourceAst = None
       SourceArgs = Array.zeroCreate 0
       CertVerdict = Array.zeroCreate certCap
@@ -887,6 +909,7 @@ let certBufGrow (cb: CertBufSoA) (minCerts: int) (minI32: int) (minI64: int) (mi
             let nByteOff : NodeIndex array = Array.zeroCreate wantC
             let nByteLen : NodeIndex array = Array.zeroCreate wantC
             let nSource : int array array = Array.create wantC (Array.zeroCreate 0)
+            let boundProofs = Array.create wantC certNoBoundProof
             let nVerdict : ByteTag array = Array.zeroCreate wantC
             if copyC > 0 then
                 Array.blit cb.CertFamily 0 nFamily 0 copyC
@@ -906,6 +929,7 @@ let certBufGrow (cb: CertBufSoA) (minCerts: int) (minI32: int) (minI64: int) (mi
                 Array.blit cb.CertByteOff 0 nByteOff 0 copyC
                 Array.blit cb.CertByteLen 0 nByteLen 0 copyC
                 Array.blit cb.SourceFacts 0 nSource 0 copyC
+                Array.blit cb.BoundProofs 0 boundProofs 0 copyC
                 Array.blit cb.CertVerdict 0 nVerdict 0 copyC
             { CertFamily = nFamily
               CertFlags = nFlags
@@ -924,6 +948,10 @@ let certBufGrow (cb: CertBufSoA) (minCerts: int) (minI32: int) (minI64: int) (mi
               CertByteOff = nByteOff
               CertByteLen = nByteLen
               SourceFacts = nSource
+              BoundProofs = boundProofs
+              BoundScopes = cb.BoundScopes
+              BoundQueue = cb.BoundQueue
+              BoundBlocks = cb.BoundBlocks
               SourceAst = cb.SourceAst
               SourceArgs = cb.SourceArgs
               CertVerdict = nVerdict
@@ -945,12 +973,14 @@ let certSetSyntax (cb: CertBufSoA) (ast: AstSoA) (ex: int array) : unit =
 
 let certBufReset (cb: CertBufSoA) : unit =
     cb.SourceAst <- None
+    cb.BoundScopes <- phgProofInputs 0
     cb.SourceArgs <- Array.zeroCreate 0
     let empty : int array = Array.zeroCreate 0
     let mutable i = 0
     while i < cb.Hdr.[CH_CERT_CNT] && i < cb.SourceFacts.Length do
         decreases (cb.SourceFacts.Length - i)
         cb.SourceFacts.[i] <- empty
+        cb.BoundProofs.[i] <- certNoBoundProof
         i <- i + 1
     cb.Hdr.[CH_CERT_CNT] <- 0
     cb.Hdr.[CH_I32_TOP] <- 0
@@ -1690,6 +1720,7 @@ let liveCertReclaimTop (l: LiveCertLedger) (lastC: int) (spOff: int) (spLen: int
                 if spOff >= 0 && spLen >= 0 && spOff + spLen = l.SitePremTop.[0] then
                     l.SitePremTop.[0] <- spOff
                 cb.SourceFacts.[lastC] <- certNoSourceFacts
+                cb.BoundProofs.[lastC] <- certNoBoundProof
                 cb.Hdr.[CH_CERT_CNT] <- lastC
                 if l.LastState.[LCL_LAST_CERT] = lastC then l.LastState.[LCL_LAST_CERT] <- -1
 
@@ -3752,7 +3783,10 @@ let certIndexScope (goal: int) (owner: int) (revision: int) : int =
 
 let certIndexStorage (ast: AstSoA) (node: int) : int =
     if node < 0 || node >= ast.Kind.Length then 0
-    else certMix64 (certMix64 (node + 1) (int ast.Kind.[node])) ast.Definition.[node].Idx
+    else
+        let identity = certMix64 (certMix64 (node + 1) (int ast.Kind.[node])) ast.Definition.[node].Idx
+        if ast.Kind.[node] = NodeKind.Int then certMix64 identity (phgNatural ast.Checks.[0].Contracts ast.F1.[node].Idx)
+        else identity
 
 /// Proof-local return binders have no stable worker ordinal. The enclosing
 /// ensure and the actual exit identify the value across process boundaries.
@@ -5118,13 +5152,87 @@ let certReadSource (cb: CertBufSoA) (idx: int) (sp: int array) (off: int) : unit
             Array.blit sp (off - 1 - size) facts 0 size
             cb.SourceFacts.[idx] <- facts
 
+/// Recover the operands of the exact indexing operation. Only the indexed
+/// intrinsics use this argument convention. Slices retain their own order.
+/// @spec-rule: rule.saturation.identity@0239, rule.index.required@0062, rule.slice.required@0067
+let certBoundParts (ast: AstSoA) (ex: int array) (n: int) : PhgSliceParts =
+    if n < 0 || n >= ast.Kind.Length || phgSliceSite ast n then phgSliceParts ast ex n
+    elif ast.Kind.[n] = NodeKind.Index || ast.Kind.[n] = NodeKind.AssignIdx then
+        { Receiver = ast.F1.[n].Idx; Lower = ast.F2.[n].Idx; Upper = ast.F2.[n].Idx }
+    else
+        let call = ast.F4.[n].Idx
+        let start = phgValueArgs ast n
+        let count = ast.F3.[n].Idx
+        if ast.Kind.[n] = NodeKind.Call && start >= 0 && count >= 2 && count <= ex.Length - start &&
+           (call = int CallKind.AtomicLoadAt || call = int CallKind.AtomicStoreAt ||
+            call = int CallKind.AtomicFetchAddAt || call = int CallKind.AtomicExchangeAt ||
+            call = int CallKind.AtomicCompareExchangeAt || call = int CallKind.ViewItemRef) then
+            { Receiver = ex.[start]; Lower = ex.[start + 1]; Upper = ex.[start + 1] }
+        else { Receiver = -1; Lower = -1; Upper = -1 }
+
+/// Replay only an independently resolved pure predicate body. A selected
+/// conditional entails the guard when its opposite arm cannot yield the
+/// required truth value. Formal reads are substituted exactly once.
+/// @spec-rule: rule.premise.only-what-holds@0033, rule.saturation.identity@0239
+let rec certGuardBound (ast: AstSoA) (receiver: int) (def: int) (pred: int) (positive: bool) (lower: bool) (limit: int) (call: int) : bool =
+    if pred < 0 || pred >= ast.Kind.Length || ast.Ty.[pred].Idx <> int PrimType.Bool then false
+    else
+        let cts = ast.Checks.[0].Contracts
+        let op = ast.F1.[pred].Idx
+        let a = ast.F2.[pred].Idx
+        let b = ast.F3.[pred].Idx
+        if ast.Kind.[pred] = NodeKind.Call && call < 0 && ast.StorageEffects.[pred] = 0 then
+            let decl = phgPredicateDeclaration ast cts pred
+            if decl < 0 || decl >= ast.Kind.Length then false
+            else
+                let body = phgResultTerm ast cts ast.F5.[decl]
+                body >= 0 && body < decl && certGuardBound ast receiver def body positive lower limit pred
+        elif ast.Kind.[pred] = NodeKind.Unary && op = int TokenKind.Not && a < pred then
+            certGuardBound ast receiver def a (not positive) lower limit call
+        elif ast.Kind.[pred] = NodeKind.If && op >= 0 && op < pred && a >= 0 && b >= 0 && a < pred && b < pred then
+            let impossible = if positive then 0 else 1
+            if ast.Kind.[a] = NodeKind.Bool && ast.F1.[a].Idx = impossible then
+                certGuardBound ast receiver def op false lower limit call || certGuardBound ast receiver def b positive lower limit call
+            elif ast.Kind.[b] = NodeKind.Bool && ast.F1.[b].Idx = impossible then
+                certGuardBound ast receiver def op true lower limit call || certGuardBound ast receiver def a positive lower limit call
+            else false
+        elif ast.Kind.[pred] <> NodeKind.Binop || a < 0 || b < 0 || a >= pred || b >= pred then false
+        elif (positive && op = int TokenKind.And) || (not positive && op = int TokenKind.Or) then
+            certGuardBound ast receiver def a positive lower limit call ||
+            (a <> b && certGuardBound ast receiver def b positive lower limit call)
+        elif ast.StorageEffects.[pred] <> 0 || phgSigns op = 0 then false
+        else
+            let x = if call >= 0 && ast.Kind.[a] = NodeKind.Var then phgProofActual ast cts call a else a
+            let y = if call >= 0 && ast.Kind.[b] = NodeKind.Var then phgProofActual ast cts call b else b
+            if x < 0 || x >= ast.Kind.Length || y < 0 || y >= ast.Kind.Length then false
+            else
+                let direct = phgSameScalar ast cts def x
+                let signs = if direct then phgSigns op else phgReverseSigns (phgSigns op)
+                let test = if positive then signs else signs ^^^ 7
+                let term = if direct then y else x
+                if not direct && not (phgSameScalar ast cts def y) then false
+                elif receiver < 0 then
+                    let value = certClosedInt ast term
+                    let bound = phgBoundAt test value 1
+                    if value = PHG_NO_COMPONENT then false
+                    elif lower then bound.Least <> PHG_NO_COMPONENT && bound.Least >= limit
+                    else bound.Greatest <> PHG_NO_COMPONENT && bound.Greatest <= limit
+                else
+                    let length = phgLengthTerm ast cts term
+                    let other = phgLengthReceiver ast cts length
+                    let upper = (phgBoundAt test length.Adjustment 1).Greatest
+                    upper <> PHG_NO_COMPONENT && upper <= limit && other >= 0 &&
+                    phgSameArrayPath ast cts (certQuantifierOwner ast (if call >= 0 then call else pred)) receiver (-1) other
+
 /// A signed child names a true predicate or a false guard. Reconstruct
 /// the unary inequality from its immutable binder and the live predicate.
 /// @spec-rule: rule.premise.only-what-holds@0033, rule.saturation.identity@0239
-let certSliceInequality (ast: AstSoA) (def: int) (signedPred: int) (lower: bool) (limit: int) : bool =
+let certSliceInequality (ast: AstSoA) (def: int) (signedPred: int) (lower: bool) (limit: int) (receiver: int) : bool =
     require (def >= 0 && def < ast.Kind.Length)
     let pred = if signedPred > 0 then signedPred - 1 else -1 - signedPred
     if pred < 0 || pred >= ast.Kind.Length || ast.Owner.[pred] <> ast.Owner.[def] then false
+    elif receiver >= 0 || ast.Kind.[pred] = NodeKind.Call then
+        certGuardBound ast receiver def pred (signedPred > 0) lower limit (-1)
     else
         let cts = ast.Checks.[0].Contracts
         let mutable current = def
@@ -5145,7 +5253,7 @@ let certSliceInequality (ast: AstSoA) (def: int) (signedPred: int) (lower: bool)
 /// Find a dominating inequality for this endpoint. Only a preceding
 /// requirement in the same body or a selected guard can justify it.
 /// @spec-rule: rule.require.premise@0038, rule.saturation.identity@0239
-let certSliceChild (ast: AstSoA) (site: int) (endpoint: int) (lower: bool) (limit: int) : int =
+let certSliceChild (ast: AstSoA) (site: int) (endpoint: int) (lower: bool) (limit: int) (receiver: int) : int =
     let len = ast.Kind.Length
     let cts = ast.Checks.[0].Contracts
     let def = if endpoint >= 0 && endpoint < len then phgScalarBinder ast endpoint else -1
@@ -5162,7 +5270,7 @@ let certSliceChild (ast: AstSoA) (site: int) (endpoint: int) (lower: bool) (limi
             if parent < 0 || parent >= len || ast.Owner.[parent] <> ast.Owner.[site] then child <- -1
             else
                 let selected = phgGuard ast true parent child
-                if selected <> 0 && certSliceInequality ast def selected lower limit then result <- selected
+                if selected <> 0 && certSliceInequality ast def selected lower limit receiver then result <- selected
                 elif ast.Kind.[parent] = NodeKind.Block then
                     let count = ast.F2.[parent].Idx
                     let mutable i = 0
@@ -5174,52 +5282,460 @@ let certSliceChild (ast: AstSoA) (site: int) (endpoint: int) (lower: bool) (limi
                         if line >= 0 && line < len && line <> child && ast.Kind.[line] = NodeKind.Require &&
                            ast.Owner.[line] = ast.Owner.[site] then
                             let pred = ast.F2.[line].Idx
-                            if pred >= 0 && pred < len && certSliceInequality ast def (pred + 1) lower limit then found <- pred + 1
+                            if pred >= 0 && pred < len && certSliceInequality ast def (pred + 1) lower limit receiver then found <- pred + 1
                         i <- i + 1
                     if line = child then result <- found
                 child <- parent
         result
 
-/// Empty slices carry two linear children (endpoint + 1, signed premise).
-/// A zero premise is admissible only for an independently closed endpoint.
-/// @spec-rule: rule.saturation.identity@0239, rule.slice.required@0067
-let certSourceMode (ast: AstSoA) (ex: int array) (site: int) (f: int array) : int =
-    if f.Length <> 15 || site <= 0 || site > ast.Kind.Length then -1
-    elif not (phgSliceSite ast (site - 1)) then CSEQ_INDEX
-    else
-        let parts = phgSliceParts ast ex (site - 1)
-        if parts.Receiver < 0 || parts.Receiver + 1 <> f.[11] then -1
-        elif parts.Upper < 0 then CSEQ_INCLUSIVE
-        else
-            let lo = if parts.Lower < 0 then 0 else certClosedInt ast parts.Lower
-            let hi = certClosedInt ast parts.Upper
-            let closed = lo <> PHG_NO_COMPONENT && hi <> PHG_NO_COMPONENT
-            let absent = f.[10] = 0 && f.[12] = 0 && f.[13] = 0 && f.[14] = 0
-            if absent && (not closed || hi >= lo) then CSEQ_INCLUSIVE
-            elif f.[6] <> 0 || f.[8] >= f.[5] || (lo <> PHG_NO_COMPONENT && lo < f.[5]) ||
-                 (hi <> PHG_NO_COMPONENT && hi > f.[8]) then -1
-            elif absent then CSEQ_EMPTY_SLICE
-            elif f.[10] <> parts.Lower + 1 || f.[13] <> parts.Upper + 1 then -1
-            elif (if lo <> PHG_NO_COMPONENT then f.[12] <> 0
-                  else f.[12] = 0 || certSliceChild ast (site - 1) parts.Lower true f.[5] <> f.[12]) then -1
-            elif (if hi <> PHG_NO_COMPONENT then f.[14] <> 0
-                  else f.[14] = 0 || certSliceChild ast (site - 1) parts.Upper false f.[8] <> f.[14]) then -1
-            else CSEQ_EMPTY_SLICE
+/// An observation belongs to one PHG row and joins every checked path.
+/// A relative bound is not an inclusive numeric upper bound.
+/// @spec-rule: rule.saturation.closure@0239, rule.saturation.revision@0239
+let certObservedRange (ast: AstSoA) (row: int) (site: int) (revision: int) (index: int) : int =
+    let checks = ast.Checks.[0]
+    let obs = checks.Obligations
+    let hdr = checks.Header
+    if hdr.Length >= 32 && hdr.[phgHdrSlot PhgHdrSlot.RevId] = revision && row >= 0 &&
+       row < hdr.[phgHdrSlot PhgHdrSlot.ObCnt] && row < obs.Site.Length && obs.Site.[row].Idx = site &&
+       obs.Kind.[row] = ObligationKind.ArrBounds && obs.Aux.[row].Idx = index &&
+       obs.IndexSign.[row] = 1 then obs.IndexUpper.[row]
+    else -1
 
-/// Reconstruct storage for each argument occurrence before comparing the
-/// instance digest. A stale argument cannot be justified by a fresh digest.
+/// Freeze occurrences separately from the arithmetic. A signed child
+/// identifies a dominating premise, never an assertion by the emitter.
+/// @spec-rule: rule.saturation.identity@0239, rule.saturation.evidence@0239
+let certBoundChildren (ast: AstSoA) (site: int) (first: int) (last: int) (f: int array) : unit =
+    require (f.Length = 15)
+    f.[10] <- first + 1
+    f.[13] <- last + 1
+    if first >= 0 && certClosedInt ast first = PHG_NO_COMPONENT then
+        f.[12] <- certSliceChild ast site first true f.[5] (-1)
+    if last >= 0 && certClosedInt ast last = PHG_NO_COMPONENT then
+        if f.[6] = 0 then f.[14] <- certSliceChild ast site last false f.[8] (-1)
+        elif f.[6] <> f.[4] then
+            f.[14] <- certSliceChild ast site last false (phgExactPlus f.[8] f.[7]) (f.[11] - 1)
+
+/// Store one exact typed row per dependency in the local ledger.
+/// Keep its ordered edges beside the values checked during replay.
+/// @spec-rule: rule.saturation.identity@0239, rule.saturation.dependencies@0239
+let certBoundVersion (ast: AstSoA) (cts: PhgCtsSoA) (rows: PhgProofInput array) (n: int) : bool =
+    require (n >= 0 && n < rows.Length && n < ast.Kind.Length && n < cts.Operands.FirstOperand.Length)
+    let graph = cts.Operands
+    let links = graph.OperandRoles.[0].ProofWords
+    let mutable edge = graph.FirstOperand.[n]
+    let mutable limit = phgInputLength graph.OperandRoles.[0]
+    let mutable length = 20
+    while edge > 0 && edge <= limit - 3 && edge <= links.Length - 3 && length <= 9223372036854775805 do
+        decreases limit
+        length <- length + 2
+        limit <- edge
+        edge <- links.[edge]
+    if edge <> 0 || length < 20 then false
+    else
+        let data : int array = Array.zeroCreate length
+        data.[0] <- n
+        data.[1] <- (int ast.Kind.[n])
+        data.[2] <- ast.F1.[n].Idx
+        data.[3] <- ast.F2.[n].Idx
+        data.[4] <- ast.F3.[n].Idx
+        data.[5] <- ast.F4.[n].Idx
+        data.[6] <- ast.F5.[n]
+        data.[7] <- ast.Ty.[n].Idx
+        data.[8] <- ast.Definition.[n].Idx
+        data.[9] <- ast.Control.[n]
+        data.[10] <- ast.Owner.[n]
+        data.[11] <- ast.Target.[n]
+        data.[12] <- ast.StorageEffects.[n]
+        data.[13] <- ast.ValueArgs.[n]
+        data.[14] <- (phgProofAtom ast cts n)
+        data.[15] <- ast.Aux.[n]
+        data.[16] <- ast.ResolvedWrites.[n]
+        data.[17] <- ast.FirstWrite.[n]
+        data.[18] <- ast.NextWrite.[n]
+        data.[19] <- (if ast.Pure.[n] then 1 else 0)
+        edge <- graph.FirstOperand.[n]
+        let mutable pos = 20
+        while edge > 0 && edge <= links.Length - 3 && pos >= 20 && pos <= data.Length - 2 do
+            decreases (data.Length - pos)
+            data.[pos] <- links.[edge + 1]
+            data.[pos + 1] <- links.[edge + 2]
+            pos <- pos + 2
+            edge <- links.[edge]
+        if edge <> 0 || pos <> length then false
+        else
+            rows.[n] <- { ProofWords = data; Batch = cts.Revision }
+            true
+
+/// A site's dependency slice starts with its lexical path. Keep each
+/// parent's ordered slots, but visit only selected guards, assumptions
+/// and state transitions, never the bodies of unrelated sibling arms.
+/// @spec-rule: rule.saturation.dependencies@0239, rule.saturation.revision@0239
+let certBoundScope (cb: CertBufSoA) (ast: AstSoA) (site: int) (revision: int) (actuals: int array) (count: int) : int array =
+    let cts = ast.Checks.[0].Contracts
+    let graph = cts.Operands
+    let size = graph.FirstOperand.Length
+    if cb.BoundScopes.Length <> size then
+        cb.BoundScopes <- phgProofInputs size
+        cb.BoundQueue <- phgVisitCreate size
+        cb.BoundBlocks <- Array.zeroCreate (2 * cb.BoundQueue.Seen.Length)
+    let blocks = cb.BoundBlocks
+    let work = cb.BoundQueue
+    let rows = cb.BoundScopes
+    if site < 0 || site >= size || site >= ast.Kind.Length || cts.Revision <> revision ||
+       rows.Length <> size || work.Tail.Length <> 1 || work.Block.Length <> 1 || work.Size <> size ||
+       phgFunctionWord cts ast.Owner.[site] FnSlot.DeclNode < 0 then certNoSourceFacts
+    else
+        phgVisitAdd work site
+        let mutable path = site
+        let mutable remaining = size
+        while path >= 0 && path < ast.Kind.Length && remaining > 0 do
+            decreases remaining
+            remaining <- remaining - 1
+            let parent = ast.Control.[path]
+            if parent < 0 || parent >= ast.Kind.Length || ast.Owner.[parent] <> ast.Owner.[site] then path <- -1
+            else
+                phgVisitAdd work parent
+                path <- parent
+        let pathEnd = work.Tail.[0]
+        let mutable actual = 0
+        while actual < count && actual < actuals.Length do
+            decreases (count - actual)
+            phgVisitAdd work actuals.[actual]
+            actual <- actual + 1
+        let mutable valid = path < 0 && actual = count
+        let mutable take = 0
+        let links = graph.OperandRoles.[0].ProofWords
+        while valid && take < work.Tail.[0] && take < size && take < work.Block.[0].Words.Length do
+            decreases (size - take)
+            let n = work.Block.[0].Words.[take]
+            let context = take > 0 && take < pathEnd
+            let previous = if context && take - 1 < work.Block.[0].Words.Length then work.Block.[0].Words.[take - 1] else -1
+            take <- take + 1
+            if n < 0 || n >= ast.Kind.Length || n >= rows.Length || n >= graph.FirstOperand.Length then valid <- false
+            else
+                if rows.[n].ProofWords.Length = 0 then valid <- certBoundVersion ast cts rows n
+                elif rows.[n].Batch <> revision then valid <- false
+                let kind = ast.Kind.[n]
+                if context then
+                    let selected = phgGuard ast true n previous
+                    if selected <> 0 then phgVisitAdd work (if selected > 0 then selected - 1 else -1 - selected)
+                else
+                    if kind = NodeKind.Var then phgVisitAdd work (ast.Definition.[n].Idx - 1)
+                    phgVisitAdd work ast.FirstWrite.[n]
+                    phgVisitAdd work ast.NextWrite.[n]
+                    let binder = phgBindingInput ast cts n true
+                    if binder = -2 then valid <- false
+                    elif binder >= 0 then phgVisitAdd work binder
+                let mutable edge = graph.FirstOperand.[n]
+                let mutable limit = phgInputLength graph.OperandRoles.[0]
+                while valid && edge > 0 && edge <= limit - 3 && edge <= links.Length - 3 do
+                    decreases limit
+                    let child = links.[edge + 1]
+                    if child < 0 || child >= size || child >= ast.Kind.Length then valid <- false
+                    elif not context then phgVisitAdd work child
+                    elif kind = NodeKind.Block && child < previous then
+                        let k = ast.Kind.[child]
+                        if k = NodeKind.Require || k = NodeKind.Check || k = NodeKind.Prove || k = NodeKind.Invariant ||
+                           (ast.ResolvedWrites.[child] &&& STORAGE_ALL) <> 0 ||
+                           (ast.StorageEffects.[child] >>> STORAGE_WRITE_SHIFT) <> 0 then phgVisitAdd work child
+                    elif kind = NodeKind.For || kind = NodeKind.MatchArm || (kind = NodeKind.Match && child = ast.F1.[n].Idx) then
+                        if child <> previous then phgVisitAdd work child
+                    limit <- edge
+                    edge <- links.[edge]
+                if edge <> 0 then valid <- false
+        // The visit bitmap already describes the exact set. Retain
+        // only its occupied words and clear them before the next scope.
+        let count = work.Tail.[0]
+        let mutable used = 0
+        let mutable i = 0
+        while i < count && i < work.Block.[0].Words.Length do
+            decreases (count - i)
+            let word = work.Block.[0].Words.[i] >>> 6
+            if word < 0 || word >= work.Seen.Length then valid <- false
+            elif work.Seen.[word] <> 0 then
+                if used >= 0 && used <= blocks.Length - 2 then
+                    blocks.[used] <- word
+                    blocks.[used + 1] <- work.Seen.[word]
+                    used <- used + 2
+                else valid <- false
+                work.Seen.[word] <- 0
+            i <- i + 1
+        work.Tail.[0] <- 0
+        if not valid || i <> count || take <> count || used < 2 || used > blocks.Length then certNoSourceFacts
+        else
+            let inputs : int array = Array.zeroCreate used
+            Array.blit blocks 0 inputs 0 used
+            inputs
+
+/// Revalidate every typed operand and its ordered incidence. A hash or
+/// identical node number alone never authorizes a checked solver premise.
+/// @spec-rule: rule.saturation.evidence@0239, rule.mutable-storage.reads-same-value@0040
+let certBoundInputsCurrent (ast: AstSoA) (ex: int array) (site: int) (revision: int) (proof: CertBoundProof) : bool =
+    let cts = ast.Checks.[0].Contracts
+    let graph = cts.Operands
+    let links = graph.OperandRoles.[0].ProofWords
+    let inputs = proof.Inputs
+    let mutable valid = inputs.Length >= 2 && cts.Revision = revision && proof.Store.Length = graph.FirstOperand.Length
+    let mutable found = false
+    let mutable i = 0
+    while valid && i <= inputs.Length - 2 do
+        decreases (inputs.Length - i)
+        let word = inputs.[i]
+        let mutable bits = inputs.[i + 1]
+        valid <- bits <> 0 && word >= 0 && word <= (graph.FirstOperand.Length >>> 6)
+        let mutable left = phgWordPopulation bits
+        while valid && bits <> 0 && left > 0 do
+            decreases left
+            let bit = Bits.ctz bits
+            let n = (word <<< 6) + bit
+            bits <- bits &&& (~~~(1 <<< bit))
+            left <- left - 1
+            if n = site then found <- true
+            if n < 0 || n >= ast.Kind.Length || n >= proof.Store.Length || n >= graph.FirstOperand.Length then valid <- false
+            else
+                let data = proof.Store.[n].ProofWords
+                let mutable at = 0
+                valid <- data.Length >= 20 && data.[0] = n && proof.Store.[n].Batch = revision &&
+                         data.[at + 1] = int ast.Kind.[n] && data.[at + 2] = ast.F1.[n].Idx &&
+                         data.[at + 3] = ast.F2.[n].Idx && data.[at + 4] = ast.F3.[n].Idx &&
+                         data.[at + 5] = ast.F4.[n].Idx && data.[at + 6] = ast.F5.[n] && data.[at + 7] = ast.Ty.[n].Idx &&
+                         data.[at + 8] = ast.Definition.[n].Idx && data.[at + 9] = ast.Control.[n] &&
+                         data.[at + 10] = ast.Owner.[n] && data.[at + 11] = ast.Target.[n] &&
+                         data.[at + 12] = ast.StorageEffects.[n] && data.[at + 13] = ast.ValueArgs.[n] &&
+                         data.[at + 14] = phgProofAtom ast cts n && data.[at + 15] = ast.Aux.[n] &&
+                         data.[at + 16] = ast.ResolvedWrites.[n] && data.[at + 17] = ast.FirstWrite.[n] &&
+                         data.[at + 18] = ast.NextWrite.[n] && data.[at + 19] = (if ast.Pure.[n] then 1 else 0)
+                at <- at + 20
+                let mutable edge = if n >= 0 && n < graph.FirstOperand.Length then graph.FirstOperand.[n] else -1
+                while valid && edge > 0 && edge <= links.Length - 3 && at > 0 && at <= data.Length - 2 do
+                    decreases (data.Length - at)
+                    let slot = links.[edge + 2]
+                    valid <- links.[edge + 1] = data.[at] && slot = data.[at + 1] &&
+                             (slot = -1 || (slot >= 0 && slot < ex.Length && ex.[slot] = data.[at]))
+                    edge <- links.[edge]
+                    at <- at + 2
+                valid <- valid && edge = 0 && at = data.Length
+        valid <- valid && bits = 0
+        i <- i + 2
+    valid && found && i = inputs.Length
+
+/// Check both live inequalities before interpreting the sequence rule.
+/// A missing lower operand denotes zero. A missing upper operand denotes
+/// the receiver's last element, including the empty receiver.
+/// @spec-rule: rule.saturation.identity@0239, rule.slice.required@0067, rule.index.required@0062
+let certSourceMode (ast: AstSoA) (ex: int array) (row: int) (site: int) (f: int array) (proof: CertBoundProof) : int =
+    if f.Length <> 15 || site <= 0 || site > ast.Kind.Length || f.[1] <> ast.Owner.[site - 1] + 1 then -1
+    else
+        let n = site - 1
+        let slice = phgSliceSite ast n
+        let parts = certBoundParts ast ex n
+        let first = parts.Lower
+        let last = parts.Upper
+        let receiver = parts.Receiver
+        if receiver < 0 || receiver >= ast.Kind.Length || receiver + 1 <> f.[11] ||
+           first < (if slice then -1 else 0) || first >= ast.Kind.Length || first + 1 <> f.[10] ||
+           last < -1 || last >= ast.Kind.Length || last + 1 <> f.[13] then -1
+        else
+            let lo = if first < 0 then 0 else certClosedInt ast first
+            let hi = if first = last then lo else certClosedInt ast last
+            let observed =
+                if not slice && lo = PHG_NO_COMPONENT && first >= 0 && ast.Kind.[first] = NodeKind.Param &&
+                   ast.Ty.[first].Idx = int PrimType.Int && f.[6] = 0 && f.[5] = 0 then
+                    certObservedRange ast row site f.[2] first
+                else -1
+            let absolute = f.[6] = 0 && f.[7] = 0
+            let empty = slice && last >= 0 && absolute && f.[8] < f.[5]
+            let local =
+                not empty && proof.Row = row && proof.Site = site && proof.Revision = f.[2] && proof.Generation = f.[3] &&
+                proof.First = first && proof.Last = last && proof.Receiver = receiver && proof.Extent = f.[4] &&
+                proof.Minimum >= f.[5] && proof.Base = f.[6] && proof.Offset = f.[7] && proof.Maximum <= f.[8] &&
+                proof.LengthFloor >= f.[9] && certBoundInputsCurrent ast ex n f.[2] proof
+            let below =
+                if first < 0 then f.[5] = 0 && f.[12] = 0
+                elif lo <> PHG_NO_COMPONENT then f.[12] = 0 && lo >= f.[5]
+                elif first = last && f.[6] = f.[4] && f.[7] < 0 && f.[7] >= -9223372036854775807 && f.[12] = 0 then
+                    let minimum = phgExactPlus f.[5] (0 - f.[7])
+                    minimum >= 0 && (local || certDomainLength ast ex receiver >= minimum)
+                elif f.[12] <> 0 then certSliceChild ast n first true f.[5] (-1) = f.[12]
+                else observed >= 0 || local
+            let above =
+                if last < 0 then f.[14] = 0 && f.[6] = f.[4] && f.[7] = -1 && f.[8] = 0 && f.[9] = 0
+                elif hi <> PHG_NO_COMPONENT then f.[14] = 0 && (if absolute then hi <= f.[8] else local)
+                elif absolute then
+                    if f.[14] <> 0 then certSliceChild ast n last false f.[8] (-1) = f.[14]
+                    else (observed >= 0 && observed <= f.[8]) || local
+                elif local && f.[14] = 0 then true
+                elif f.[6] = f.[4] then
+                    let cts = ast.Checks.[0].Contracts
+                    let term = phgLengthTerm ast cts last
+                    let other = phgLengthReceiver ast cts term
+                    f.[14] = 0 && other >= 0 && term.Adjustment = f.[7] && f.[7] < 0 &&
+                    phgSameArrayPath ast cts (certQuantifierOwner ast n) receiver (-1) other
+                else
+                    let limit = phgExactPlus f.[8] f.[7]
+                    limit <> PHG_NO_COMPONENT && limit < 0 && f.[14] <> 0 &&
+                    certSliceChild ast n last false limit receiver = f.[14]
+            if (proof.Inputs.Length > 0 && not local) || not below || not above then -1
+            elif empty then CSEQ_EMPTY_SLICE
+            elif f.[5] < 0 || (absolute && f.[8] >= f.[9]) then -1
+            elif slice then CSEQ_INCLUSIVE
+            else CSEQ_INDEX
+
+/// Resolve the declaration key at the binding site. A use token or a
+/// spelling hash cannot stand in for the declaration.
+/// @spec-rule: rule.saturation.identity@0239, rule.scope.fixed-where-written@0046
+let certFormalKey (tok: TokenSoA) (ti: int) : int =
+    ensure fun r -> r >= 0
+    if ti < 0 || ti >= tok.Binder.Length || ti >= tok.Start.Length then 0
+    else
+        let key = tok.Binder.[ti]
+        if key > 0 && key - 1 = tok.Start.[ti].Pos then key else 0
+
 /// @spec-rule: rule.saturation.dependencies@0239, rule.mutable-storage.reads-same-value@0040
-let certApplicationStorage (ast: AstSoA) (f: int array) : bool =
-    let mutable valid = f.Length >= 7 && (f.Length - 7) % 3 = 0 &&
-                        f.[5] > 0 && f.[5] <= ast.Kind.Length && f.[6] = certIndexStorage ast (f.[5] - 1)
-    let mutable j = 7
-    while valid && j <= f.Length - 3 do
-        decreases (f.Length - j)
-        let id = f.[j + 1]
-        valid <- if id < 0 then f.[3] > 0 && id = -f.[3] && f.[4] = int ContractKind.Ensure && f.[j + 2] <> 0
-                 else id > 0 && id <= ast.Kind.Length && f.[j + 2] = certIndexStorage ast (id - 1)
-        j <- j + 3
+let certArgumentAt (ast: AstSoA) (f: int array) (at: int) (key: int) (actual: int) : bool =
+    at >= 7 && at <= f.Length - 3 && key > 0 && f.[at] = key &&
+    actual >= 0 && actual < ast.Kind.Length && f.[at + 1] = actual + 1 &&
+    f.[at + 2] = certIndexStorage ast actual
+
+/// The operand graph prepends each role in source order. Evaluated
+/// snapshots, when present, precede the original syntax in this chain.
+/// @spec-rule: rule.read.evaluated-where-passed@0063, rule.saturation.dependencies@0239
+let certCallArguments (ast: AstSoA) (ex: int array) (site: int) : bool =
+    require (site >= 0 && site < ast.Kind.Length)
+    let g = ast.Checks.[0].Contracts.Operands
+    let start = phgValueArgs ast site
+    let count = ast.F3.[site].Idx
+    let links = g.OperandRoles.[0]
+    let mutable limit = phgInputLength links
+    let mutable edge = if site < g.FirstOperand.Length then g.FirstOperand.[site] else -1
+    let mutable valid = edge >= 0 && count >= 0 && (count = 0 ||
+                        (start >= 0 && start <= ex.Length - count && start <= g.ArgumentNodes.Length - count))
+    let mutable i = count
+    while valid && i > 0 do
+        decreases i
+        let slot = start + i - 1
+        valid <- edge > 0 && edge <= limit - 3 && links.ProofWords.[edge + 2] = slot &&
+                 links.ProofWords.[edge + 1] = ex.[slot] && g.ArgumentNodes.[slot] = ex.[slot] &&
+                 ex.[slot] >= 0 && ex.[slot] < ast.Kind.Length
+        if valid then
+            limit <- edge
+            edge <- links.ProofWords.[edge]
+        i <- i - 1
     valid
+
+/// @spec-rule: rule.require.obligation@0038, rule.saturation.identity@0239
+let certRefinedArguments (ast: AstSoA) (ex: int array) (site: int) (pred: int) (f: int array) : bool =
+    require (site >= 0 && site < ast.Kind.Length)
+    let cts = ast.Checks.[0].Contracts
+    let callee = ast.F1.[site].Idx
+    let param = if callee >= 0 && callee < ast.Kind.Length && ast.Kind.[callee] = NodeKind.Var then ast.Definition.[callee].Idx - 1 else -1
+    let ty = if param >= 0 && param < ast.Kind.Length && ast.Kind.[param] = NodeKind.Param then ast.F2.[param].Idx else -1
+    let refId = if ty >= 0 && ty < ast.Kind.Length && ast.Kind.[ty] = NodeKind.TyRfn then ast.Ty.[ty].Idx - 1 else -1
+    if refId < 0 || cts.ProofSym.Length = 0 || not (certCallArguments ast ex site) then false
+    else
+        let refs = cts.ProofSym.[0].Ext.Rfn
+        if refId >= refs.ReqPredN.Length || refs.ReqPredN.[refId] <> pred || refs.RfnNode.[refId] <> ty ||
+           ast.F3.[ty].Idx <> pred || refs.PNameTok0.[refId] <> ast.F2.[ty].Idx || refs.PNameTok1.[refId] <> ast.Aux.[ty] then false
+        else
+            let count = ast.F3.[site].Idx
+            let start = phgValueArgs ast site
+            let p = refs.PNameTok0.[refId]
+            let q = refs.PNameTok1.[refId]
+            let second = if p >= 0 then 10 else 7
+            (p < 0 || (count >= 1 && certArgumentAt ast f 7 (certFormalKey cts.ProofTokens p) ex.[start])) &&
+            (q < 0 || (count >= 2 && certArgumentAt ast f second (certFormalKey cts.ProofTokens q) ex.[start + 1])) &&
+            f.Length = second + (if q >= 0 then 3 else 0)
+
+/// @spec-rule: rule.invariant.type.obligation-construct@0159, rule.saturation.dependencies@0239
+let certConstructionArguments (ast: AstSoA) (ex: int array) (row: int) (site: int) (pred: int) (f: int array) : bool =
+    require (site >= 0 && site < ast.Kind.Length && pred >= 0 && pred < ast.Kind.Length)
+    let cts = ast.Checks.[0].Contracts
+    let clause = ast.Control.[pred]
+    if row < 0 || row >= cts.Rows.Owner.Length || clause < 0 || clause >= ast.Kind.Length ||
+       phgConstructionBlock ast cts row site < 0 then false
+    else
+        let pat = ast.F3.[clause].Idx
+        let zero = phgZeroSite ast site
+        if pat < 0 || pat >= ast.Kind.Length then false
+        elif ast.Kind.[pat] = NodeKind.PatVar then
+            let key = certFormalKey cts.ProofTokens ast.F1.[pat].Idx
+            let term = if zero || ast.Kind.[site] = NodeKind.Record then clause else site
+            f.Length = 10 && certArgumentAt ast f 7 key term
+        elif ast.Kind.[pat] = NodeKind.PatWild then f.Length = 7
+        elif ast.Kind.[pat] <> NodeKind.PatCtor then false
+        else
+            let first = ast.F2.[pat].Idx
+            let size = ast.F3.[pat].Idx
+            let start = phgValueArgs ast site
+            let argc = ast.F3.[site].Idx
+            let tuple = if argc = 1 && start >= 0 && start < ex.Length then ex.[start] else -1
+            let actual =
+                if argc = size then start
+                elif tuple >= 0 && tuple < site && ast.Kind.[tuple] = NodeKind.Tuple && ast.F2.[tuple].Idx = size then ast.F1.[tuple].Idx
+                else -1
+            let mutable ok = size >= 0 && (size = 0 || (first >= 0 && first <= ex.Length - size &&
+                             (zero || (actual >= 0 && actual <= ex.Length - size && certCallArguments ast ex site))))
+            let mutable at = 7
+            let mutable i = 0
+            while ok && i < size do
+                decreases (size - i)
+                let item = ex.[first + i]
+                if item < 0 || item >= ast.Kind.Length then ok <- false
+                elif ast.Kind.[item] = NodeKind.PatVar then
+                    let key = certFormalKey cts.ProofTokens ast.F1.[item].Idx
+                    ok <- certArgumentAt ast f at key (if zero then clause else ex.[actual + i])
+                    at <- at + 3
+                elif ast.Kind.[item] <> NodeKind.PatWild then ok <- false
+                i <- i + 1
+            ok && at = f.Length
+
+/// Rebuild the substitution from the current judgment, declaration and
+/// ordered value operands before comparing the serialized instance digest.
+/// @spec-rule: rule.saturation.dependencies@0239, rule.mutable-storage.reads-same-value@0040, rule.ensure.obligation@0038
+let certApplicationStorage (ast: AstSoA) (ex: int array) (row: int) (f: int array) : bool =
+    let cts = ast.Checks.[0].Contracts
+    let rows = cts.Rows
+    if row < 0 || row >= rows.Owner.Length || f.Length < 7 || (f.Length - 7) % 3 <> 0 ||
+       rows.Packed.[row].Discharge <> int ContractDischarge.Proved ||
+       f.[1] <> rows.Owner.[row].Idx || f.[2] <> cts.Revision || f.[3] <> rows.Clause.[row].Idx ||
+       f.[4] <> rows.Packed.[row].Kind || f.[5] <> rows.Pred.[row].Idx ||
+       f.[3] <= 0 || f.[3] > ast.Kind.Length || f.[5] <= 0 || f.[5] > ast.Kind.Length ||
+       f.[6] <> certIndexStorage ast (f.[5] - 1) then false
+    else
+        let site = f.[3] - 1
+        let pred = f.[5] - 1
+        let kind = f.[4]
+        let count = (f.Length - 7) / 3
+        if kind = int ContractKind.Ensure then
+            let exit = phgJudgmentSite ast rows row
+            let ti = ast.F3.[site].Idx
+            if ast.Kind.[site] <> NodeKind.Ensure || exit < 0 || exit >= ast.Kind.Length then false
+            elif ti < 0 then count = 0
+            else
+                let key = certFormalKey cts.ProofTokens ti
+                f.Length = 10 && count = 1 && key > 0 && f.[7] = key &&
+                (if f.[8] = -f.[3] then f.[9] <> 0 && f.[9] = certResultStorage ast f.[3] (exit + 1)
+                 else certArgumentAt ast f 7 key exit)
+        elif kind = int ContractKind.TypeInvariant then certConstructionArguments ast ex row site pred f
+        elif kind = int ContractKind.Require && ast.Kind.[site] = NodeKind.Call && ast.F4.[site].Idx = int CallKind.FnIndirect then
+            rows.Aux.[row].Idx = -1 && certRefinedArguments ast ex site pred f
+        elif kind = int ContractKind.Require then
+            let binding = phgCallPremise ast cts row
+            if binding.Clause < 0 then binding.Count = 0 && count = 0
+            else
+                let first = phgValueArgs ast site
+                let mutable valid = binding.Count = count && certCallArguments ast ex site &&
+                                    (count = 0 || (binding.Start >= 0 && binding.Start <= ex.Length - count))
+                let mutable i = 0
+                while valid && i < count do
+                    decreases (count - i)
+                    let formal = ex.[binding.Start + i]
+                    valid <- formal = cts.Operands.ArgumentNodes.[binding.Start + i] &&
+                             formal >= 0 && formal < ast.Kind.Length && ast.Kind.[formal] = NodeKind.Param &&
+                             certArgumentAt ast f (7 + 3 * i) (certFormalKey cts.ProofTokens ast.F1.[formal].Idx) ex.[first + i]
+                    i <- i + 1
+                valid
+        else (kind = int ContractKind.Prove || kind = int ContractKind.Invariant) && count = 0
 
 let certSourceMatches (cb: CertBufSoA) (idx: int) (sp: int array) (off: int) : bool =
     let f = cb.SourceFacts.[idx]
@@ -5264,7 +5780,7 @@ let certSourceMatches (cb: CertBufSoA) (idx: int) (sp: int array) (off: int) : b
         valid <- f.Length >= 7 && (f.Length - 7) % 3 = 0 && a >= 0 && a <= cb.I32Pool.Length - 6 &&
                  b >= 0 && b <= data.Length - 4 && f.[2] = data.[b + 2] && f.[3] = cb.CertSite.[idx].Idx &&
                  f.[4] = cb.I32Pool.[a + 4].Idx && f.[5] = cb.I32Pool.[a + 5].Idx
-        valid <- valid && (match cb.SourceAst with | Some ast -> certApplicationStorage ast f | None -> false)
+        valid <- valid && (match cb.SourceAst with | Some ast -> certApplicationStorage ast cb.SourceArgs cb.CertNeedId.[idx].Idx f | None -> false)
         let mutable leaf = certMix64 CDAG_STEP_INSTANCE f.Length
         i <- 0
         while valid && i < f.Length do
@@ -5305,11 +5821,16 @@ let certSourceMatches (cb: CertBufSoA) (idx: int) (sp: int array) (off: int) : b
         let mode =
             match cb.SourceAst with
             | None -> -1
-            | Some ast -> certSourceMode ast cb.SourceArgs cb.CertSite.[idx].Idx f
+            | Some ast ->
+                if f.Length <> 15 || off < 0 || off > sp.Length - CSEQ_INDEX_FACTS ||
+                   sp.[off + 4] <> certIndexStorage ast (f.[11] - 1) ||
+                   sp.[off + 5] <> certIndexStorage ast (f.[10] - 1) ||
+                   sp.[off + 6] <> certIndexStorage ast (f.[13] - 1) then -1
+                else certSourceMode ast cb.SourceArgs cb.CertNeedId.[idx].Idx cb.CertSite.[idx].Idx f cb.BoundProofs.[idx]
         f.Length = 15 && mode >= 0 && b >= 0 && b <= data.Length - CSEQ_BOUND_WORDS && off >= 0 && off <= sp.Length - CSEQ_INDEX_FACTS &&
         f.[2] = data.[b] && f.[3] = sp.[off + 3] && f.[4] = data.[b + 1] && f.[5] = data.[b + 4] &&
         f.[6] = data.[b + 5] && f.[7] = data.[b + 7] && f.[8] = data.[b + 6] && f.[9] = data.[b + 8] &&
-        mode = data.[b + 9] && f.[11] = data.[b + 10]
+        mode = data.[b + 9] && f.[11] = data.[b + 10] && f.[10] = data.[b + 2] && f.[13] = data.[b + 3]
 
 /// A structural rank is bounded by construction. Reconstruct a strict
 /// step from the selected arm, the actual operand and the entry binder.
@@ -6423,6 +6944,7 @@ let phgCertWireDecodeAndVerify (src: int array) (off: int) (endLim: int)
                                oB < 0 || lB < 0 || oB + lB > bCnt then
                                 ok <- false
                             else
+                                cb0.BoundProofs.[i] <- certNoBoundProof
                                 cb0.CertFamily.[i] <- byteTag fam
                                 cb0.CertFlags.[i] <- flags16 flg
                                 cb0.CertSite.[i] <- nodeIndex site
@@ -6559,6 +7081,7 @@ let certBufImportSliceRebased (dstCbBox: CertBufSoA array) (srcCb: CertBufSoA) (
                     d1.CertByteOff.[dstI] <- nodeIndex dBOff
                     d1.CertByteLen.[dstI] <- nodeIndex lB
                     d1.SourceFacts.[dstI] <- srcCb.SourceFacts.[k]
+                    d1.BoundProofs.[dstI] <- srcCb.BoundProofs.[k]
                     d1.CertVerdict.[dstI] <- srcCb.CertVerdict.[k]
                     d1.Hdr.[CH_CERT_CNT] <- dstI + 1
                     if fam >= 0 && fam <= 63 then
@@ -6625,6 +7148,7 @@ let certBufCloneInPlace (dstCbBox: CertBufSoA array) (srcIdx: int) : int =
             d1.CertByteOff.[curCnt] <- nodeIndex dBOff
             d1.CertByteLen.[curCnt] <- nodeIndex (if lB > 0 then lB else 0)
             d1.SourceFacts.[curCnt] <- d1.SourceFacts.[srcIdx]
+            d1.BoundProofs.[curCnt] <- d1.BoundProofs.[srcIdx]
             d1.CertVerdict.[curCnt] <- d1.CertVerdict.[srcIdx]
             d1.Hdr.[CH_CERT_CNT] <- curCnt + 1
             if fam >= 0 && fam <= 63 then
