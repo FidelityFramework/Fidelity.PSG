@@ -4666,8 +4666,9 @@ let certQuantifiedPremise (ast: AstSoA) (site: int) (q: int) (owner: int) : bool
             let mutable reached = false
             let mutable upper = 0
             let mutable stored = false
-            while valid && not reached && i < ast.F2.[block].Idx do
-                decreases (ast.F2.[block].Idx - i)
+            let stmtCnt = ast.F2.[block].Idx
+            while valid && not reached && i < stmtCnt do
+                decreases (stmtCnt - i)
                 let line = phgStatementAt ast cts block i
                 if line < 0 || line >= ast.Kind.Length then valid <- false
                 elif line = site then reached <- true
