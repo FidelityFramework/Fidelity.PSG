@@ -2880,6 +2880,10 @@ let toObligationKind (raw: int) : ObligationKind =
 let toObligationStatus (raw: int) : ObligationStatus =
     if raw >= 0 && raw <= 3 then enum<ObligationStatus>(raw) else ObligationStatus.Pending
 
+/// @spec-rule: rule.rpc.dependent-reply-contracts@0228
+// `ast.F3` of a generated `Prove` node. The parser always writes `-1` there, so source text cannot forge a mark.
+let literal RC_MARK_BASE = -8400
+
 // ProofUnsettled auxiliary values outside the range of ContractKind.
 let literal PROOF_INDEX_UNSETTLED = 13
 let literal PROOF_CAPACITY_UNSETTLED = 14

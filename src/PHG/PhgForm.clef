@@ -1554,7 +1554,7 @@ let formAppendKid (f: FormSoA) (nodeRow: int) (atVal: int) : int =
     require (f.Counts.Length = FC_COUNTS_LEN)
     ensure fun r -> r >= -1 && r < f.Kid.Node.Length
     let k = f.Counts.[FC_KID]
-    if f.Counts.[FC_FROZEN] <> 0 || k < 0 || not (formEnsureKidCap f (k + 1)) || k >= f.Kid.Node.Length then
+    if f.Counts.[FC_FROZEN] <> 0 || k < 0 || k >= 9223372036854775807 || not (formEnsureKidCap f (k + 1)) || k >= f.Kid.Node.Length then
         f.Counts.[FC_OVERFLOW] <- 1
         -1
     else
@@ -1570,7 +1570,7 @@ let formAppendNode (f: FormSoA) (con: int) (flags: int) (tyRow: int) (num: int) 
     require (f.Counts.Length = FC_COUNTS_LEN && con > 0 && kidCnt >= 0 && firstKid >= 0)
     ensure fun r -> r = -1 || (r >= 1 && r < f.Core.Con.Length)
     let row = f.Counts.[FC_FORM]
-    if f.Counts.[FC_FROZEN] <> 0 || row < 1 || not (formEnsureCoreCap f (row + 1)) || row >= f.Core.Con.Length then
+    if f.Counts.[FC_FROZEN] <> 0 || row < 1 || row >= 9223372036854775807 || not (formEnsureCoreCap f (row + 1)) || row >= f.Core.Con.Length then
         f.Counts.[FC_OVERFLOW] <- 1
         -1
     else
@@ -1598,7 +1598,7 @@ let formAppendNode (f: FormSoA) (con: int) (flags: int) (tyRow: int) (num: int) 
             cr.Count.[row] <- nodeIndex kidCnt
             cr.From.[row] <- nodeIndex fromAst
             f.Counts.[FC_FORM] <- row + 1
-            if fromAst >= 0 then
+            if fromAst >= 0 && fromAst < 9223372036854775807 then
                 let _ = formEnsureFormOfAstCap f (fromAst + 1)
                 let foa = f.FormOfAst
                 if fromAst < foa.Length then
@@ -1609,7 +1609,7 @@ let formAppendSyntheticAnchor (f: FormSoA) (formRow: int) (srcOff: int) (srcLen:
     require (f.Counts.Length = FC_COUNTS_LEN && formRow >= 1 && srcOff >= 0 && srcLen >= 0)
     ensure fun r -> r >= -1 && r < f.Place.Kind.Length
     let p = f.Counts.[FC_PLACE]
-    if f.Counts.[FC_FROZEN] <> 0 || p < 0 || not (formEnsurePlaceCap f (p + 1)) || p >= f.Place.Kind.Length then
+    if f.Counts.[FC_FROZEN] <> 0 || p < 0 || p >= 9223372036854775807 || not (formEnsurePlaceCap f (p + 1)) || p >= f.Place.Kind.Length then
         f.Counts.[FC_OVERFLOW] <- 1
         -1
     else
@@ -1627,7 +1627,7 @@ let formAppendPlace (f: FormSoA) (kind: int) (formRow: int) (target: int) (aux: 
     require (f.Counts.Length = FC_COUNTS_LEN && kind > 0 && formRow >= 1 && tyCnt >= 0)
     ensure fun r -> r >= -1 && r < f.Place.Kind.Length
     let p = f.Counts.[FC_PLACE]
-    if f.Counts.[FC_FROZEN] <> 0 || p < 0 || not (formEnsurePlaceCap f (p + 1)) || p >= f.Place.Kind.Length then
+    if f.Counts.[FC_FROZEN] <> 0 || p < 0 || p >= 9223372036854775807 || not (formEnsurePlaceCap f (p + 1)) || p >= f.Place.Kind.Length then
         f.Counts.[FC_OVERFLOW] <- 1
         -1
     else
@@ -1645,7 +1645,7 @@ let formAppendPlaceType (f: FormSoA) (tyRow: int) : int =
     require (f.Counts.Length = FC_COUNTS_LEN)
     ensure fun r -> r >= -1 && r < f.PlaceTypes.Length
     let i = f.Counts.[FC_PLACE_TY]
-    if f.Counts.[FC_FROZEN] <> 0 || i < 0 || not (formEnsurePlaceTypesCap f (i + 1)) || i >= f.PlaceTypes.Length then
+    if f.Counts.[FC_FROZEN] <> 0 || i < 0 || i >= 9223372036854775807 || not (formEnsurePlaceTypesCap f (i + 1)) || i >= f.PlaceTypes.Length then
         f.Counts.[FC_OVERFLOW] <- 1
         -1
     else
@@ -1681,7 +1681,7 @@ let formInternType (f: FormSoA) (kind: int) (dataId: int) (args: int array) (arg
         let t = f.Counts.[FC_TYPE]
         let aStart = f.Counts.[FC_TY_ARG]
         let needArgs = if argCnt > 0 && aStart >= 0 && aStart <= 4611686018427387903 && argCnt <= 4611686018427387903 then aStart + argCnt else 1
-        if f.Counts.[FC_FROZEN] <> 0 || t < 0 || aStart < 0 || aStart > 4611686018427387903 || argCnt > 4611686018427387903 ||
+        if f.Counts.[FC_FROZEN] <> 0 || t < 0 || t >= 9223372036854775807 || aStart < 0 || aStart > 4611686018427387903 || argCnt > 4611686018427387903 || needArgs < 1 ||
            not (formEnsureTypeCap f (t + 1)) ||
            (argCnt > 0 && not (formEnsureTyArgsCap f needArgs)) ||
            t >= f.TypeTbl.Kind.Length || aStart + argCnt > f.TyArgs.Length then
@@ -1730,7 +1730,7 @@ let formInternConst (f: FormSoA) (kind: int) (v0: int) (v1: int) (tyRow: int) : 
     if found >= 0 && found < f.ConstTbl.Kind.Length then found + 1
     else
         let c = f.Counts.[FC_CONST]
-        if f.Counts.[FC_FROZEN] <> 0 || c < 0 || not (formEnsureConstCap f (c + 1)) || c >= f.ConstTbl.Kind.Length then
+        if f.Counts.[FC_FROZEN] <> 0 || c < 0 || c >= 9223372036854775807 || not (formEnsureConstCap f (c + 1)) || c >= f.ConstTbl.Kind.Length then
             f.Counts.[FC_OVERFLOW] <- 1
             0
         else
@@ -1815,9 +1815,10 @@ let formInternRealBig (f: FormSoA) (sign: int) (digits: ByteTag array) (dOff: in
         else
             let c = f.Counts.[FC_CONST]
             let pOff = f.Counts.[FC_REAL_DEC_BYTE]
-            if f.Counts.[FC_FROZEN] <> 0 || c < 0 || pOff < 0 ||
-               not (formEnsureConstCap f (c + 1)) || not (formEnsureRealDecCap f (pOff + cLen)) ||
-               c >= f.ConstTbl.Kind.Length || pOff + cLen > f.RealDecDigits.Length then
+            let poolEnd = if pOff >= 0 && cLen >= 1 && pOff <= 9223372036854775807 - cLen then pOff + cLen else 0
+            if f.Counts.[FC_FROZEN] <> 0 || c < 0 || c >= 9223372036854775807 || pOff < 0 || cLen < 1 || poolEnd < 1 ||
+               not (formEnsureConstCap f (c + 1)) || not (formEnsureRealDecCap f poolEnd) ||
+               c >= f.ConstTbl.Kind.Length || poolEnd > f.RealDecDigits.Length then
                 f.Counts.[FC_OVERFLOW] <- 1
                 0
             else
@@ -1830,7 +1831,7 @@ let formInternRealBig (f: FormSoA) (sign: int) (digits: ByteTag array) (dOff: in
                     if sIdx >= 0 && sIdx < digits.Length then
                         pool.[pOff + k] <- digits.[sIdx]
                     k <- k + 1
-                f.Counts.[FC_REAL_DEC_BYTE] <- pOff + cLen
+                f.Counts.[FC_REAL_DEC_BYTE] <- poolEnd
                 let co = f.ConstTbl
                 co.Kind.[c] <- byteTag FCONST_REAL
                 co.Val0.[c] <- formPackRealBigTag sign
@@ -1861,7 +1862,7 @@ let formInternCtor (f: FormSoA) (kind: int) (typeId: int) (caseIdx: int) : int =
     if found >= 0 && found < f.CtorTbl.Kind.Length then found + 1
     else
         let c = f.Counts.[FC_CTOR]
-        if f.Counts.[FC_FROZEN] <> 0 || c < 0 || not (formEnsureCtorCap f (c + 1)) || c >= f.CtorTbl.Kind.Length then
+        if f.Counts.[FC_FROZEN] <> 0 || c < 0 || c >= 9223372036854775807 || not (formEnsureCtorCap f (c + 1)) || c >= f.CtorTbl.Kind.Length then
             f.Counts.[FC_OVERFLOW] <- 1
             0
         else
@@ -2010,7 +2011,7 @@ let formInternTypeFast (f: FormSoA) (ih: FormInternHash) (kind: int) (dataId: in
             let t = f.Counts.[FC_TYPE]
             let aStart = f.Counts.[FC_TY_ARG]
             let needArgs = if argCnt > 0 && aStart >= 0 && aStart <= 4611686018427387903 && argCnt <= 4611686018427387903 then aStart + argCnt else 1
-            if f.Counts.[FC_FROZEN] <> 0 || t < 0 || aStart < 0 || aStart > 4611686018427387903 || argCnt > 4611686018427387903 ||
+            if f.Counts.[FC_FROZEN] <> 0 || t < 0 || t >= 9223372036854775807 || aStart < 0 || aStart > 4611686018427387903 || argCnt > 4611686018427387903 || needArgs < 1 ||
                not (formEnsureTypeCap f (t + 1)) ||
                (argCnt > 0 && not (formEnsureTyArgsCap f needArgs)) ||
                t >= f.TypeTbl.Kind.Length || aStart + argCnt > f.TyArgs.Length then
@@ -2143,7 +2144,7 @@ let formInternConstFast (f: FormSoA) (ih: FormInternHash) (kind: int) (v0: int) 
         elif emptyPos < 0 then formInternConst f kind v0 v1 tyRow
         else
             let c = f.Counts.[FC_CONST]
-            if f.Counts.[FC_FROZEN] <> 0 || c < 0 || not (formEnsureConstCap f (c + 1)) || c >= f.ConstTbl.Kind.Length then
+            if f.Counts.[FC_FROZEN] <> 0 || c < 0 || c >= 9223372036854775807 || not (formEnsureConstCap f (c + 1)) || c >= f.ConstTbl.Kind.Length then
                 f.Counts.[FC_OVERFLOW] <- 1
                 0
             else
@@ -2226,9 +2227,10 @@ let formInternRealBigFast (f: FormSoA) (ih: FormInternHash) (sign: int) (digits:
                 else
                     let c = f.Counts.[FC_CONST]
                     let pOff = f.Counts.[FC_REAL_DEC_BYTE]
-                    if f.Counts.[FC_FROZEN] <> 0 || c < 0 || pOff < 0 ||
-                       not (formEnsureConstCap f (c + 1)) || not (formEnsureRealDecCap f (pOff + cLen)) ||
-                       c >= f.ConstTbl.Kind.Length || pOff + cLen > f.RealDecDigits.Length ||
+                    let poolEnd = if pOff >= 0 && cLen >= 1 && pOff <= 9223372036854775807 - cLen then pOff + cLen else 0
+                    if f.Counts.[FC_FROZEN] <> 0 || c < 0 || c >= 9223372036854775807 || pOff < 0 || cLen < 1 || poolEnd < 1 ||
+                       not (formEnsureConstCap f (c + 1)) || not (formEnsureRealDecCap f poolEnd) ||
+                       c >= f.ConstTbl.Kind.Length || poolEnd > f.RealDecDigits.Length ||
                        cOff0 < 0 || cOff0 + cLen > digits.Length then
                         f.Counts.[FC_OVERFLOW] <- 1
                         0
@@ -2240,7 +2242,7 @@ let formInternRealBigFast (f: FormSoA) (ih: FormInternHash) (sign: int) (digits:
                             decreases (cLen - k)
                             pool.[pOff + k] <- digits.[cOff0 + k]
                             k <- k + 1
-                        f.Counts.[FC_REAL_DEC_BYTE] <- pOff + cLen
+                        f.Counts.[FC_REAL_DEC_BYTE] <- poolEnd
                         let co = f.ConstTbl
                         co.Kind.[c] <- byteTag FCONST_REAL
                         co.Val0.[c] <- formPackRealBigTag sign
@@ -2317,7 +2319,7 @@ let formInternCtorFast (f: FormSoA) (ih: FormInternHash) (kind: int) (typeId: in
         elif emptyPos < 0 then formInternCtor f kind typeId caseIdx
         else
             let c = f.Counts.[FC_CTOR]
-            if f.Counts.[FC_FROZEN] <> 0 || c < 0 || not (formEnsureCtorCap f (c + 1)) || c >= f.CtorTbl.Kind.Length then
+            if f.Counts.[FC_FROZEN] <> 0 || c < 0 || c >= 9223372036854775807 || not (formEnsureCtorCap f (c + 1)) || c >= f.CtorTbl.Kind.Length then
                 f.Counts.[FC_OVERFLOW] <- 1
                 0
             else
@@ -2344,7 +2346,7 @@ let formAppendLaterForm (f: FormSoA) (kind: int) (subKind: int) (aux0: int) (aux
     require (f.Counts.Length = FC_COUNTS_LEN && kind > 0)
     ensure fun r -> r >= 0 && r <= f.LaterForm.Kind.Length
     let c = f.Counts.[FC_LATER_FORM]
-    if f.Counts.[FC_FROZEN] <> 0 || c < 0 || not (formEnsureLaterFormCap f (c + 1)) || c >= f.LaterForm.Kind.Length then
+    if f.Counts.[FC_FROZEN] <> 0 || c < 0 || c >= 9223372036854775807 || not (formEnsureLaterFormCap f (c + 1)) || c >= f.LaterForm.Kind.Length then
         f.Counts.[FC_OVERFLOW] <- 1
         0
     else
@@ -2360,7 +2362,7 @@ let formAppendLaterPart (f: FormSoA) (kind: int) (isNothing: bool) (target: int)
     require (f.Counts.Length = FC_COUNTS_LEN)
     ensure fun r -> r >= -1 && r < f.LaterPart.Kind.Length
     let c = f.Counts.[FC_LATER_PART]
-    if f.Counts.[FC_FROZEN] <> 0 || c < 0 || not (formEnsureLaterPartCap f (c + 1)) || c >= f.LaterPart.Kind.Length then
+    if f.Counts.[FC_FROZEN] <> 0 || c < 0 || c >= 9223372036854775807 || not (formEnsureLaterPartCap f (c + 1)) || c >= f.LaterPart.Kind.Length then
         f.Counts.[FC_OVERFLOW] <- 1
         -1
     else
@@ -2377,7 +2379,7 @@ let formAppendWrittenConst (f: FormSoA) (formRow: int) (exprRoot: int) (isReal: 
     require (f.Counts.Length = FC_COUNTS_LEN && formRow >= 1 && exprRoot >= 1)
     ensure fun r -> r >= -1 && r < f.WConst.FormRow.Length
     let c = f.Counts.[FC_WRITTEN_CONST]
-    if f.Counts.[FC_FROZEN] <> 0 || c < 0 || not (formEnsureWConstCap f (c + 1)) || c >= f.WConst.FormRow.Length then
+    if f.Counts.[FC_FROZEN] <> 0 || c < 0 || c >= 9223372036854775807 || not (formEnsureWConstCap f (c + 1)) || c >= f.WConst.FormRow.Length then
         f.Counts.[FC_OVERFLOW] <- 1
         -1
     else
@@ -2392,7 +2394,7 @@ let formAppendWritten (f: FormSoA) (formRow: int) (argPos: int) (kind: int) (tyR
     require (f.Counts.Length = FC_COUNTS_LEN && formRow >= 1 && kind > 0)
     ensure fun r -> r >= -1 && r < f.Written.FormRow.Length
     let c = f.Counts.[FC_WRITTEN]
-    if f.Counts.[FC_FROZEN] <> 0 || c < 0 || not (formEnsureWrittenCap f (c + 1)) || c >= f.Written.FormRow.Length then
+    if f.Counts.[FC_FROZEN] <> 0 || c < 0 || c >= 9223372036854775807 || not (formEnsureWrittenCap f (c + 1)) || c >= f.Written.FormRow.Length then
         f.Counts.[FC_OVERFLOW] <- 1
         -1
     else
@@ -2408,7 +2410,7 @@ let formAppendChain (f: FormSoA) (formNode: int) (usedMark: int) (unitId: int) (
     require (f.Counts.Length = FC_COUNTS_LEN && formNode >= 1 && unitId >= 0)
     ensure fun r -> r >= -1 && r < f.Chain.Node.Length
     let c = f.Counts.[FC_CHAIN]
-    if f.Counts.[FC_FROZEN] <> 0 || c < 0 || not (formEnsureChainCap f (c + 1)) || c >= f.Chain.Node.Length then
+    if f.Counts.[FC_FROZEN] <> 0 || c < 0 || c >= 9223372036854775807 || not (formEnsureChainCap f (c + 1)) || c >= f.Chain.Node.Length then
         f.Counts.[FC_OVERFLOW] <- 1
         -1
     else
@@ -2422,6 +2424,21 @@ let formAppendChain (f: FormSoA) (formNode: int) (usedMark: int) (unitId: int) (
         f.Counts.[FC_CHAIN] <- c + 1
         c
 
+// Only FDECL_NAME_ALGEBRA uses ParamCnt as three unsigned fields.
+// Keep the sign bit of the serialized NodeIndex clear. Zero denotes
+// unavailable metadata and must never be interpreted as a signature.
+let literal FORM_METRIC_BITS = 10
+let literal FORM_METRIC_MASK = (1 <<< FORM_METRIC_BITS) - 1
+
+let formAlgebraSignature (p: int) (q: int) (r: int) : int =
+    ensure fun result -> result >= 0
+    if p < 0 || q < 0 || r < 0 || p > FORM_METRIC_MASK || q > FORM_METRIC_MASK || r > FORM_METRIC_MASK then 0
+    else p ||| (q <<< FORM_METRIC_BITS) ||| (r <<< (2 * FORM_METRIC_BITS))
+
+let formAlgebraP (packedSig: int) : int = packedSig &&& FORM_METRIC_MASK
+let formAlgebraQ (packedSig: int) : int = (packedSig >>> FORM_METRIC_BITS) &&& FORM_METRIC_MASK
+let formAlgebraR (packedSig: int) : int = packedSig >>> (2 * FORM_METRIC_BITS)
+
 let formAppendDecl (f: FormSoA) (shape: int) (nameOff: int) (nameLen: int) (fileId: int)
                    (noCopy: int) (inPlace: int) (qualified: int) (laid: int) (aligned: int)
                    (eqKind: int) (ordKind: int) (eqMem: int) (ordMem: int) (disposedBy: int)
@@ -2430,7 +2447,7 @@ let formAppendDecl (f: FormSoA) (shape: int) (nameOff: int) (nameLen: int) (file
     require (f.Counts.Length = FC_COUNTS_LEN && shape > 0 && partCnt >= 0 && memCnt >= 0 && invCnt >= 0 && paramCnt >= 0)
     ensure fun r -> r >= -1 && r < f.Decl.Shape.Length
     let d = f.Counts.[FC_DECL]
-    if f.Counts.[FC_FROZEN] <> 0 || d < 0 || not (formEnsureDeclCap f (d + 1)) || d >= f.Decl.Shape.Length then
+    if f.Counts.[FC_FROZEN] <> 0 || d < 0 || d >= 9223372036854775807 || not (formEnsureDeclCap f (d + 1)) || d >= f.Decl.Shape.Length then
         f.Counts.[FC_OVERFLOW] <- 1
         -1
     else
@@ -2467,7 +2484,7 @@ let formAppendDeclPart (f: FormSoA) (changesMark: int) (volatileMark: int) (tyRo
     require (f.Counts.Length = FC_COUNTS_LEN)
     ensure fun r -> r >= -1 && r < f.DeclPart.Changes.Length
     let p = f.Counts.[FC_DECL_PART]
-    if f.Counts.[FC_FROZEN] <> 0 || p < 0 || not (formEnsureDeclPartCap f (p + 1)) || p >= f.DeclPart.Changes.Length then
+    if f.Counts.[FC_FROZEN] <> 0 || p < 0 || p >= 9223372036854775807 || not (formEnsureDeclPartCap f (p + 1)) || p >= f.DeclPart.Changes.Length then
         f.Counts.[FC_OVERFLOW] <- 1
         -1
     else
@@ -2484,7 +2501,7 @@ let formAppendDeclMember (f: FormSoA) (staticMark: int) (memKind: int) (nameOff:
     require (f.Counts.Length = FC_COUNTS_LEN)
     ensure fun r -> r >= -1 && r < f.DeclMem.Static.Length
     let m = f.Counts.[FC_DECL_MEM]
-    if f.Counts.[FC_FROZEN] <> 0 || m < 0 || not (formEnsureDeclMemCap f (m + 1)) || m >= f.DeclMem.Static.Length then
+    if f.Counts.[FC_FROZEN] <> 0 || m < 0 || m >= 9223372036854775807 || not (formEnsureDeclMemCap f (m + 1)) || m >= f.DeclMem.Static.Length then
         f.Counts.[FC_OVERFLOW] <- 1
         -1
     else
@@ -2501,7 +2518,7 @@ let formAppendDef (f: FormSoA) (defNameRow: int) (paramStart: int) (paramCnt: in
     require (f.Counts.Length = FC_COUNTS_LEN && defNameRow >= 1 && paramCnt >= 0)
     ensure fun r -> r >= -1 && r < f.Def.NameRow.Length
     let d = f.Counts.[FC_DEF]
-    if f.Counts.[FC_FROZEN] <> 0 || d < 0 || not (formEnsureDefCap f (d + 1)) || d >= f.Def.NameRow.Length then
+    if f.Counts.[FC_FROZEN] <> 0 || d < 0 || d >= 9223372036854775807 || not (formEnsureDefCap f (d + 1)) || d >= f.Def.NameRow.Length then
         f.Counts.[FC_OVERFLOW] <- 1
         -1
     else
@@ -2520,7 +2537,7 @@ let formAppendDefParam (f: FormSoA) (sortKind: int) (paramNum: int) : int =
     require (f.Counts.Length = FC_COUNTS_LEN && sortKind > 0 && paramNum >= 0)
     ensure fun r -> r >= -1 && r < f.DefParam.Sort.Length
     let p = f.Counts.[FC_DEF_PARAM]
-    if f.Counts.[FC_FROZEN] <> 0 || p < 0 || not (formEnsureDefParamCap f (p + 1)) || p >= f.DefParam.Sort.Length then
+    if f.Counts.[FC_FROZEN] <> 0 || p < 0 || p >= 9223372036854775807 || not (formEnsureDefParamCap f (p + 1)) || p >= f.DefParam.Sort.Length then
         f.Counts.[FC_OVERFLOW] <- 1
         -1
     else
@@ -2536,7 +2553,7 @@ let formAppendOutside (f: FormSoA) (actNum: int) (valFile: int) (contractKind: i
     require (f.Counts.Length = FC_COUNTS_LEN && opCnt >= 0)
     ensure fun r -> r >= -1 && r < f.Outside.ActNum.Length
     let o = f.Counts.[FC_OUTSIDE]
-    if f.Counts.[FC_FROZEN] <> 0 || o < 0 || not (formEnsureOutsideCap f (o + 1)) || o >= f.Outside.ActNum.Length then
+    if f.Counts.[FC_FROZEN] <> 0 || o < 0 || o >= 9223372036854775807 || not (formEnsureOutsideCap f (o + 1)) || o >= f.Outside.ActNum.Length then
         f.Counts.[FC_OVERFLOW] <- 1
         -1
     else
@@ -2562,7 +2579,7 @@ let formAppendOutsideOp (f: FormSoA) (tyRow: int) (takesKind: int) (takesLo: int
     require (f.Counts.Length = FC_COUNTS_LEN)
     ensure fun r -> r >= -1 && r < f.OutOp.Ty.Length
     let i = f.Counts.[FC_OUT_OP]
-    if f.Counts.[FC_FROZEN] <> 0 || i < 0 || not (formEnsureOutOpCap f (i + 1)) || i >= f.OutOp.Ty.Length then
+    if f.Counts.[FC_FROZEN] <> 0 || i < 0 || i >= 9223372036854775807 || not (formEnsureOutOpCap f (i + 1)) || i >= f.OutOp.Ty.Length then
         f.Counts.[FC_OVERFLOW] <- 1
         -1
     else
@@ -2585,7 +2602,7 @@ let formAppendHostMeta (f: FormSoA) (kind: int) (formRow: int) (symId: int) (fla
     require (f.Counts.Length = FC_COUNTS_LEN && kind > 0)
     ensure fun r -> r >= -1 && r < f.Meta.Kind.Length
     let m = f.Counts.[FC_HOST_META]
-    if f.Counts.[FC_FROZEN] <> 0 || m < 0 || not (formEnsureMetaCap f (m + 1)) || m >= f.Meta.Kind.Length then
+    if f.Counts.[FC_FROZEN] <> 0 || m < 0 || m >= 9223372036854775807 || not (formEnsureMetaCap f (m + 1)) || m >= f.Meta.Kind.Length then
         f.Counts.[FC_OVERFLOW] <- 1
         -1
     else
@@ -2603,7 +2620,7 @@ let formAppendHostMeta (f: FormSoA) (kind: int) (formRow: int) (symId: int) (fla
 let formAppendInlined (f: FormSoA) (formRow: int) : unit =
     require (f.Counts.Length = FC_COUNTS_LEN && formRow >= 1)
     let c = f.Counts.[FC_INLINED]
-    if f.Counts.[FC_FROZEN] <> 0 || c < 0 || not (formEnsureInlinedCap f (c + 1)) || c >= f.InlinedRows.Length then
+    if f.Counts.[FC_FROZEN] <> 0 || c < 0 || c >= 9223372036854775807 || not (formEnsureInlinedCap f (c + 1)) || c >= f.InlinedRows.Length then
         f.Counts.[FC_OVERFLOW] <- 1
     else
         f.InlinedRows.[c] <- nodeIndex formRow
@@ -2612,7 +2629,7 @@ let formAppendInlined (f: FormSoA) (formRow: int) : unit =
 let formAppendInferred (f: FormSoA) (formRow: int) : unit =
     require (f.Counts.Length = FC_COUNTS_LEN && formRow >= 1)
     let c = f.Counts.[FC_INFERRED]
-    if f.Counts.[FC_FROZEN] <> 0 || c < 0 || not (formEnsureInferredCap f (c + 1)) || c >= f.InferredRows.Length then
+    if f.Counts.[FC_FROZEN] <> 0 || c < 0 || c >= 9223372036854775807 || not (formEnsureInferredCap f (c + 1)) || c >= f.InferredRows.Length then
         f.Counts.[FC_OVERFLOW] <- 1
     else
         f.InferredRows.[c] <- nodeIndex formRow
@@ -2621,7 +2638,7 @@ let formAppendInferred (f: FormSoA) (formRow: int) : unit =
 let formAppendAddedNow (f: FormSoA) (formRow: int) : unit =
     require (f.Counts.Length = FC_COUNTS_LEN && formRow >= 1)
     let c = f.Counts.[FC_ADDED_NOW]
-    if f.Counts.[FC_FROZEN] <> 0 || c < 0 || not (formEnsureAddedNowCap f (c + 1)) || c >= f.AddedNowRows.Length then
+    if f.Counts.[FC_FROZEN] <> 0 || c < 0 || c >= 9223372036854775807 || not (formEnsureAddedNowCap f (c + 1)) || c >= f.AddedNowRows.Length then
         f.Counts.[FC_OVERFLOW] <- 1
     else
         f.AddedNowRows.[c] <- nodeIndex formRow
@@ -3099,7 +3116,7 @@ let formBeginUnit (f: FormSoA) : int =
     require (f.Counts.Length = FC_COUNTS_LEN)
     ensure fun r -> r >= -1 && r < f.Units.StartRow.Length
     let u = f.Counts.[FC_UNIT]
-    if f.Counts.[FC_FROZEN] <> 0 || u < 0 || not (formEnsureUnitCap f (u + 1)) then
+    if f.Counts.[FC_FROZEN] <> 0 || u < 0 || u >= 9223372036854775807 || not (formEnsureUnitCap f (u + 1)) then
         f.Counts.[FC_OVERFLOW] <- 1
         -1
     else

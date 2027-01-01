@@ -238,8 +238,10 @@ let rec formPreMonoBoolCovMask (f: FormSoA) (patRow: int) (depth: int) : int =
             elif c = FCON_QOR then
                 let fs = cr.First.[patRow].Idx
                 if cr.Count.[patRow].Idx >= 2 && fs >= 0 && fs + 1 < kd.Node.Length then
-                    ((formPreMonoBoolCovMask f kd.Node.[fs].Idx (depth - 1)) |||
-                     (formPreMonoBoolCovMask f kd.Node.[fs + 1].Idx (depth - 1))) &&& 3
+                    let left = formPreMonoBoolCovMask f kd.Node.[fs].Idx (depth - 1)
+                    let right = formPreMonoBoolCovMask f kd.Node.[fs + 1].Idx (depth - 1)
+                    let covered = (left ||| right) &&& 3
+                    if covered >= 0 && covered <= 3 then covered else 0
                 else 0
             else 0
 
@@ -1252,7 +1254,7 @@ let demandHoudiniEnsurePoolCap (dh: DemandHoudiniSoA) (need: int) : bool =
 let demandHoudiniAddCand (dh: DemandHoudiniSoA) (loopRow: int) (varId: int) (kind: int) (loV: int) (hiV: int) : int =
     require (dh.Counts.Length >= DH_LEN && kind >= 1 && kind <= 4)
     let c = dh.Counts.[DH_CAND_CNT]
-    if c < 0 || not (demandHoudiniEnsureCandCap dh (c + 1)) ||
+    if c < 0 || c >= 9223372036854775807 || not (demandHoudiniEnsureCandCap dh (c + 1)) ||
        c >= dh.CandLoopRow.Length || c >= dh.CandVarId.Length || c >= dh.CandKind.Length ||
        c >= dh.CandActive.Length || c >= dh.CandLo.Length || c >= dh.CandHi.Length || c >= dh.CandCertIdx.Length then
         dh.Counts.[DH_OVERFLOW] <- 1
@@ -1469,11 +1471,11 @@ let domTrailReset (dt: DomTrailSoA) : unit =
 
 let domTrailEnsureFrames (dt: DomTrailSoA) (need: int) : bool =
     if need <= 0 then true
-    elif need > 4000000 then false
+    elif need > ARENA_MAX_WORDS / DOM_WM_SLOTS || dt.FrameCnt.[DOM_STAT_TOP] > dt.FrameTrailTop.Length then false
     elif need <= dt.FrameTrailTop.Length then true
     else
         let cur = dt.FrameTrailTop.Length
-        let dbl = if cur >= 16 && cur <= 2000000 then cur * 2 else need
+        let dbl = if cur >= 16 && cur <= ARENA_MAX_WORDS / (2 * DOM_WM_SLOTS) then cur * 2 else need
         let nc = if dbl >= need then dbl else need
         let live = if dt.FrameCnt.[DOM_STAT_TOP] >= 0 then dt.FrameCnt.[DOM_STAT_TOP] else 0
         dt.FrameWm <- domGrowNodeIdx dt.FrameWm (live * DOM_WM_SLOTS) (nc * DOM_WM_SLOTS)
@@ -1490,18 +1492,19 @@ let domTrailEnsureFrames (dt: DomTrailSoA) (need: int) : bool =
         need <= dt.FrameTrailTop.Length
 
 let domTrailEnsureRecs (dt: DomTrailSoA) (needRecs: int) (needData: int) : bool =
-    if needRecs < 0 || needData < 0 || needRecs > 50000000 || needData > 200000000 then false
+    // FrameTrailTop, FrameDataTop and TrailOff store signed NodeIndex offsets.
+    if needRecs < 0 || needData < 0 || needRecs > 2147483647 || needData > 2147483647 then false
     else
         if needRecs > dt.TrailTag.Length then
             let cur = dt.TrailTag.Length
-            let dbl = if cur >= 64 && cur <= 25000000 then cur * 2 else needRecs
+            let dbl = if cur >= 64 && cur <= 2147483647 / 2 then cur * 2 else needRecs
             let nc = if dbl >= needRecs then dbl else needRecs
             let live = if dt.TrailCnt.[0] >= 0 then dt.TrailCnt.[0] else 0
             dt.TrailTag <- domGrowByteTag dt.TrailTag live nc
             dt.TrailOff <- domGrowNodeIdx dt.TrailOff live nc
         if needData > dt.TrailData.Length then
             let curD = dt.TrailData.Length
-            let dblD = if curD >= 256 && curD <= 100000000 then curD * 2 else needData
+            let dblD = if curD >= 256 && curD <= 2147483647 / 2 then curD * 2 else needData
             let ncD = if dblD >= needData then dblD else needData
             let liveD = if dt.TrailCnt.[1] >= 0 then dt.TrailCnt.[1] else 0
             dt.TrailData <- domGrowInt dt.TrailData liveD ncD
@@ -1510,19 +1513,19 @@ let domTrailEnsureRecs (dt: DomTrailSoA) (needRecs: int) (needData: int) : bool 
 let domTrailEnsureResetSnap (dt: DomTrailSoA) (needSnaps: int) (needWords: int) : bool =
     let liveSnaps = dt.ResetSnapCnt.[0]
     let liveW = dt.ResetSnapCnt.[1]
-    if needSnaps < 0 || needWords < 0 || needSnaps > 1000000 || needWords > 200000000 ||
-       liveSnaps < 0 || liveSnaps > 1000000 || liveW < 0 || liveW > 200000000 then false
+    if needSnaps < 0 || needWords < 0 || needSnaps > ARENA_MAX_WORDS / 16 || needWords > ARENA_MAX_WORDS ||
+       liveSnaps < 0 || liveSnaps > dt.ResetSnapMeta.Length / 16 || liveW < 0 || liveW > dt.ResetSnapData.Length then false
     else
         let needMeta = needSnaps * 16
         if needMeta > dt.ResetSnapMeta.Length then
             let curM = dt.ResetSnapMeta.Length
-            let dblM = if curM >= 16 && curM <= 8000000 then curM * 2 else needMeta
+            let dblM = if curM >= 16 && curM <= ARENA_MAX_WORDS / 2 then curM * 2 else needMeta
             let ncM = if dblM >= needMeta then dblM else needMeta
             let liveM = liveSnaps * 16
             dt.ResetSnapMeta <- domGrowInt dt.ResetSnapMeta liveM ncM
         if needWords > dt.ResetSnapData.Length then
             let curW = dt.ResetSnapData.Length
-            let dblW = if curW >= 64 && curW <= 100000000 then curW * 2 else needWords
+            let dblW = if curW >= 64 && curW <= ARENA_MAX_WORDS / 2 then curW * 2 else needWords
             let ncW = if dblW >= needWords then dblW else needWords
             dt.ResetSnapData <- domGrowInt dt.ResetSnapData liveW ncW
         needMeta <= dt.ResetSnapMeta.Length && needWords <= dt.ResetSnapData.Length
@@ -1781,11 +1784,11 @@ let wholeFitsCreate (initCap: int) : WholeFitsSoA =
 
 let wholeFitsEnsureCap (wf: WholeFitsSoA) (need: int) : bool =
     if need <= 0 then true
-    elif need > 50000000 then false
+    elif need > ARENA_MAX_WORDS then false
     elif need <= wf.Flags.Length then true
     else
         let cur = wf.Flags.Length
-        let dbl = if cur >= 64 && cur <= 25000000 then cur * 2 else need
+        let dbl = if cur >= 64 && cur <= ARENA_MAX_WORDS / 2 then cur * 2 else need
         let nc = if dbl >= need then dbl else need
         let nFl = domGrowByteTag wf.Flags cur nc
         let nW : WidthByte array = Array.create nc (widthByteUnsettled ())

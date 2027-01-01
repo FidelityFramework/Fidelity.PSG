@@ -487,6 +487,7 @@ let literal CGOAL_BRIDGE = 6
 let literal CGOAL_DAG = 7
 
 // Sub-rule tags for multi-rule families (stored in `CertFlags`).
+let literal CEQ_RETURN = 2
 let literal CEQ_COMPACT = 0
 let literal CEQ_FULL_ARITY4 = 1
 
@@ -520,7 +521,50 @@ let literal CSEQ_READ_OVER_WRITE_SAME = 1
 let literal CSEQ_READ_OVER_WRITE_DIFF = 2
 let literal CSEQ_SLICE_LEN = 3
 let literal CSEQ_SYMBOLIC_SIZED = 4
+let literal CSEQ_BOUND_WORDS = 11
+// Lower and upper premises, permitted rule, live environment generation,
+// and the three evaluated storage identities, in that order.
+let literal CSEQ_INDEX_FACTS = 7
+let literal CSEQ_INDEX = 1
+let literal CSEQ_INCLUSIVE = 2
+let literal CSEQ_EMPTY_SLICE = 3
 let literal CSEQ_RALIGN_PART = 5
+let literal CSEQ_COVER = 6
+let literal COVER_CALLERS = 1
+let literal COVER_DOT = 2
+let literal COVER_SIMD = 3
+let literal COVER_DISJOINT = 4
+let literal COVER_FORALL = 5
+let literal COVER_DEAD = 6
+let literal COVER_DIVISOR = 7
+let literal COVER_RANGE = 8
+let literal COVER_ARENA = 9
+let literal COVER_ABI = 10
+let literal COVER_POWER = 11
+let literal COVER_SELECT = 12
+let literal COVER_MATCH = 13
+let literal COVER_EXTERNAL = 14
+let literal COVER_REPLY = 15
+let literal COVER_LOOP_RANK = 16
+
+let certCoverTag (role: int) : int =
+    if role = COVER_FORALL || role = COVER_DISJOINT || role = COVER_SELECT || role = COVER_EXTERNAL || role = COVER_REPLY || role = COVER_LOOP_RANK then CGOAL_CONTRACT
+    else CGOAL_OBLIGATION
+
+let certCoverCount (role: int) (count: int) : bool =
+    if role = COVER_DEAD || role = COVER_DIVISOR then count = 3
+    elif role = COVER_ARENA then count = 3 || (count >= 4 && (count &&& 1) = 0)
+    elif role = COVER_RANGE || role = COVER_POWER || role = COVER_DOT then count = 2
+    elif role = COVER_ABI then count = 8
+    elif role = COVER_SELECT then count = 4
+    elif role = COVER_MATCH then count = 3 || count >= 6
+    elif role = COVER_EXTERNAL then count >= 3
+    elif role = COVER_REPLY then count = 3
+    elif role = COVER_LOOP_RANK then count >= 6 && (count - 6) % 2 = 0
+    elif role = COVER_DISJOINT then count = 1
+    elif role = COVER_SIMD then count = 8 || count = 9 || count = 10
+    elif role = COVER_CALLERS then count > 0 && count % 2 = 0
+    else role = COVER_FORALL && count > 0
 
 let literal CSEQ_CHUNK_ONE = 0
 let literal CSEQ_CHUNK_SLICE = 1
@@ -591,6 +635,12 @@ let literal CDAG_STEP_CHILD_CERT = 2     // Reference to prior accepted cert `< 
 let literal CDAG_STEP_BY_CUT = 3         // `ByCut(pStep, qStep, cutHypHash)`
 let literal CDAG_STEP_BY_CASES = 4       // `ByCases(tStep, fStep, condOff, condCoeff)` (`Clef64` `in_range (not_ e)`)
 let literal CDAG_STEP_BY_INDUCTION = 5   // `ByInduction(baseStep, indStep, renCnt, mrenCnt)` (`mrenCnt > 0` requires hdr 2!)
+let literal CDAG_STEP_INSTANCE = 7
+let literal CDAG_STEP_CHECK = 6          // Exact projection of a proved Check contract to its linked obligation
+
+let certChildStep (op: int) : bool =
+    op = CDAG_STEP_CHILD_CERT || op = CDAG_STEP_CHECK
+
 
 let literal CH_CERT_CNT = 0
 let literal CH_I32_TOP = 1
@@ -636,7 +686,8 @@ let certMix64 (h: int) (v: int) : int =
 let certComputeGoalHash (goalTag: int) (site: int) (kind: int) (aux0: int) (aux1: int) : int =
     ensure fun r -> r <> 0
     let h0 = certMix64 1469598103934665603 goalTag
-    let h1 = certMix64 h0 site
+    // Dense row identity is checked separately by CertNeedId after relocation.
+    let h1 = if goalTag = CGOAL_OBLIGATION || goalTag = CGOAL_CONTRACT then h0 else certMix64 h0 site
     let h2 = certMix64 h1 kind
     let h3 = certMix64 h2 aux0
     certMix64 h3 aux1
@@ -647,6 +698,37 @@ let certComputePremiseHash (site: int) (premCount: int) (premFold: int) : int =
     let h0 = certMix64 6364136223846793005 site
     let h1 = certMix64 h0 premCount
     certMix64 h1 premFold
+
+// Bind the frozen declaration metadata independently of the proof payload.
+// For named shapes PartStart/PartCnt are the parser's RHS span.
+let certFormDeclGoal (form: FormSoA) (row: int) : int =
+    let dc = form.Decl
+    if row < 0 || row >= dc.Shape.Length then 0
+    else
+        let span = certMix64 dc.PartStart.[row].Idx dc.PartCnt.[row].Idx
+        let metadata = certMix64 (certMix64 dc.SourceId.[row].Idx dc.ParamCnt.[row].Idx) span
+        certComputeGoalHash CGOAL_DECL row row dc.Shape.[row].Val metadata
+
+// For 7 and 8 generators the word denotes the complete basis by
+// cardinality. It is never used as a bitset in the structural rule.
+let certAlgebraSupport (packedSig: int) : int =
+    let n = formAlgebraP packedSig + formAlgebraQ packedSig + formAlgebraR packedSig
+    if packedSig <= 0 || n < 1 || n > 8 then 0
+    elif n > 6 then 1 <<< n
+    elif n = 6 then -1
+    else (1 <<< (1 <<< n)) - 1
+
+let certAlgebraPremise (p: int) (q: int) (r: int) (a: int) (b: int) (result: int) : int =
+    let sigH = certMix64 (certMix64 (certMix64 CFAM_ALGEBRA p) q) r
+    certMix64 (certMix64 (certMix64 sigH a) b) result
+
+let certDeclAlgebraPremise (packedSig: int) : int =
+    let mask = certAlgebraSupport packedSig
+    if mask = 0 then 0
+    else certAlgebraPremise (formAlgebraP packedSig) (formAlgebraQ packedSig) (formAlgebraR packedSig) mask mask mask
+
+let certSinglePremiseHash (site: int) (leaf: int) : int =
+    certComputePremiseHash site 1 (certMix64 1469598103934665603 leaf)
 
 let certPremiseInSlice (sitePrems: int array) (off: int) (len: int) (needle: int) : bool =
     if needle = 0 || off < 0 || len <= 0 || off > sitePrems.Length || len > sitePrems.Length || off + len > sitePrems.Length then false
@@ -677,6 +759,9 @@ type CertBufSoA =
       CertI64Len: NodeIndex array
       CertByteOff: NodeIndex array
       CertByteLen: NodeIndex array
+      SourceFacts: int array array
+      mutable SourceAst: Option<AstSoA>
+      mutable SourceArgs: int array
       CertVerdict: ByteTag array
       I32Pool: NodeIndex array
       I64Pool: int array
@@ -699,6 +784,7 @@ type CertBufSoA =
         CertI64Len.Length = CertFamily.Length &&
         CertByteOff.Length = CertFamily.Length &&
         CertByteLen.Length = CertFamily.Length &&
+        SourceFacts.Length = CertFamily.Length &&
         CertVerdict.Length = CertFamily.Length &&
         Hdr.Length = CH_HDR_LEN)
 
@@ -721,6 +807,9 @@ let certBufCreate (certCap: int) (i32Cap: int) (i64Cap: int) (byteCap: int) : Ce
       CertI64Len = Array.zeroCreate certCap
       CertByteOff = Array.zeroCreate certCap
       CertByteLen = Array.zeroCreate certCap
+      SourceFacts = Array.create certCap (Array.zeroCreate 0)
+      SourceAst = None
+      SourceArgs = Array.zeroCreate 0
       CertVerdict = Array.zeroCreate certCap
       I32Pool = Array.zeroCreate i32Cap
       I64Pool = Array.zeroCreate i64Cap
@@ -792,6 +881,7 @@ let certBufGrow (cb: CertBufSoA) (minCerts: int) (minI32: int) (minI64: int) (mi
             let nI64Len : NodeIndex array = Array.zeroCreate wantC
             let nByteOff : NodeIndex array = Array.zeroCreate wantC
             let nByteLen : NodeIndex array = Array.zeroCreate wantC
+            let nSource : int array array = Array.create wantC (Array.zeroCreate 0)
             let nVerdict : ByteTag array = Array.zeroCreate wantC
             if copyC > 0 then
                 Array.blit cb.CertFamily 0 nFamily 0 copyC
@@ -810,6 +900,7 @@ let certBufGrow (cb: CertBufSoA) (minCerts: int) (minI32: int) (minI64: int) (mi
                 Array.blit cb.CertI64Len 0 nI64Len 0 copyC
                 Array.blit cb.CertByteOff 0 nByteOff 0 copyC
                 Array.blit cb.CertByteLen 0 nByteLen 0 copyC
+                Array.blit cb.SourceFacts 0 nSource 0 copyC
                 Array.blit cb.CertVerdict 0 nVerdict 0 copyC
             { CertFamily = nFamily
               CertFlags = nFlags
@@ -827,6 +918,9 @@ let certBufGrow (cb: CertBufSoA) (minCerts: int) (minI32: int) (minI64: int) (mi
               CertI64Len = nI64Len
               CertByteOff = nByteOff
               CertByteLen = nByteLen
+              SourceFacts = nSource
+              SourceAst = cb.SourceAst
+              SourceArgs = cb.SourceArgs
               CertVerdict = nVerdict
               I32Pool = nI32Pool
               I64Pool = nI64Pool
@@ -839,8 +933,20 @@ let certBufGrow (cb: CertBufSoA) (minCerts: int) (minI32: int) (minI64: int) (mi
                 I64Pool = nI64Pool
                 BytePool = nBytePool }
 
-/// O(1) watermark reset for reusing a flat `CertBufSoA` slab across functions/batches.
+/// Domain syntax belongs to the verifying unit. Never deserialize it from the worker.
+let certSetSyntax (cb: CertBufSoA) (ast: AstSoA) (ex: int array) : unit =
+    cb.SourceAst <- Some ast
+    cb.SourceArgs <- ex
+
 let certBufReset (cb: CertBufSoA) : unit =
+    cb.SourceAst <- None
+    cb.SourceArgs <- Array.zeroCreate 0
+    let empty : int array = Array.zeroCreate 0
+    let mutable i = 0
+    while i < cb.Hdr.[CH_CERT_CNT] && i < cb.SourceFacts.Length do
+        decreases (cb.SourceFacts.Length - i)
+        cb.SourceFacts.[i] <- empty
+        i <- i + 1
     cb.Hdr.[CH_CERT_CNT] <- 0
     cb.Hdr.[CH_I32_TOP] <- 0
     cb.Hdr.[CH_I64_TOP] <- 0
@@ -950,6 +1056,12 @@ let certBindRow (cb: CertBufSoA) (idx: int) (needId: int) (site: int) (owner: in
     if idx < 0 || idx >= cb.Hdr.[CH_CERT_CNT] || idx >= cb.CertFamily.Length ||
        goalTag <= CGOAL_NONE || goalTag > 255 || premiseHash = 0 || goalHash = 0 ||
        premOff < 0 || premLen < 0 || premOff + premLen > cb.I64Pool.Length then false
+    elif cb.CertSite.[idx].Idx > 0 &&
+         (cb.CertSite.[idx].Idx <> site || cb.CertOwner.[idx].Idx <> owner || cb.CertGoalTag.[idx].Val <> goalTag ||
+          cb.CertGoalHash.[idx] <> goalHash || cb.CertPremiseHash.[idx] <> premiseHash) then false
+    elif cb.CertSite.[idx].Idx = 0 && cb.CertGoalTag.[idx].Val <> CGOAL_NONE &&
+         (cb.CertFamily.[idx].Val = CFAM_EQUALITY_EGRAPH ||
+          (cb.CertFamily.[idx].Val = CFAM_SEQ && cb.CertFlags.[idx].Bits >= CSEQ_SYMBOLIC_SIZED)) then false
     else
         cb.CertNeedId.[idx] <- nodeIndex needId
         cb.CertSite.[idx] <- nodeIndex site
@@ -993,6 +1105,9 @@ type LiveCertLedger =
       SitePremTop: int array
       LastState: int array
       FamCounts: int array
+      mutable CoverFacts: int array
+      IndexLo: int array
+      IndexHi: int array
       BindPremOut: int array }
     invariant (Enabled.Length = 1 && SitePremTop.Length = 1 && LastState.Length = LCL_LAST_LEN && FamCounts.Length = CFAM_MAX + 2 && BindPremOut.Length = 3)
 
@@ -1025,6 +1140,9 @@ let liveCertLedgerCreateSized (obsCap: int) (ctCap: int) (certCap: int) : LiveCe
       SitePremTop = Array.zeroCreate 1
       LastState = Array.create LCL_LAST_LEN (-1)
       FamCounts = Array.zeroCreate (CFAM_MAX + 2)
+      CoverFacts = Array.zeroCreate 0
+      IndexLo = Array.zeroCreate 8
+      IndexHi = Array.zeroCreate 8
       BindPremOut = Array.zeroCreate 3 }
 
 let liveCertLedgerCreate (obsCap: int) (ctCap: int) : LiveCertLedger =
@@ -1140,11 +1258,11 @@ let proofDagReset (dag: ProofDagSoA) : unit =
 
 let proofDagEnsureCap (dag: ProofDagSoA) (need: int) : bool =
     if need <= 0 then true
-    elif need > 10000000 then false
+    elif need > 2147483647 then false
     elif need <= dag.StepOp.Length then true
     else
         let cur = dag.StepOp.Length
-        let dbl = if cur >= 32 && cur <= 5000000 then cur * 2 else need
+        let dbl = if cur >= 32 && cur <= 2147483647 / 2 then cur * 2 else need
         let nc = if dbl >= need then dbl else need
         let live = if dag.Hdr.[PDAG_STEP_CNT] >= 0 then dag.Hdr.[PDAG_STEP_CNT] else 0
         dag.StepOp <- pdagGrowByteTag dag.StepOp live nc
@@ -1184,8 +1302,8 @@ let proofDagExtractMinimalCore (dag: ProofDagSoA) (contraStep: int) : int =
     ensure fun r -> r >= 0
     let stepCnt = dag.Hdr.[PDAG_STEP_CNT]
     let stk = dag.WorkStk
-    let stkCap = if stk.Length <= 10000000 then stk.Length else 10000000
-    if contraStep < 0 || contraStep >= stepCnt || stepCnt > 10000000 || stkCap < 1 || stepCnt > dag.StepOp.Length ||
+    let stkCap = stk.Length
+    if contraStep < 0 || contraStep >= stepCnt || stepCnt > 2147483647 || stkCap < 1 || stepCnt > dag.StepOp.Length ||
        stepCnt > dag.UsedMark.Length || stepCnt > dag.RemapId.Length || stepCnt > stkCap ||
        stepCnt > dag.MinOp.Length || stepCnt > dag.MinA.Length || stepCnt > dag.MinB.Length ||
        stepCnt > dag.MinM1.Length || stepCnt > dag.MinM2.Length then
@@ -1573,6 +1691,7 @@ let liveCertReclaimUnclaimed (l: LiveCertLedger) : unit =
                 let spLen = l.LastState.[LCL_LAST_PREM_LEN]
                 if spOff >= 0 && spLen >= 0 && spOff + spLen = l.SitePremTop.[0] then
                     l.SitePremTop.[0] <- spOff
+                cb.SourceFacts.[lastC] <- Array.zeroCreate 0
                 cb.Hdr.[CH_CERT_CNT] <- lastC
                 l.LastState.[LCL_LAST_CERT] <- -1
 
@@ -1605,6 +1724,21 @@ let liveCertPushSitePrem (l: LiveCertLedger) (h: int) : int =
             l.SitePremTop.[0] <- top + 1
             top
         else -1
+
+/// Capture checked source facts before allocating the certificate. They
+/// remain separate from the producer's payload and premise hash slice.
+/// @spec-rule: rule.saturation.evidence@0239
+let liveCertFreezeInputs (l: LiveCertLedger) (facts: int array) : unit =
+    let cb = l.Buf
+    let next = cb.Hdr.[CH_CERT_CNT]
+    if next >= 0 && next < cb.SourceFacts.Length && facts.Length > 0 then
+        let mutable i = 0
+        while i < facts.Length do
+            decreases (facts.Length - i)
+            let _ = liveCertPushSitePrem l facts.[i]
+            i <- i + 1
+        let _ = liveCertPushSitePrem l facts.Length
+        cb.SourceFacts.[next] <- facts
 
 let liveCertGrowNodeIdx (arr: NodeIndex array) (need: int) (fillV: int) : NodeIndex array =
     if need <= arr.Length then arr
@@ -1789,7 +1923,7 @@ let certCheckFarkas (cb: CertBufSoA) (ws: WorkingScratchSoA) (i32Off: int) (i32L
         let nnz = cb.I32Pool.[i32Off + 2].Idx
         if rowCnt < 1 || varCnt < 1 || nnz < 0 ||
            rowCnt > i32Len - 4 || nnz > i32Len - 4 - rowCnt ||
-           i32Len < 4 + rowCnt + nnz || i64Len < nnz + rowCnt + rowCnt then false
+           i32Len <> 4 + rowCnt + nnz || i64Len <> nnz + rowCnt + rowCnt then false
         else
             let rowOffBase = i32Off + 3
             let varIdBase = rowOffBase + rowCnt + 1
@@ -1873,7 +2007,7 @@ let certCheckCut (cb: CertBufSoA) (ws: WorkingScratchSoA) (i32Off: int) (i32Len:
         if inCnt < 1 || varCnt < 1 || stepCnt < 1 ||
            inCnt > i64Len || varCnt > i64Len / inCnt ||
            stepCnt > (i32Len - 3) / 3 || stepCnt > (CERT_SAFE_INT_LIMIT - stepCnt) / varCnt then false
-        elif i32Len < 3 + stepCnt * 3 || i64Len < inCnt * varCnt + inCnt + stepCnt * 2 then false
+        elif i32Len <> 3 + stepCnt * 3 || i64Len <> inCnt * varCnt + inCnt + stepCnt * 2 then false
         else
             let inRhsBase = i64Off + inCnt * varCnt
             let multBase = inRhsBase + inCnt
@@ -1991,7 +2125,7 @@ let certCheckOctagon (cb: CertBufSoA) (i32Off: int) (i32Len: int) (i64Off: int) 
     if i32Len < 1 || i32Off < 0 || i32Off + i32Len > cb.I32Pool.Length || i64Off < 0 || i64Off + i64Len > cb.I64Pool.Length then false
     else
         let edgeCnt = cb.I32Pool.[i32Off].Idx
-        if edgeCnt < 1 || i32Len < 1 + edgeCnt * 3 || i64Len < edgeCnt then false
+        if edgeCnt < 1 || edgeCnt > (i32Len - 1) / 3 || i32Len <> 1 + edgeCnt * 3 || i64Len <> edgeCnt then false
         else
             let wLim = CERT_SAFE_ACC / 2
             let mutable sumW = 0
@@ -2069,7 +2203,7 @@ let certCheckEquality (cb: CertBufSoA) (ws: WorkingScratchSoA) (flags: int) (i32
         let rhs = cb.I32Pool.[i32Off + 2].Idx
         let stepCnt = cb.I32Pool.[i32Off + 3].Idx
         if nodeCnt < 1 || lhs < 0 || lhs >= nodeCnt || rhs < 0 || rhs >= nodeCnt || stepCnt < 0 then false
-        elif nodeCnt > (i32Len - 4) / nodeStride || stepCnt > (i32Len - 4 - nodeCnt * nodeStride) / 3 || byteLen < stepCnt then false
+        elif nodeCnt > (i32Len - 4) / nodeStride || stepCnt > (i32Len - 4 - nodeCnt * nodeStride) / 3 || byteLen <> stepCnt || i32Len <> 4 + nodeCnt * nodeStride + stepCnt * 3 then false
         else
             let nodeBase = i32Off + 4
             let stepBase = nodeBase + nodeCnt * nodeStride
@@ -2420,8 +2554,9 @@ let certCheckPropRup (cb: CertBufSoA) (ws: WorkingScratchSoA) (i32Off: int) (i32
 ///   `CBITS_RLINEAR (6)` (`BitsFamily.RLinear`): checked 64-bit linear combination of bit-derived bounds via sparse CSR Farkas.
 let certCheckBits (cb: CertBufSoA) (ws: WorkingScratchSoA) (flags: int) (i32Off: int) (i32Len: int) (i64Off: int) (i64Len: int) (bOff: int) (bLen: int) : bool =
     if i64Off < 0 || i64Off + i64Len > cb.I64Pool.Length || i32Off < 0 || i32Off + i32Len > cb.I32Pool.Length || bOff < 0 || bOff + bLen > cb.BytePool.Length then false
+    elif flags <> CBITS_RBLAST && bLen <> 0 then false
     elif flags = CBITS_TNUM_RANGE then
-        if i64Len < 4 then false
+        if i32Len <> 0 || i64Len <> 4 then false
         else
             let tVal = cb.I64Pool.[i64Off]
             let tMask = cb.I64Pool.[i64Off + 1]
@@ -2439,21 +2574,21 @@ let certCheckBits (cb: CertBufSoA) (ws: WorkingScratchSoA) (flags: int) (i32Off:
                     else tVal ||| tMask
                 loC <= minV && maxV <= hiC && loC <= hiC
     elif flags = CBITS_MASK_AND then
-        if i64Len < 3 then false
+        if i32Len <> 0 || i64Len <> 3 then false
         else
             let mask = cb.I64Pool.[i64Off]
             let loC = cb.I64Pool.[i64Off + 1]
             let hiC = cb.I64Pool.[i64Off + 2]
             mask >= 0 && loC <= 0 && hiC >= mask
     elif flags = CBITS_SHIFT_SAFE then
-        if i64Len < 3 then false
+        if i32Len <> 0 || i64Len <> 3 then false
         else
             let shLo = cb.I64Pool.[i64Off]
             let shHi = cb.I64Pool.[i64Off + 1]
             let wBits = cb.I64Pool.[i64Off + 2]
             (wBits = 8 || wBits = 16 || wBits = 32 || wBits = 64) && 0 <= shLo && shLo <= shHi && shHi < wBits
     elif flags = CBITS_RBLAST then
-        if i32Len < 5 then false
+        if i32Len < 5 || i64Len <> 0 then false
         else
             let gateCnt = cb.I32Pool.[i32Off].Idx
             if gateCnt < 1 || gateCnt > (i32Len - 5) / 3 then false
@@ -2484,7 +2619,7 @@ let certCheckBits (cb: CertBufSoA) (ws: WorkingScratchSoA) (flags: int) (i32Off:
                     let rupVars = cb.I32Pool.[rupOff].Idx
                     rupVars >= gateCnt && certCheckPropRup cb ws rupOff rupLen bOff bLen
     elif flags = CBITS_RLAW then
-        if i32Len < 1 || i64Len < 3 then false
+        if i32Len <> 1 || i64Len <> 4 then false
         else
             let lawId = cb.I32Pool.[i32Off].Idx
             let a0 = cb.I64Pool.[i64Off]
@@ -2532,9 +2667,14 @@ let certCheckBits (cb: CertBufSoA) (ws: WorkingScratchSoA) (flags: int) (i32Off:
 ///       - `opSubKind = 2 (RPart)`: `0 <= partOff && 0 <= partLen && partOff + partLen <= tot && claimOut = partLen`
 ///       - `opSubKind = 3 (KTally)`: `claimOut = tot` (exact checked chunk tally sum).
 let certCheckSeq (cb: CertBufSoA) (flags: int) (i32Off: int) (i32Len: int) (i64Off: int) (i64Len: int) : bool =
-    if i64Off < 0 || i64Off + i64Len > cb.I64Pool.Length || i32Off < 0 || i32Off + i32Len > cb.I32Pool.Length then false
+    if i64Off < 0 || i64Len < 0 || i64Off > cb.I64Pool.Length - i64Len ||
+       i32Off < 0 || i32Len < 0 || i32Off > cb.I32Pool.Length - i32Len then false
+    elif flags = CSEQ_COVER then
+        i32Len = 3 && i64Len >= 3 && cb.I32Pool.[i32Off].Idx > 0 &&
+        certCoverCount cb.I32Pool.[i32Off + 1].Idx (i64Len - 2) &&
+        cb.I32Pool.[i32Off + 2].Idx = i64Len - 2 && cb.I64Pool.[i64Off + 1] <> 0
     elif flags = CSEQ_READ_OVER_WRITE_SAME then
-        if i64Len < 5 then false
+        if i32Len <> 0 || i64Len <> 5 then false
         else
             let arrLen = cb.I64Pool.[i64Off]
             let wIdx = cb.I64Pool.[i64Off + 1]
@@ -2543,7 +2683,7 @@ let certCheckSeq (cb: CertBufSoA) (flags: int) (i32Off: int) (i32Len: int) (i64O
             let rVal = cb.I64Pool.[i64Off + 4]
             arrLen > 0 && 0 <= wIdx && wIdx < arrLen && wIdx = rIdx && wVal = rVal
     elif flags = CSEQ_READ_OVER_WRITE_DIFF then
-        if i64Len < 5 then false
+        if i32Len <> 0 || i64Len <> 5 then false
         else
             let arrLen = cb.I64Pool.[i64Off]
             let wIdx = cb.I64Pool.[i64Off + 1]
@@ -2552,7 +2692,7 @@ let certCheckSeq (cb: CertBufSoA) (flags: int) (i32Off: int) (i32Len: int) (i64O
             let postV = cb.I64Pool.[i64Off + 4]
             arrLen > 0 && 0 <= wIdx && wIdx < arrLen && 0 <= rIdx && rIdx < arrLen && wIdx <> rIdx && preV = postV
     elif flags = CSEQ_SLICE_LEN then
-        if i64Len < 4 then false
+        if i32Len <> 0 || i64Len <> 4 then false
         else
             let arrLen = cb.I64Pool.[i64Off]
             let lo = cb.I64Pool.[i64Off + 1]
@@ -2560,10 +2700,39 @@ let certCheckSeq (cb: CertBufSoA) (flags: int) (i32Off: int) (i32Len: int) (i64O
             let cLen = cb.I64Pool.[i64Off + 3]
             arrLen >= 0 && 0 <= lo && lo <= hi && hi <= arrLen && cLen = hi - lo
     elif flags = CSEQ_SYMBOLIC_SIZED then
-        if i32Len < 1 then false
+        if i32Len = 0 && i64Len = CSEQ_BOUND_WORDS then
+            // Inclusive slice or single index. Lower premise L >= lower.
+            // Upper premise U = base + offset, base - extent <= delta,
+            // or U <= upper < extentFloor <= extent for the interval rule.
+            let extent = cb.I64Pool.[i64Off + 1]
+            let first = cb.I64Pool.[i64Off + 2]
+            let last = cb.I64Pool.[i64Off + 3]
+            let lower = cb.I64Pool.[i64Off + 4]
+            let baseKey = cb.I64Pool.[i64Off + 5]
+            let upper = cb.I64Pool.[i64Off + 6]
+            let offset = cb.I64Pool.[i64Off + 7]
+            let floor = cb.I64Pool.[i64Off + 8]
+            let mode = cb.I64Pool.[i64Off + 9]
+            let receiver = cb.I64Pool.[i64Off + 10]
+            if mode = CSEQ_EMPTY_SLICE then
+                receiver > 0 && extent <> 0 && first >= 0 && last > 0 && (first <> 0 || lower = 0) &&
+                baseKey = 0 && offset = 0 && floor = 0 && upper < lower
+            else
+                receiver > 0 && extent <> 0 && first >= 0 && last >= 0 && lower >= 0 &&
+                ((mode = CSEQ_INDEX && first > 0 && first = last) || mode = CSEQ_INCLUSIVE) &&
+                (first <> 0 || lower = 0) &&
+                (if last = 0 then baseKey = extent && offset = -1 && upper = 0 && floor = 0
+                 elif baseKey = 0 then offset = 0 && upper < floor && floor >= 0
+                 else floor = 0 && (baseKey <> extent || upper = 0) &&
+                      offset >= -9223372036854775807 && upper < 0 - offset)
+        elif i32Len = 2 && i64Len = 3 then
+            // A universal predicate over a proved empty collection.
+            cb.I32Pool.[i32Off].Idx > 0 && cb.I32Pool.[i32Off + 1].Idx > 0 &&
+            cb.I64Pool.[i64Off] <> 0 && cb.I64Pool.[i64Off + 1] = 0
+        elif i32Len < 1 then false
         else
             let chunkCnt = cb.I32Pool.[i32Off].Idx
-            if chunkCnt < 0 || i32Len < 1 + chunkCnt * 2 || i64Len < chunkCnt + 1 then false
+            if chunkCnt < 0 || chunkCnt > (i32Len - 1) / 2 || i32Len <> 1 + chunkCnt * 2 || i64Len <> chunkCnt + 1 then false
             else
                 let mutable tot = 0
                 let mutable ok = true
@@ -2590,7 +2759,7 @@ let certCheckSeq (cb: CertBufSoA) (flags: int) (i32Off: int) (i32Len: int) (i64O
         else
             let chunkCnt = cb.I32Pool.[i32Off].Idx
             let opSub = cb.I32Pool.[i32Off + 1].Idx
-            if chunkCnt < 0 || i32Len < 2 + chunkCnt * 2 || i64Len < chunkCnt + 3 then false
+            if chunkCnt < 0 || chunkCnt > (i32Len - 2) / 2 || i32Len <> 2 + chunkCnt * 2 || i64Len <> chunkCnt + 3 then false
             else
                 let mutable tot = 0
                 let mutable ok = true
@@ -2626,7 +2795,7 @@ let certCheckMeasures (cb: CertBufSoA) (i32Off: int) (i32Len: int) (i64Off: int)
     if i32Len < 1 || i32Off < 0 || i32Off + i32Len > cb.I32Pool.Length || i64Off < 0 || i64Off + i64Len > cb.I64Pool.Length then false
     else
         let dimCnt = cb.I32Pool.[i32Off].Idx
-        if dimCnt < 1 || i64Len < dimCnt * 3 then false
+        if dimCnt < 1 || i32Len <> 1 || dimCnt > i64Len / 3 || i64Len <> dimCnt * 3 then false
         else
             let mutable ok = true
             let mutable d = 0
@@ -2643,7 +2812,7 @@ let certCheckMeasures (cb: CertBufSoA) (i32Off: int) (i32Len: int) (i64Off: int)
 /// Family 9: Scales (exact positive rational composition: `(n1/d1) * (n2/d2) = (nR/dR)` -> `n1*n2*dR = nR*d1*d2`).
 /// Layout: `i64 = [n1, d1, n2, d2, nR, dR]`.
 let certCheckScales (cb: CertBufSoA) (i64Off: int) (i64Len: int) : bool =
-    if i64Len < 6 || i64Off < 0 || i64Off + i64Len > cb.I64Pool.Length then false
+    if i64Len <> 6 || i64Off < 0 || i64Off + i64Len > cb.I64Pool.Length then false
     else
         let n1 = cb.I64Pool.[i64Off]
         let d1 = cb.I64Pool.[i64Off + 1]
@@ -2662,7 +2831,7 @@ let certCheckAxes (cb: CertBufSoA) (i32Off: int) (i32Len: int) (i64Off: int) (i6
     if i32Len < 1 || i32Off < 0 || i32Off + i32Len > cb.I32Pool.Length || i64Off < 0 || i64Off + i64Len > cb.I64Pool.Length then false
     else
         let rank = cb.I32Pool.[i32Off].Idx
-        if rank < 1 || i32Len < 1 + rank || i64Len < rank + 1 then false
+        if rank < 1 || i32Len <> 1 + rank || i64Len <> rank + 1 then false
         else
             let mutable ok = true
             let mutable i = 0
@@ -2697,7 +2866,7 @@ let certCheckFrames (cb: CertBufSoA) (i32Off: int) (i32Len: int) : bool =
         let hops = cb.I32Pool.[i32Off].Idx
         let claimSrc = cb.I32Pool.[i32Off + 1].Idx
         let claimDst = cb.I32Pool.[i32Off + 2].Idx
-        if hops < 1 || claimSrc <= 0 || claimDst <= 0 || i32Len < 3 + hops * 2 then false
+        if hops < 1 || claimSrc <= 0 || claimDst <= 0 || hops > (i32Len - 3) / 2 || i32Len <> 3 + hops * 2 then false
         else
             let mutable ok = cb.I32Pool.[i32Off + 3].Idx = claimSrc
             let mutable i = 0
@@ -2717,13 +2886,19 @@ let certCheckFrames (cb: CertBufSoA) (i32Off: int) (i32Len: int) : bool =
 /// Family 12: Algebra & MoreAlgebra (Clifford/geometric multivector signature `(p,q,r)` and XOR blade-support closure).
 /// Layout: `i32 = [p, q, r]`, `i64 = [maskA, maskB, claimOutMask]`: every `i in maskA`, `j in maskB` must have `(i ^^^ j) in claimOutMask`.
 let certCheckAlgebra (cb: CertBufSoA) (i32Off: int) (i32Len: int) (i64Off: int) (i64Len: int) : bool =
-    if i32Len < 3 || i64Len < 3 || i32Off < 0 || i32Off + i32Len > cb.I32Pool.Length || i64Off < 0 || i64Off + i64Len > cb.I64Pool.Length then false
+    if i32Len <> 3 || i64Len <> 3 || i32Off < 0 || i32Off + i32Len > cb.I32Pool.Length || i64Off < 0 || i64Off + i64Len > cb.I64Pool.Length then false
     else
         let p = cb.I32Pool.[i32Off].Idx
         let q = cb.I32Pool.[i32Off + 1].Idx
         let r = cb.I32Pool.[i32Off + 2].Idx
         let n = p + q + r
-        if p < 0 || q < 0 || r < 0 || n < 1 || n > 6 then false
+        if p < 0 || q < 0 || r < 0 || p > 8 || q > 8 || r > 8 || n < 1 || n > 8 then false
+        elif n > 6 then
+            // Every blade is an n-bit vector. XOR preserves the n-bit
+            // domain and a degenerate metric can only annihilate terms.
+            let cardinality = 1 <<< n
+            cb.I64Pool.[i64Off] = cardinality && cb.I64Pool.[i64Off + 1] = cardinality &&
+            cb.I64Pool.[i64Off + 2] = cardinality
         else
             let blades = 1 <<< n
             let mA = cb.I64Pool.[i64Off]
@@ -2758,21 +2933,31 @@ let certCheckAlgebra (cb: CertBufSoA) (i32Off: int) (i32Len: int) (i64Off: int) 
                     i <- i + 1
                 (needMask &&& (~~~mOut)) = 0
 
+/// Divide the even factor first. A negative result denotes an extent
+/// whose triangular number has no signed word representation.
+let certTriangle (n: int) : int =
+    if n < 0 || n = 9223372036854775807 then -1
+    else
+        let a = if n % 2 = 0 then n / 2 else n
+        let b = if n % 2 = 0 then n + 1 else (n + 1) / 2
+        if b <= 0 || a > 9223372036854775807 / b then -1 else a * b
+
 /// Family 13: Packed Tensors (symmetric/triangular packed storage index in bounds: `0 <= idx < storedLen`).
 /// Layout: `i64 = [dimN, row, col, packedIdx, storedLen]`: symmetric upper-triangular `0 <= row <= col < dimN`, `storedLen = dimN*(dimN+1)/2`, `packedIdx = row*dimN - row*(row-1)/2 + (col - row)`.
 let certCheckPackedTensors (cb: CertBufSoA) (i64Off: int) (i64Len: int) : bool =
-    if i64Len < 5 || i64Off < 0 || i64Off + i64Len > cb.I64Pool.Length then false
+    if i64Len <> 5 || i64Off < 0 || i64Off + i64Len > cb.I64Pool.Length then false
     else
         let dimN = cb.I64Pool.[i64Off]
         let row = cb.I64Pool.[i64Off + 1]
         let col = cb.I64Pool.[i64Off + 2]
         let pIdx = cb.I64Pool.[i64Off + 3]
         let sLen = cb.I64Pool.[i64Off + 4]
-        if dimN < 1 || dimN > 1000000 || row < 0 || row > col || col >= dimN then false
+        if dimN < 1 || row < 0 || row > col || col >= dimN then false
         else
-            let expectLen = (dimN * (dimN + 1)) / 2
-            let expectIdx = row * dimN - (row * (row - 1)) / 2 + (col - row)
-            sLen = expectLen && pIdx = expectIdx && 0 <= pIdx && pIdx < sLen
+            let expected = certTriangle dimN
+            let suffix = certTriangle (dimN - row)
+            expected > 0 && suffix > 0 && suffix <= expected && sLen = expected &&
+            0 <= pIdx && pIdx < sLen && pIdx - (col - row) = expected - suffix
 
 /// Family 14: Linear Use / Fractional Shares (exact conservation & zero leak: `initialShare = sum(outShares)` and every share `> 0`).
 /// Layout: `i32 = [outCnt]`, `i64 = [initialShare, out_0 .. out_{outCnt-1}]`.
@@ -2780,7 +2965,7 @@ let certCheckLinearUse (cb: CertBufSoA) (i32Off: int) (i32Len: int) (i64Off: int
     if i32Len < 1 || i32Off < 0 || i32Off + i32Len > cb.I32Pool.Length || i64Off < 0 || i64Off + i64Len > cb.I64Pool.Length then false
     else
         let outCnt = cb.I32Pool.[i32Off].Idx
-        if outCnt < 1 || i64Len < 1 + outCnt then false
+        if outCnt < 1 || i32Len <> 1 || i64Len <> 1 + outCnt then false
         else
             let initShare = cb.I64Pool.[i64Off]
             if initShare <= 0 || initShare > CERT_SAFE_ACC then false
@@ -2805,7 +2990,7 @@ let certCheckLinearUse (cb: CertBufSoA) (i32Off: int) (i32Len: int) (i64Off: int
 let certCheckEuclideanNonlinear (cb: CertBufSoA) (flags: int) (i32Off: int) (i32Len: int) (i64Off: int) (i64Len: int) : bool =
     if i64Off < 0 || i64Off + i64Len > cb.I64Pool.Length then false
     elif flags = CEUCLID_DIVMOD then
-        if i64Len < 4 then false
+        if i32Len <> 0 || i64Len <> 4 then false
         else
             let a = cb.I64Pool.[i64Off]
             let b = cb.I64Pool.[i64Off + 1]
@@ -2816,13 +3001,14 @@ let certCheckEuclideanNonlinear (cb: CertBufSoA) (flags: int) (i32Off: int) (i32
                 let absB = if b < 0 then 0 - b else b
                 0 <= r && r < absB && q * b + r = a
     elif flags = CEUCLID_TRUNC_DIVMOD then
-        if i64Len < 4 then false
+        if i32Len <> 0 || i64Len <> 4 then false
         else
             let a = cb.I64Pool.[i64Off]
             let b = cb.I64Pool.[i64Off + 1]
             let q = cb.I64Pool.[i64Off + 2]
             let r = cb.I64Pool.[i64Off + 3]
-            if b = 0 || not (certSafeMag b CERT_SAFE_FAC) || not (certSafeMag q CERT_SAFE_FAC) || not (certSafeMag r CERT_SAFE_ACC) then false
+            if b <> 0 && a = b && q = 1 && r = 0 then true
+            elif b = 0 || not (certSafeMag b CERT_SAFE_FAC) || not (certSafeMag q CERT_SAFE_FAC) || not (certSafeMag r CERT_SAFE_ACC) then false
             else
                 let absB = if b < 0 then 0 - b else b
                 let absR = if r < 0 then 0 - r else r
@@ -2831,7 +3017,7 @@ let certCheckEuclideanNonlinear (cb: CertBufSoA) (flags: int) (i32Off: int) (i32
         if i32Len < 1 || i32Off < 0 || i32Off + i32Len > cb.I32Pool.Length then false
         else
             let termCnt = cb.I32Pool.[i32Off].Idx
-            if termCnt < 1 || i64Len < 3 + termCnt * 3 then false
+            if i32Len <> 1 || termCnt < 1 || termCnt > (i64Len - 3) / 3 || i64Len <> 3 + termCnt * 3 then false
             else
                 let p0 = cb.I64Pool.[i64Off]
                 let p1 = cb.I64Pool.[i64Off + 1]
@@ -2969,7 +3155,7 @@ let certCheckFloatRelational (cb: CertBufSoA) (flags: int) (i32Off: int) (i32Len
             let op = cb.I32Pool.[i32Off].Idx
             let fmtTag = if i32Len >= 2 then cb.I32Pool.[i32Off + 1].Idx else CREAL_FMT_IEEE64
             if fmtTag = CREAL_FMT_IEEE64 || fmtTag = CREAL_FMT_IEEE32 then
-                if i64Len < 7 then false
+                if i32Len > 2 || i64Len <> 7 then false
                 else
                     let loA = cb.I64Pool.[i64Off]
                     let hiA = cb.I64Pool.[i64Off + 1]
@@ -3011,7 +3197,7 @@ let certCheckFloatRelational (cb: CertBufSoA) (flags: int) (i32Off: int) (i32Len
                                 loR <= qMin - ulp && hiR >= qMax + ulp
                         else false
             elif fmtTag = CREAL_FMT_FIXED then
-                if i32Len < 5 || i64Len < 7 then false
+                if i32Len <> 5 || i64Len <> 7 then false
                 else
                     let scaleRadix = cb.I32Pool.[i32Off + 2].Idx
                     let scaleExp = cb.I32Pool.[i32Off + 3].Idx
@@ -3063,9 +3249,9 @@ let certCheckFloatRelational (cb: CertBufSoA) (flags: int) (i32Off: int) (i32Len
                     else false
             elif fmtTag = CREAL_FMT_POSIT then
                 // Strict tapered outward predecessor/successor enclosure + strict NaR discipline!
-                // Rejects IEEE-ULP 7-word layout (`i32Len < 5 || i64Len < 8`), NaR (`narFlag <> 0`),
+                // Rejects IEEE-ULP 7-word layout (`i32Len <> 5 || i64Len <> 8`), NaR (`narFlag <> 0`),
                 // division across zero, or fixed-ULP under-widening.
-                if i32Len < 5 || i64Len < 8 then false
+                if i32Len <> 5 || i64Len <> 8 then false
                 else
                     let nBits = cb.I32Pool.[i32Off + 2].Idx
                     let esBits = cb.I32Pool.[i32Off + 3].Idx
@@ -3123,7 +3309,7 @@ let certCheckFloatRelational (cb: CertBufSoA) (flags: int) (i32Off: int) (i32Len
                 // Quire superaccumulator adequacy: exact 16n full-gamut posit / 800 b-posit / f+g+ceil(log2 N) fixed,
                 // strictly enforcing valid op (`1..4`), single rounding at finalization (`finalRoundCnt = 1`),
                 // and carry-guard adequacy for `termCntN` terms.
-                if op < 1 || op > 4 || i32Len < 5 || i64Len < 4 then false
+                if op < 1 || op > 4 || i32Len <> 5 || i64Len <> 4 then false
                 else
                     let qClass = cb.I32Pool.[i32Off + 2].Idx
                     let paramN = cb.I32Pool.[i32Off + 3].Idx
@@ -3146,7 +3332,7 @@ let certCheckFloatRelational (cb: CertBufSoA) (flags: int) (i32Off: int) (i32Len
                     else false
             else false
     elif flags = CFLOAT_RELATIONAL_COUPLE then
-        if i64Len < 4 then false
+        if i32Len <> 0 || i64Len <> 4 then false
         else
             let epsIn = cb.I64Pool.[i64Off]
             let k = cb.I64Pool.[i64Off + 1]
@@ -3224,7 +3410,7 @@ let certCheckStarHubBridge (cb: CertBufSoA) (curIdx: int) (op: int) (i32Off: int
             else false
         if not premOk || not (certBridgeTopologyValid op srcFam dstFam) then false
         elif op = BEV_LIN_TO_EG_EQ || op = BEV_EG_TO_LIN_EQ || op = BEV_LIN_TO_EG_DIFF || op = BEV_EG_TO_LIN_APART then
-            if i64Len < 4 then false
+            if i32Len <> 3 || i64Len <> 4 then false
             else
                 let v = cb.I64Pool.[i64Off]
                 let u = cb.I64Pool.[i64Off + 1]
@@ -3232,12 +3418,12 @@ let certCheckStarHubBridge (cb: CertBufSoA) (curIdx: int) (op: int) (i32Off: int
                 let tU = cb.I64Pool.[i64Off + 3]
                 v >= 0 && u >= 0 && v <= CERT_SAFE_FAC && u <= CERT_SAFE_FAC && tV = 2 * v && tU = 2 * u
         elif op = BEV_LIN_TO_CDCL_TRUE || op = BEV_LIN_TO_CDCL_FALSE || op = BEV_CDCL_TO_LIN_TRUE || op = BEV_CDCL_TO_LIN_FALSE then
-            if i32Len < 6 || i64Len < 3 then false
+            if i32Len <> 6 || i64Len < 3 then false
             else
                 let n = cb.I32Pool.[i32Off + 3].Idx
                 let atomId = cb.I32Pool.[i32Off + 4].Idx
                 let tCnt = cb.I32Pool.[i32Off + 5].Idx
-                if n < 0 || n > CERT_SAFE_FAC || atomId <> 2 * n || tCnt < 0 || i64Len < 3 + tCnt then false
+                if n < 0 || n > CERT_SAFE_FAC || atomId <> 2 * n || tCnt < 0 || i64Len <> 3 + tCnt then false
                 else
                     let meansH = cb.I64Pool.[i64Off]
                     let exprH = cb.I64Pool.[i64Off + 1]
@@ -3257,7 +3443,7 @@ let certCheckStarHubBridge (cb: CertBufSoA) (curIdx: int) (op: int) (i32Off: int
                             okC
                     else true
         elif op = BEV_LIN_TO_BITS || op = BEV_BITS_TO_LIN then
-            if i32Len < 5 || i64Len < 2 then false
+            if i32Len <> 5 || i64Len <> 2 then false
             else
                 let ptotal = cb.I32Pool.[i32Off + 3].Idx
                 let varAtom = cb.I32Pool.[i32Off + 4].Idx
@@ -3265,10 +3451,10 @@ let certCheckStarHubBridge (cb: CertBufSoA) (curIdx: int) (op: int) (i32Off: int
                 let h1 = cb.I64Pool.[i64Off + 1]
                 (op = BEV_BITS_TO_LIN || ptotal = 1) && varAtom >= 0 && h0 <> 0 && h1 <> 0
         elif op = BEV_LIN_TO_SEQ || op = BEV_SEQ_TO_LIN then
-            if i32Len < 4 || i64Len < 1 then false
+            if i32Len <> 4 || i64Len < 1 then false
             else
                 let tCnt = cb.I32Pool.[i32Off + 3].Idx
-                if tCnt < 0 || i64Len < 1 + tCnt then false
+                if tCnt < 0 || i64Len <> 1 + tCnt then false
                 else
                     let mutable okC = certClef64NegFits cb.I64Pool.[i64Off]
                     let mutable k = 0
@@ -3279,11 +3465,11 @@ let certCheckStarHubBridge (cb: CertBufSoA) (curIdx: int) (op: int) (i32Off: int
                         k <- k + 1
                     okC
         elif op = BEV_LIN_TO_AXES then
-            if i64Len < 2 then false
+            if i32Len <> 3 || i64Len <> 2 then false
             else cb.I64Pool.[i64Off] >= 0 && cb.I64Pool.[i64Off + 1] >= 0
         elif op = BEV_AXES_TO_LIN then
             // Exact `LinkedKernel.v:120` (`LkInteger`): MANDATORY `v >= 0 && u >= 0` + non-negativity premises!
-            if i32Len < 5 || i64Len < 2 then false
+            if i32Len <> 5 || i64Len <> 2 then false
             else
                 let nnV = cb.I32Pool.[i32Off + 3].Idx
                 let nnU = cb.I32Pool.[i32Off + 4].Idx
@@ -3291,25 +3477,25 @@ let certCheckStarHubBridge (cb: CertBufSoA) (curIdx: int) (op: int) (i32Off: int
                 let u = cb.I64Pool.[i64Off + 1]
                 nnV = 1 && nnU = 1 && v >= 0 && u >= 0
         elif op = BEV_AXES_TWO_EXTENTS then
-            if i32Len < 5 || i64Len < 2 then false
+            if i32Len <> 5 || i64Len <> 2 then false
             else
                 let tId = cb.I32Pool.[i32Off + 3].Idx
                 let sl = cb.I32Pool.[i32Off + 4].Idx
                 tId > 0 && sl >= 0 && cb.I64Pool.[i64Off] >= 0 && cb.I64Pool.[i64Off + 1] >= 0
         elif op = BEV_LIN_TO_LINUSE_TRUE || op = BEV_LINUSE_TO_LIN_TRUE then
-            if i64Len < 2 then false
+            if i32Len <> 3 || i64Len <> 2 then false
             else cb.I64Pool.[i64Off] >= 0 && cb.I64Pool.[i64Off + 1] = 1
         elif op = BEV_LIN_TO_LINUSE_FALSE || op = BEV_LINUSE_TO_LIN_FALSE then
-            if i64Len < 2 then false
+            if i32Len <> 3 || i64Len <> 2 then false
             else cb.I64Pool.[i64Off] >= 0 && cb.I64Pool.[i64Off + 1] = 0
         elif op = BEV_MEAS_TO_ALG || op = BEV_ALG_TO_MEAS || op = BEV_MEAS_TO_PACK || op = BEV_PACK_TO_MEAS then
-            if i64Len < 2 then false
+            if i32Len <> 3 || i64Len <> 2 then false
             else
                 let a = cb.I64Pool.[i64Off]
                 let b = cb.I64Pool.[i64Off + 1]
                 a <> 0 && a = b
         elif op = BEV_ALG_TO_MOREALG then
-            if i32Len < 6 || i64Len < 2 then false
+            if i32Len <> 6 || i64Len <> 2 then false
             else
                 let p = cb.I32Pool.[i32Off + 3].Idx
                 let q = cb.I32Pool.[i32Off + 4].Idx
@@ -3331,6 +3517,37 @@ let certCheckStarHubBridge (cb: CertBufSoA) (curIdx: int) (op: int) (i32Off: int
                             (bMask &&& (~~~validMask)) = 0 && (cMask &&& (~~~validMask)) = 0
                     rangeOk && (bMask &&& (~~~cMask)) = 0
         else false
+
+/// The premise is independent of certificate numbering. Rebasing a slice
+/// changes the child pointer only, never its judgment or revision.
+/// @spec-rule: rule.check.backstopped@0034, rule.saturation.projection@0239
+let certCheckProjectionLeaf (contractGoal: int) (contractPremise: int) (goal: int) (revision: int) : int =
+    certMix64 (certMix64 contractGoal contractPremise) (certMix64 goal revision)
+
+let certCheckProjection (cb: CertBufSoA) (idx: int) (child: int) (pred: int) (premise: int) (goal: int)
+                        (contractGoal: int) (revision: int) : bool =
+    if child < 0 || child >= idx || idx >= cb.CertFamily.Length || pred <= 0 || cb.CertVerdict.[child].Val <> CERT_VERDICT_ACCEPTED then false
+    else
+        let site = cb.CertSite.[idx].Idx
+        let owner = cb.CertOwner.[idx].Idx
+        let row = cb.CertNeedId.[child].Idx
+        let a = cb.CertI32Off.[child].Idx
+        let b = cb.CertI64Off.[child].Idx
+        let p = cb.CertPremiseOff.[child].Idx
+        site > 0 && owner > 0 && row >= 0 && cb.CertNeedId.[idx].Idx >= 0 &&
+        cb.CertGoalTag.[idx].Val = CGOAL_OBLIGATION && cb.CertGoalHash.[idx] = goal &&
+        goal = certComputeGoalHash CGOAL_OBLIGATION cb.CertNeedId.[idx].Idx site (int ObligationKind.ContractCheck) 0 &&
+        cb.CertSite.[child].Idx = site && cb.CertOwner.[child].Idx = owner && cb.CertGoalTag.[child].Val = CGOAL_CONTRACT &&
+        cb.CertGoalHash.[child] = contractGoal && contractGoal = certComputeGoalHash CGOAL_CONTRACT row site (int ContractKind.Check) pred &&
+        cb.CertPremiseHash.[child] = premise && premise = certSinglePremiseHash site contractGoal &&
+        cb.CertFamily.[child].Val = CFAM_SEQUENT_DAG && cb.CertFlags.[child].Bits = CDAG_HDR_PLAIN &&
+        cb.CertI32Len.[child].Idx = 6 && a >= 0 && a <= cb.I32Pool.Length - 6 && cb.I32Pool.[a].Idx = 1 &&
+        cb.I32Pool.[a + 1].Idx = 0 && cb.I32Pool.[a + 2].Idx = 0 && cb.I32Pool.[a + 3].Idx = CDAG_STEP_FACT &&
+        cb.I32Pool.[a + 4].Idx = 0 && cb.I32Pool.[a + 5].Idx = 0 &&
+        cb.CertI64Len.[child].Idx = 4 && b >= 0 && b <= cb.I64Pool.Length - 4 &&
+        cb.I64Pool.[b + 1] = contractGoal && cb.I64Pool.[b + 2] = revision && cb.I64Pool.[b + 3] = owner &&
+        cb.CertPremiseLen.[child].Idx = 1 && p >= 0 && p < cb.I64Pool.Length && cb.I64Pool.[p] = contractGoal
+
 
 /// Family 18: Shared Sequent DAG Combinators (`ByCut`, `ByCases`, `ByInduction` with tag-0 `ren` & tag-2 `mren` per Gate 0 `5591c98`).
 /// Layout:
@@ -3355,7 +3572,8 @@ let certCheckSequentDag (cb: CertBufSoA) (ws: WorkingScratchSoA) (curIdx: int) (
         let mrenCnt = cb.I32Pool.[i32Off + 2].Idx
         if stepCnt < 1 || renCnt < 0 || mrenCnt < 0 || (hdrTag = CDAG_HDR_PLAIN && mrenCnt > 0) then false
         elif renCnt > (i32Len - 3) / 2 || mrenCnt > (i32Len - 3 - renCnt * 2) / 2 ||
-             stepCnt > (i32Len - 3 - renCnt * 2 - mrenCnt * 2) / 3 || stepCnt > i64Len / 4 then false
+             stepCnt > (i32Len - 3 - renCnt * 2 - mrenCnt * 2) / 3 || stepCnt > i64Len / 4 ||
+             i32Len <> 3 + renCnt * 2 + mrenCnt * 2 + stepCnt * 3 || i64Len <> stepCnt * 4 then false
         else
             let renBase = i32Off + 3
             let mrenBase = renBase + renCnt * 2
@@ -3404,9 +3622,24 @@ let certCheckSequentDag (cb: CertBufSoA) (ws: WorkingScratchSoA) (curIdx: int) (
                             slab.[hypOff + s] <- hHash
                             slab.[conclOff + s] <- cHash
                         elif sOp = CDAG_STEP_CHILD_CERT then
-                            if argA < 0 || argA >= curIdx || argA >= cb.CertVerdict.Length || cb.CertVerdict.[argA].Val <> CERT_VERDICT_ACCEPTED then
+                            if argA < 0 || argA >= curIdx || argA >= cb.CertVerdict.Length || cb.CertVerdict.[argA].Val <> CERT_VERDICT_ACCEPTED ||
+                               cb.CertGoalHash.[argA] <> cHash then
                                 ok <- false
                             else
+                                slab.[hypOff + s] <- hHash
+                                slab.[conclOff + s] <- cHash
+                        elif sOp = CDAG_STEP_INSTANCE then
+                            ok <- hdrTag = CDAG_HDR_PLAIN && stepCnt = 1 && renCnt = 0 && mrenCnt = 0 &&
+                                  argA >= 0 && argB > 0 && hHash <> 0 && aux1 = cb.CertOwner.[curIdx].Idx &&
+                                  cb.CertGoalTag.[curIdx].Val = CGOAL_CONTRACT &&
+                                  cHash = certComputeGoalHash CGOAL_CONTRACT cb.CertNeedId.[curIdx].Idx cb.CertSite.[curIdx].Idx argA argB
+                            if ok then
+                                slab.[hypOff + s] <- hHash
+                                slab.[conclOff + s] <- cHash
+                        elif sOp = CDAG_STEP_CHECK then
+                            ok <- hdrTag = CDAG_HDR_PLAIN && stepCnt = 1 && renCnt = 0 && mrenCnt = 0 &&
+                                  certCheckProjection cb curIdx argA argB hHash cHash aux0 aux1
+                            if ok then
                                 slab.[hypOff + s] <- hHash
                                 slab.[conclOff + s] <- cHash
                         elif sOp = CDAG_STEP_BY_CUT then
@@ -3450,31 +3683,38 @@ let certCheckOneWithScratch (cb: CertBufSoA) (ws: WorkingScratchSoA) (idx: int) 
         let i64Len = cb.CertI64Len.[idx].Idx
         let bOff = cb.CertByteOff.[idx].Idx
         let bLen = cb.CertByteLen.[idx].Idx
-        if i32Off < 0 || i32Len < 0 || i32Off + i32Len > cb.I32Pool.Length ||
-           i64Off < 0 || i64Len < 0 || i64Off + i64Len > cb.I64Pool.Length ||
-           bOff < 0 || bLen < 0 || bOff + bLen > cb.BytePool.Length then
+        if i32Off < 0 || i32Len < 0 || i32Off > cb.I32Pool.Length - i32Len ||
+           i64Off < 0 || i64Len < 0 || i64Off > cb.I64Pool.Length - i64Len ||
+           bOff < 0 || bLen < 0 || bOff > cb.BytePool.Length - bLen then
             cb.CertVerdict.[idx] <- byteTag CERT_VERDICT_REJECTED
             CERT_VERDICT_REJECTED
         else
             let ok =
-                if fam = CFAM_LINEAR_FARKAS then certCheckFarkas cb ws i32Off i32Len i64Off i64Len
-                elif fam = CFAM_LINEAR_CUT then certCheckCut cb ws i32Off i32Len i64Off i64Len
-                elif fam = CFAM_LINEAR_OCTAGON then certCheckOctagon cb i32Off i32Len i64Off i64Len
-                elif fam = CFAM_EQUALITY_EGRAPH then certCheckEquality cb ws fl i32Off i32Len bOff bLen
-                elif fam = CFAM_PROP_RUP then certCheckPropRup cb ws i32Off i32Len bOff bLen
+                if fam = CFAM_LINEAR_FARKAS then bLen = 0 && certCheckFarkas cb ws i32Off i32Len i64Off i64Len
+                elif fam = CFAM_LINEAR_CUT then bLen = 0 && certCheckCut cb ws i32Off i32Len i64Off i64Len
+                elif fam = CFAM_LINEAR_OCTAGON then bLen = 0 && certCheckOctagon cb i32Off i32Len i64Off i64Len
+                elif fam = CFAM_EQUALITY_EGRAPH && fl = CEQ_RETURN then
+                    i32Len = 19 && i64Len = 1 && bLen = 2 && cb.I32Pool.[i32Off].Idx = 3 &&
+                    cb.I32Pool.[i32Off + 1].Idx = 0 && cb.I32Pool.[i32Off + 2].Idx = 2 &&
+                    cb.I32Pool.[i32Off + 4].Idx > 0 && cb.I32Pool.[i32Off + 7].Idx < 0 && cb.I32Pool.[i32Off + 10].Idx > 0 &&
+                    cb.I32Pool.[i32Off + 14].Idx = 0 && cb.I32Pool.[i32Off + 15].Idx = 1 &&
+                    cb.I32Pool.[i32Off + 17].Idx = 1 && cb.I32Pool.[i32Off + 18].Idx = 2 &&
+                    certCheckEquality cb ws CEQ_COMPACT i32Off i32Len bOff bLen
+                elif fam = CFAM_EQUALITY_EGRAPH then i64Len = 0 && certCheckEquality cb ws fl i32Off i32Len bOff bLen
+                elif fam = CFAM_PROP_RUP then i64Len = 0 && certCheckPropRup cb ws i32Off i32Len bOff bLen
                 elif fam = CFAM_BITS then certCheckBits cb ws fl i32Off i32Len i64Off i64Len bOff bLen
-                elif fam = CFAM_SEQ then certCheckSeq cb fl i32Off i32Len i64Off i64Len
-                elif fam = CFAM_MEASURES then certCheckMeasures cb i32Off i32Len i64Off i64Len
-                elif fam = CFAM_SCALES then certCheckScales cb i64Off i64Len
-                elif fam = CFAM_AXES then certCheckAxes cb i32Off i32Len i64Off i64Len
-                elif fam = CFAM_FRAMES then certCheckFrames cb i32Off i32Len
-                elif fam = CFAM_ALGEBRA then certCheckAlgebra cb i32Off i32Len i64Off i64Len
-                elif fam = CFAM_PACKED_TENSORS then certCheckPackedTensors cb i64Off i64Len
-                elif fam = CFAM_LINEAR_USE then certCheckLinearUse cb i32Off i32Len i64Off i64Len
-                elif fam = CFAM_EUCLIDEAN_NONLINEAR then certCheckEuclideanNonlinear cb fl i32Off i32Len i64Off i64Len
-                elif fam = CFAM_FLOAT_RELATIONAL then certCheckFloatRelational cb fl i32Off i32Len i64Off i64Len
-                elif fam = CFAM_STAR_HUB_BRIDGE then certCheckStarHubBridge cb idx fl i32Off i32Len i64Off i64Len
-                elif fam = CFAM_SEQUENT_DAG then certCheckSequentDag cb ws idx fl i32Off i32Len i64Off i64Len
+                elif fam = CFAM_SEQ then bLen = 0 && certCheckSeq cb fl i32Off i32Len i64Off i64Len
+                elif fam = CFAM_MEASURES then bLen = 0 && certCheckMeasures cb i32Off i32Len i64Off i64Len
+                elif fam = CFAM_SCALES then bLen = 0 && i32Len = 0 && certCheckScales cb i64Off i64Len
+                elif fam = CFAM_AXES then bLen = 0 && certCheckAxes cb i32Off i32Len i64Off i64Len
+                elif fam = CFAM_FRAMES then bLen = 0 && i64Len = 0 && certCheckFrames cb i32Off i32Len
+                elif fam = CFAM_ALGEBRA then bLen = 0 && certCheckAlgebra cb i32Off i32Len i64Off i64Len
+                elif fam = CFAM_PACKED_TENSORS then bLen = 0 && i32Len = 0 && certCheckPackedTensors cb i64Off i64Len
+                elif fam = CFAM_LINEAR_USE then bLen = 0 && certCheckLinearUse cb i32Off i32Len i64Off i64Len
+                elif fam = CFAM_EUCLIDEAN_NONLINEAR then bLen = 0 && certCheckEuclideanNonlinear cb fl i32Off i32Len i64Off i64Len
+                elif fam = CFAM_FLOAT_RELATIONAL then bLen = 0 && certCheckFloatRelational cb fl i32Off i32Len i64Off i64Len
+                elif fam = CFAM_STAR_HUB_BRIDGE then bLen = 0 && certCheckStarHubBridge cb idx fl i32Off i32Len i64Off i64Len
+                elif fam = CFAM_SEQUENT_DAG then bLen = 0 && certCheckSequentDag cb ws idx fl i32Off i32Len i64Off i64Len
                 else false
             let verdict = if ok then CERT_VERDICT_ACCEPTED else CERT_VERDICT_REJECTED
             cb.CertVerdict.[idx] <- byteTag verdict
@@ -3483,6 +3723,605 @@ let certCheckOneWithScratch (cb: CertBufSoA) (ws: WorkingScratchSoA) (idx: int) 
 let certCheckOne (cb: CertBufSoA) (idx: int) : int =
     ensure fun r -> r = CERT_VERDICT_ACCEPTED || r = CERT_VERDICT_REJECTED || r = CERT_VERDICT_NOT_YET
     certCheckOneWithScratch cb cb.Scratch idx
+
+/// The PHG site determines one typed receiver and its evaluated operands.
+/// @spec-rule: rule.index.required@0062, rule.saturation.identity@0239
+let certIndexGoal (row: int) (site: int) (owner: int) (revision: int) (receiver: int) (first: int) (last: int) (mode: int) : int =
+    let context = certMix64 (certMix64 (certMix64 revision owner) receiver) mode
+    let endpoints = certMix64 (certMix64 context first) last
+    certComputeGoalHash CGOAL_OBLIGATION row site (int ObligationKind.ArrBounds) endpoints
+
+let certEmptyPremise (goal: int) (owner: int) (revision: int) (domain: int) (pred: int) (key: int) (upper: int) : int =
+    let scope = certMix64 (certMix64 goal owner) revision
+    certMix64 (certMix64 (certMix64 scope domain) pred) (certMix64 key upper)
+
+let certSlicePremise (extent: int) (lo: int) (hi: int) (size: int) : int =
+    certMix64 (certMix64 CSEQ_SLICE_LEN extent) (certMix64 lo (certMix64 hi size))
+
+/// The live reader records both operands before emission.
+let certIndexScope (goal: int) (owner: int) (revision: int) : int =
+    certMix64 (certMix64 goal owner) revision
+
+let certIndexStorage (ast: AstSoA) (node: int) : int =
+    if node < 0 || node >= ast.Kind.Length then 0
+    else certMix64 (certMix64 (node + 1) (int ast.Kind.[node])) ast.Definition.[node].Idx
+
+/// Proof-local return binders have no stable worker ordinal. The enclosing
+/// ensure and the actual exit identify the value across process boundaries.
+/// @spec-rule: rule.saturation.identity@0239, rule.ensure.obligation@0038
+let certResultStorage (ast: AstSoA) (site: int) (exit: int) : int =
+    if site <= 0 || site > ast.Kind.Length || ast.Kind.[site - 1] <> NodeKind.Ensure then 0
+    else certMix64 (certMix64 (certIndexStorage ast (site - 1)) ast.F3.[site - 1].Idx) (certMix64 exit (certIndexStorage ast (exit - 1)))
+
+let certIndexFactScope (goal: int) (owner: int) (revision: int) (generation: int)
+                       (receiver: int) (first: int) (last: int) : int =
+    let frame = certMix64 (certIndexScope goal owner revision) generation
+    certMix64 (certMix64 (certMix64 frame receiver) first) last
+
+let certIndexLower (scope: int) (first: int) (lower: int) : int =
+    certMix64 (certMix64 (certMix64 scope (int TokenKind.Ge)) first) lower
+
+let certIndexUpper (scope: int) (last: int) (receiver: int) (extent: int) (baseKey: int)
+                   (offset: int) (upper: int) (floor: int) (mode: int) : int =
+    let lhs = certMix64 (certMix64 scope (int TokenKind.Lt)) last
+    let rhs = certMix64 (certMix64 lhs receiver) extent
+    let baseH = certMix64 (certMix64 rhs baseKey) offset
+    certMix64 (certMix64 (certMix64 baseH upper) floor) mode
+
+let certIndexRule (goal: int) : int =
+    certMix64 (certMix64 goal CFAM_SEQ) CSEQ_SYMBOLIC_SIZED
+
+/// A cover is usable only for the source obligation it was built for.
+/// @spec-rule: rule.saturation.identity@0239
+let certCoverObligation (cb: CertBufSoA) (idx: int) (kind: ObligationKind) : bool =
+    if idx < 0 || idx >= cb.CertFamily.Length then false
+    else
+        let pos = cb.CertI32Off.[idx].Idx
+        if pos < 0 || pos > cb.I32Pool.Length - 3 then false
+        else
+            let role = cb.I32Pool.[pos + 1].Idx
+            if role = COVER_DEAD then kind <> ObligationKind.ContractCheck && kind <> ObligationKind.None
+            elif role = COVER_DIVISOR then kind = ObligationKind.DivNonZero
+            elif role = COVER_MATCH then kind = ObligationKind.MatchExhaustive
+            elif role = COVER_POWER then kind = ObligationKind.RealRange
+            elif role = COVER_RANGE then kind = ObligationKind.RangeBounds
+            elif role = COVER_ARENA then kind = ObligationKind.ArenaCapacity
+            elif role = COVER_ABI then kind = ObligationKind.AbiArgument
+            else role >= COVER_CALLERS && role <= COVER_SIMD && kind = ObligationKind.ArrBounds
+
+let certDivisorOperand (ast: AstSoA) (ex: int array) (n: int) : int =
+    let k = ast.Kind.[n]
+    let a = ast.F1.[n].Idx
+    if k = NodeKind.Binop && (a = int TokenKind.Slash || a = int TokenKind.Mod) then ast.F3.[n].Idx
+    elif k = NodeKind.For then forLoopStepNode ast.F4.[n].Idx
+    elif k = NodeKind.ArrComp && ast.F2.[n].Idx = int ArrCompKind.RangeStep && a >= 0 && a <= ex.Length - 2 then ex.[a + 1]
+    else -1
+
+/// Split signed endpoints into nonzero limbs so that zero remains an
+/// invalid premise handle, including at either end of the carrier range.
+let certCoverEndpoint (words: int array) (pos: int) : int =
+    ((words.[pos] - 1) <<< 32) ||| (words.[pos + 1] - 1)
+
+/// Replay transparent aliases through the current definitions, stopping
+/// at a write or at any producer other than the recorded arena.
+/// @spec-rule: rule.arena.alloc-capacity-required@0223, rule.saturation.dependencies@0239
+let certArenaProducer (ast: AstSoA) (arg: int) (root: int) : bool =
+    let mutable n = arg
+    let mutable steps = 0
+    while n >= 0 && n < ast.Kind.Length && n <> root && steps < ast.Kind.Length do
+        decreases (ast.Kind.Length - steps)
+        let k = ast.Kind.[n]
+        if k = NodeKind.Var then
+            let d = ast.Definition.[n].Idx - 1
+            n <- if d >= 0 && d < ast.Kind.Length && ast.Kind.[d] = NodeKind.Let && ast.FirstWrite.[d] < 0 then ast.F4.[d].Idx else -1
+        elif k = NodeKind.TyAnnot then n <- ast.F1.[n].Idx
+        elif k = NodeKind.Unary && ast.F1.[n].Idx = int TokenKind.Amp then n <- ast.F2.[n].Idx
+        else n <- -1
+        steps <- steps + 1
+    n = root && root >= 0 && root < ast.Kind.Length && ast.Kind.[root] = NodeKind.Call &&
+    (ast.F4.[root].Idx = int CallKind.ArenaCreate || ast.F4.[root].Idx = int CallKind.ArenaFromArray ||
+     ast.F4.[root].Idx = int CallKind.ArenaCreateWithFloor)
+
+let certCoverArm (ast: AstSoA) (n: int) (branch: int) (arm: int) : bool =
+    if branch < 0 || branch >= ast.Kind.Length || ast.Kind.[branch] <> NodeKind.If ||
+       arm < 0 || arm >= ast.Kind.Length || (arm <> ast.F2.[branch].Idx && arm <> ast.F3.[branch].Idx) then false
+    else
+        let mutable cur = n
+        let mutable steps = 0
+        while cur >= 0 && cur < ast.Kind.Length && cur <> arm && steps < ast.Kind.Length do
+            decreases (ast.Kind.Length - steps)
+            cur <- ast.Control.[cur]
+            steps <- steps + 1
+        cur = arm && ast.Control.[arm] = branch
+
+/// Scope the evidence to the ordered decision tree, including guards. An
+/// ordinal refers to this match's arm list, never to a global pattern number.
+/// @spec-rule: rule.match.required@0043, rule.saturation.identity@0239
+let certMatchScope (ast: AstSoA) (ex: int array) (n: int) (seed: int) : int =
+    let scrut = ast.F1.[n].Idx
+    let start = ast.F2.[n].Idx
+    let count = ast.F3.[n].Idx
+    if ast.Kind.[n] <> NodeKind.Match || scrut < 0 || scrut >= ast.Kind.Length ||
+       count <= 0 || start < 0 || start > ex.Length - count then 0
+    else
+        let mutable scope = certMix64 seed (certIndexStorage ast scrut)
+        let mutable i = 0
+        while i < count && scope <> 0 do
+            decreases (count - i)
+            let arm = ex.[start + i]
+            if arm < 0 || arm >= ast.Kind.Length || ast.Kind.[arm] <> NodeKind.MatchArm then scope <- 0
+            else
+                let pat = ast.F1.[arm].Idx
+                if pat < 0 || pat >= ast.Kind.Length then scope <- 0
+                else
+                    scope <- certMix64 (certMix64 scope arm) pat
+                    scope <- certMix64 (certMix64 scope ast.F2.[arm].Idx) ast.F3.[arm].Idx
+                    scope <- certMix64 (certMix64 scope (int ast.Kind.[pat])) ast.F1.[pat].Idx
+                    scope <- certMix64 (certMix64 scope ast.F2.[pat].Idx) ast.F5.[pat]
+            i <- i + 1
+        scope
+
+/// The short form closes the remaining path with a must-match arm. The
+/// interval form assigns one unguarded arm to each successive entry value.
+/// @spec-rule: rule.match.required@0043, rule.saturation.evidence@0239
+let certMatchCover (ast: AstSoA) (ex: int array) (n: int) (words: int array) (pos: int) (count: int) : bool =
+    let scrut = ast.F1.[n].Idx
+    let start = ast.F2.[n].Idx
+    let arms = ast.F3.[n].Idx
+    if words.[pos] <> scrut + 1 then false
+    elif count = 3 then
+        let index = words.[pos + 1] - 1
+        if index < 0 || index >= arms then false
+        else
+            let arm = ex.[start + index]
+            let pat = ast.F1.[arm].Idx
+            let kind = ast.Kind.[pat]
+            words.[pos + 2] = arm + 1 &&
+            (kind = NodeKind.PatWild || kind = NodeKind.PatAnd || kind = NodeKind.PatRec ||
+             kind = NodeKind.PatTup || kind = NodeKind.PatInt || kind = NodeKind.PatBool ||
+             (kind = NodeKind.PatVar && ast.F4.[pat].Idx = int PatVarKind.Bind))
+    else
+        let mutable j = 1
+        let mutable ok = count >= 6
+        while j < 5 && ok do
+            decreases (5 - j)
+            ok <- words.[pos + j] >= 1 && words.[pos + j] <= 4294967296
+            j <- j + 1
+        let mutable value = certCoverEndpoint words (pos + 1)
+        let hi = certCoverEndpoint words (pos + 3)
+        ok <- ok && value <= hi && (ast.Ty.[scrut].Idx <> int PrimType.Bool || (value = 0 && hi = 1))
+        while j < count && ok do
+            decreases (count - j)
+            let index = words.[pos + j] - 1
+            if index < 0 || index >= arms then ok <- false
+            else
+                let arm = ex.[start + index]
+                let pat = ast.F1.[arm].Idx
+                let kind = ast.Kind.[pat]
+                ok <- ast.F2.[arm].Idx < 0 &&
+                      (kind = NodeKind.PatInt || kind = NodeKind.PatOr ||
+                       (kind = NodeKind.PatBool && value = ast.F1.[pat].Idx) ||
+                       ((kind = NodeKind.PatQual || (kind = NodeKind.PatVar && ast.F4.[pat].Idx <> int PatVarKind.Bind)) && value = ast.F5.[pat]))
+                if j + 1 = count then ok <- ok && value = hi
+                elif value < hi then value <- value + 1
+                else ok <- false
+            j <- j + 1
+        ok
+
+/// Source assumptions must belong to the current contract row.
+/// @spec-rule: rule.saturation.identity@0239, rule.saturation.dependencies@0239
+let certAuthorityRow (ast: AstSoA) (row: int) (site: int) (owner: int) (pred: int) (kind: ContractKind) (revision: int) : bool =
+    if ast.Checks.Length = 0 || row < 0 || site < 0 || site >= ast.Kind.Length || pred < 0 || pred >= ast.Kind.Length then false
+    else
+        let view = ast.Checks.[0]
+        let cts = view.Contracts
+        let rows = cts.Rows
+        view.Header.Length >= 32 && revision = cts.Revision && row < view.Header.[phgHdrSlot PhgHdrSlot.CtCnt] &&
+        row < rows.Owner.Length && row < cts.Support.Length / PHG_SUPPORT_WORDS &&
+        rows.Owner.[row].Idx = owner && rows.Clause.[row].Idx = site + 1 && rows.Pred.[row].Idx = pred + 1 &&
+        rows.Packed.[row].Kind = int kind && rows.Packed.[row].Discharge = int ContractDischarge.Proved &&
+        phgCurrentJudgment ast view.Header cts row
+
+/// Recover the generated assumption from the arm body, never its guard.
+/// The elaborator anchors it at the payload binder of the successful reply.
+/// @spec-rule: rule.rpc.dependent-reply-contracts@0228, rule.saturation.identity@0239
+let certReplyArm (ast: AstSoA) (ex: int array) (site: int) (pred: int) : int =
+    if site < 0 || site >= ast.Kind.Length || ast.Kind.[site] <> NodeKind.Prove ||
+       ast.F3.[site].Idx <> RC_MARK_BASE || ast.F2.[site].Idx <> pred then -1
+    else
+        let mutable child = site
+        let mutable node = ast.Control.[site]
+        let mutable remaining = ast.Kind.Length
+        while node >= 0 && node < ast.Kind.Length && ast.Kind.[node] = NodeKind.Block && remaining > 0 do
+            decreases remaining
+            remaining <- remaining - 1
+            child <- node
+            node <- ast.Control.[node]
+        if node < 0 || node >= ast.Kind.Length || ast.Kind.[node] <> NodeKind.MatchArm || ast.F3.[node].Idx <> child then -1
+        else
+            let pat = ast.F1.[node].Idx
+            if pat < 0 || pat >= ast.Kind.Length || ast.Kind.[pat] <> NodeKind.PatCtor ||
+               ast.F3.[pat].Idx <> 1 || ast.F2.[pat].Idx < 0 || ast.F2.[pat].Idx >= ex.Length then -1
+            else
+                let binder = ex.[ast.F2.[pat].Idx]
+                if binder >= 0 && binder < ast.Kind.Length && ast.Kind.[binder] = NodeKind.PatVar &&
+                   ast.F1.[binder].Idx = ast.F1.[site].Idx && ast.F1.[site].Idx >= 0 then node else -1
+
+/// Resolve the reply scrutinee through immutable bindings only.
+/// @spec-rule: rule.rpc.dependent-reply-contracts@0228
+let certReplyCall (ast: AstSoA) (arm: int) : int =
+    let branch = if arm >= 0 && arm < ast.Kind.Length then ast.Control.[arm] else -1
+    if branch < 0 || branch >= ast.Kind.Length || ast.Kind.[branch] <> NodeKind.Match then -1
+    else
+        let mutable cur = ast.F1.[branch].Idx
+        let mutable remaining = ast.Kind.Length
+        while cur >= 0 && cur < ast.Kind.Length && ast.Kind.[cur] = NodeKind.Var && remaining > 0 do
+            decreases remaining
+            remaining <- remaining - 1
+            let decl = ast.Definition.[cur].Idx - 1
+            cur <- if decl >= 0 && decl < ast.Kind.Length && ast.Kind.[decl] = NodeKind.Let && ast.FirstWrite.[decl] < 0 then ast.F4.[decl].Idx else -1
+        if cur >= 0 && cur < ast.Kind.Length && ast.Kind.[cur] = NodeKind.Call &&
+           ast.F4.[cur].Idx = int CallKind.ActorPostAndReply && ast.F3.[cur].Idx = 2 then cur else -1
+
+/// Replay the declared external guarantee and the ordered proofs of its requirements.
+/// @spec-rule: rule.ensure.premise@0038, rule.require.obligation@0038
+let certExternalCover (ast: AstSoA) (ex: int array) (row: int) (site: int) (owner: int) (pred: int) (revision: int)
+                      (words: int array) (pos: int) (count: int) : bool =
+    if not (certAuthorityRow ast row site owner pred ContractKind.Ensure revision) || ast.Kind.[site] <> NodeKind.Call then false
+    else
+        let cts = ast.Checks.[0].Contracts
+        let decl = words.[pos] - 1
+        let body = phgApplicationBody ast cts site decl
+        let target = ast.Target.[site]
+        let clause = words.[pos + 2] - 1
+        if decl < 0 || body < 0 || body >= ast.Kind.Length || body <> words.[pos + 1] - 1 ||
+           cts.Rows.Aux.[row].Idx <> decl + 1 || target < 0 ||
+           not (hasFnFlag (phgFunctionWord cts target FnSlot.Flags) FnFlag.Extern) then false
+        else
+            let block = ast.Kind.[body] = NodeKind.Block
+            let start = if block then ast.F1.[body].Idx else 0
+            let size = if block then ast.F2.[body].Idx else 1
+            let mutable good = not block || (start >= 0 && size > 0 && start <= ex.Length - size)
+            let mutable found = false
+            let mutable used = 3
+            let mutable i = 0
+            while i < size && good do
+                decreases (size - i)
+                let item = if block then ex.[start + i] else body
+                if item < 0 || item >= ast.Kind.Length then good <- false
+                elif item = clause then
+                    good <- not found && ast.Kind.[item] = NodeKind.Ensure && ast.F2.[item].Idx = pred &&
+                            ast.Owner.[item] = target && ast.Owner.[pred] = target
+                    found <- true
+                elif ast.Kind.[item] = NodeKind.Require then
+                    let premise = if used < count then words.[pos + used] - 1 else -1
+                    good <- premise >= 0 && premise < row &&
+                            certAuthorityRow ast premise site owner ast.F2.[item].Idx ContractKind.Require revision &&
+                            (phgCallPremise ast cts premise).Clause = item
+                    used <- used + 1
+                i <- i + 1
+            good && found && used = count
+
+/// Independently reconstruct the conjunction from the evaluated argument
+/// list or the binders and body of the quantified expression.
+let certCoverScope (ast: AstSoA) (ex: int array) (n: int) (role: int) (owner: int) (revision: int) (goal: int) : int =
+    if n < 0 || n >= ast.Kind.Length then 0
+    else
+        let k = ast.Kind.[n]
+        let seed = certMix64 (certMix64 (certIndexScope goal owner revision) role) (n + 1)
+        let head = certMix64 (certMix64 seed (int k)) ast.F1.[n].Idx
+        let pair = certMix64 (certMix64 head ast.F2.[n].Idx) ast.F3.[n].Idx
+        let shape = certMix64 (certMix64 pair ast.F4.[n].Idx) ast.F5.[n]
+        if role = COVER_DEAD || role = COVER_ABI || role = COVER_SELECT || role = COVER_EXTERNAL || role = COVER_REPLY || role = COVER_LOOP_RANK then certMix64 shape (certIndexStorage ast n)
+        elif role = COVER_MATCH then certMatchScope ast ex n shape
+        elif role = COVER_DIVISOR then
+            let operand = certDivisorOperand ast ex n
+            if operand < 0 || operand >= ast.Kind.Length then 0 else certMix64 shape (certIndexStorage ast operand)
+        elif role = COVER_POWER && k = NodeKind.Binop && ast.F1.[n].Idx = int TokenKind.Pow then
+            certMix64 shape (certIndexStorage ast ast.F3.[n].Idx)
+        elif role = COVER_FORALL && k = NodeKind.Forall then shape
+        elif role = COVER_CALLERS && (k = NodeKind.Index || k = NodeKind.AssignIdx || phgSliceSite ast n) then shape
+        elif k <> NodeKind.Call then 0
+        else
+            let start = phgValueArgs ast n
+            let count = ast.F3.[n].Idx
+            let kind = ast.F4.[n].Idx
+            let valid =
+                if role = COVER_RANGE then
+                    (kind = int CallKind.Clamp && count = 3) ||
+                    (allocationCountOperand kind >= 0 && allocationCountOperand kind < count)
+                elif role = COVER_ARENA then (kind = int CallKind.ArenaCreateWithFloor || allocationCountOperand kind = 1) && count >= 2
+                elif role = COVER_DOT then kind = int CallKind.Dot && count = 2
+                elif role = COVER_DISJOINT then kind = int CallKind.ViewDisjoint && count = 2
+                elif role = COVER_SIMD then
+                    ((kind = int CallKind.SimdBarrettButterflyFwd4 || kind = int CallKind.SimdBarrettButterflyInv4) && count = 9) ||
+                    ((kind = int CallKind.SimdBarrettScale4 || kind = int CallKind.SimdBarrettMac4) && count = 10) ||
+                    (kind = int CallKind.SimdBarrettMulVec4 && count = 11)
+                else false
+            if not valid || start < 0 || count < 0 || count > ex.Length - start then 0
+            else
+                let mutable scope = shape
+                let mutable i = 0
+                while i < count && scope <> 0 do
+                    decreases (count - i)
+                    let arg = ex.[start + i]
+                    if arg < 0 || arg >= ast.Kind.Length then scope <- 0
+                    else scope <- certMix64 (certMix64 scope arg) ast.Definition.[arg].Idx
+                    i <- i + 1
+                scope
+
+let certCoverLeaf (scope: int) (position: int) (fact: int) : int =
+    certMix64 (certMix64 scope (position + 1)) fact
+
+let certCoverMatches (cb: CertBufSoA) (idx: int) (ast: AstSoA) (ex: int array)
+                     (n: int) (owner: int) (revision: int) (goal: int) : bool =
+    if idx < 0 || idx >= cb.CertFamily.Length || cb.CertFamily.[idx].Val <> CFAM_SEQ ||
+       cb.CertFlags.[idx].Bits <> CSEQ_COVER || cb.CertOwner.[idx].Idx <> owner then false
+    else
+        let a = cb.CertI32Off.[idx].Idx
+        let b = cb.CertI64Off.[idx].Idx
+        if a < 0 || a > cb.I32Pool.Length - 3 || b < 0 || b > cb.I64Pool.Length - 2 ||
+           n < 0 || n >= ast.Kind.Length || cb.I32Pool.[a].Idx <> n + 1 || cb.I64Pool.[b] <> revision then false
+        else
+            let role = cb.I32Pool.[a + 1].Idx
+            let count = cb.I32Pool.[a + 2].Idx
+            let scope = certCoverScope ast ex n role owner revision goal
+            let mutable valid = scope <> 0 && cb.I64Pool.[b + 1] = scope && count > 0 &&
+                                count <= cb.I64Pool.Length - b - 2 && cb.CertI64Len.[idx].Idx = count + 2
+            valid <- valid && certCoverCount role count && cb.CertGoalTag.[idx].Val = certCoverTag role
+            if valid && role = COVER_DEAD then
+                valid <- certCoverArm ast n (cb.I64Pool.[b + 2] - 1) (cb.I64Pool.[b + 3] - 1)
+            elif valid && role = COVER_LOOP_RANK then
+                let site = cb.CertSite.[idx].Idx - 1
+                let loop = cb.I64Pool.[b + 2] - 1
+                let measure = cb.I64Pool.[b + 5] - 1
+                valid <- certAuthorityRow ast cb.CertNeedId.[idx].Idx site owner n ContractKind.Decreases revision &&
+                         ast.Kind.[site] = NodeKind.Decreases && ast.F2.[site].Idx = n &&
+                         loop >= 0 && loop < ast.Kind.Length && ast.Kind.[loop] = NodeKind.While &&
+                         ast.LoopOwner.[site] = loop && ast.Owner.[site] = ast.Owner.[loop] &&
+                         cb.I64Pool.[b + 3] = ast.F1.[loop].Idx + 1 && cb.I64Pool.[b + 4] = ast.F2.[loop].Idx + 1 &&
+                         measure >= 0 && measure < ast.Kind.Length &&
+                         (measure = n || (ast.Kind.[n] = NodeKind.Var && ast.Definition.[n].Idx > 0 &&
+                          ast.F1.[loop].Idx >= 0 && ast.F1.[loop].Idx < ast.Kind.Length && ast.Kind.[ast.F1.[loop].Idx] = NodeKind.Block))
+                let mutable t = 6
+                while valid && t < count do
+                    decreases (count - t)
+                    valid <- cb.I64Pool.[b + 2 + t] <> 0 && cb.I64Pool.[b + 3 + t] <> 0
+                    t <- t + 2
+            elif valid && role = COVER_REPLY then
+                let site = cb.CertSite.[idx].Idx - 1
+                let arm = certReplyArm ast ex site n
+                let call = certReplyCall ast arm
+                valid <- arm >= 0 && call >= 0 && cb.I64Pool.[b + 2] = arm + 1 && cb.I64Pool.[b + 3] = call + 1 &&
+                         cb.I64Pool.[b + 4] = ast.F1.[site].Idx + 1 &&
+                         certAuthorityRow ast cb.CertNeedId.[idx].Idx site owner n ContractKind.Require revision
+            elif valid && role = COVER_EXTERNAL then
+                valid <- certExternalCover ast ex cb.CertNeedId.[idx].Idx (cb.CertSite.[idx].Idx - 1) owner n revision cb.I64Pool (b + 2) count
+            elif valid && role = COVER_MATCH then valid <- certMatchCover ast ex n cb.I64Pool (b + 2) count
+            elif valid && role = COVER_DIVISOR then
+                let proof = cb.I64Pool.[b + 3]
+                let value = cb.I64Pool.[b + 4]
+                valid <- cb.I64Pool.[b + 2] = certDivisorOperand ast ex n + 1 &&
+                         ((proof = 1 && value > 0) || (proof = 2 && value < 0) || (proof = 3 && value <> 0))
+            elif valid && role = COVER_POWER then valid <- cb.I64Pool.[b + 2] = ast.F3.[n].Idx + 1
+            elif valid && role = COVER_RANGE then
+                let start = phgValueArgs ast n
+                let kind = ast.F4.[n].Idx
+                let p = if kind = int CallKind.Clamp then 0 else allocationCountOperand kind
+                valid <- start >= 0 && p >= 0 && start < ex.Length - p && cb.I64Pool.[b + 2] = ex.[start + p] + 1 &&
+                         (kind <> int CallKind.Clamp || (start <= ex.Length - 2 && cb.I64Pool.[b + 3] = ex.[start + 1] + 1))
+            elif valid && role = COVER_ARENA then
+                let root = cb.I64Pool.[b + 2] - 1
+                let start = phgValueArgs ast n
+                valid <- root >= 0 && root < ast.Kind.Length && start >= 0 && start < ex.Length
+                if ast.F4.[n].Idx = int CallKind.ArenaCreateWithFloor then
+                    valid <- valid && root = n && count = 3 && cb.I64Pool.[b + 3] > 0 &&
+                             cb.I64Pool.[b + 3] <= cb.I64Pool.[b + 4] && cb.I64Pool.[b + 4] <= 1152921504606846976
+                else
+                    valid <- valid && count >= 4 && certArenaProducer ast ex.[start] root
+                    let limit = cb.I64Pool.[b + 3]
+                    let mutable j = 2
+                    while valid && j < count do
+                        decreases (count - j)
+                        let term = cb.I64Pool.[b + 2 + j]
+                        let balance = cb.I64Pool.[b + 3 + j]
+                        valid <- term > 0 && term <= limit && (balance = -1 || balance > 0)
+                        j <- j + 2
+            elif valid && role = COVER_ABI then
+                let mutable j = b + 2
+                while j < b + 10 && valid do
+                    decreases (b + 10 - j)
+                    valid <- cb.I64Pool.[j] >= 1 && cb.I64Pool.[j] <= 4294967296
+                    j <- j + 1
+                let lo = certCoverEndpoint cb.I64Pool (b + 4)
+                let hi = certCoverEndpoint cb.I64Pool (b + 6)
+                valid <- valid && certCoverEndpoint cb.I64Pool (b + 2) <= lo && lo <= hi && hi <= certCoverEndpoint cb.I64Pool (b + 8)
+            elif valid && role = COVER_SELECT then
+                let call = cb.I64Pool.[b + 2] - 1
+                valid <- call >= 0 && call < ast.Kind.Length && ast.Kind.[call] = NodeKind.Call &&
+                         ast.F4.[call].Idx = int CallKind.BitsSelect && ast.F3.[call].Idx = 3
+                if valid then
+                    let start = phgValueArgs ast call
+                    valid <- start >= 0 && start <= ex.Length - 3 && cb.I64Pool.[b + 3] = ex.[start] + 1 &&
+                             cb.I64Pool.[b + 4] = certMix64 (n + 1) (ex.[start + 1] + 1) &&
+                             cb.I64Pool.[b + 5] = certMix64 (n + 1) (ex.[start + 2] + 1)
+            elif valid && role = COVER_CALLERS then
+                let fi = ast.Owner.[n]
+                let dn = phgFunctionWord ast.Checks.[0].Contracts fi FnSlot.DeclNode
+                valid <- owner = fi + 1 && dn >= 0 && dn < ast.DirectCalls.Length && ast.DirectCalls.[dn] = count / 2
+                let mutable call = if valid then ast.FirstCaller.[dn] else -1
+                let mutable pos = 0
+                let mutable walked = 0
+                while valid && call >= 0 && call < ast.Kind.Length && walked < ast.Kind.Length do
+                    decreases (ast.Kind.Length - walked)
+                    walked <- walked + 1
+                    if ast.Kind.[call] = NodeKind.Call && ast.Target.[call] = fi &&
+                       (ast.F4.[call].Idx = int CallKind.User || ast.F4.[call].Idx = int CallKind.FnLambda) then
+                        valid <- pos < count && cb.I64Pool.[b + 2 + pos] = call + 1
+                        pos <- pos + 2
+                    call <- ast.NextCaller.[call]
+                valid <- valid && call < 0 && pos = count
+            elif role = COVER_DOT then valid <- valid && count = 2
+            elif role = COVER_DISJOINT then valid <- valid && count = 1
+            elif role = COVER_SIMD then valid <- valid && count = (if ast.F3.[n].Idx = 10 then 8 elif ast.F3.[n].Idx = 9 then 9 else 10)
+            elif role = COVER_FORALL then
+                let dom = ast.F2.[n].Idx
+                if ast.F3.[n].Idx < 0 && dom >= 0 && dom < ast.Kind.Length && ast.Kind.[dom] = NodeKind.ArrLit then
+                    let start = ast.F1.[dom].Idx
+                    valid <- valid && count = ast.F2.[dom].Idx && start >= 0 && start <= ex.Length - count
+                    let mutable j = 0
+                    while valid && j < count do
+                        decreases (count - j)
+                        valid <- cb.I64Pool.[b + 2 + j] = certMix64 ast.F4.[n].Idx ex.[start + j]
+                        j <- j + 1
+                elif ast.F3.[n].Idx >= 0 then valid <- valid && count = 1
+            valid
+
+/// Reconstitute only the separate source section. The caller must also
+/// check its scope against the destination syntax before admitting a row.
+let certReadSource (cb: CertBufSoA) (idx: int) (sp: int array) (off: int) : unit =
+    if idx >= 0 && idx < cb.SourceFacts.Length &&
+       ((cb.CertFamily.[idx].Val = CFAM_SEQ && (cb.CertFlags.[idx].Bits = CSEQ_SYMBOLIC_SIZED || cb.CertFlags.[idx].Bits = CSEQ_COVER)) ||
+        (cb.CertFamily.[idx].Val = CFAM_SEQUENT_DAG && cb.CertI32Off.[idx].Idx >= 0 && cb.CertI32Off.[idx].Idx <= cb.I32Pool.Length - 6 &&
+         cb.I32Pool.[cb.CertI32Off.[idx].Idx + 3].Idx = CDAG_STEP_INSTANCE)) &&
+       off > 0 && off <= sp.Length then
+        let size = sp.[off - 1]
+        if size > 0 && size < off then
+            let facts : int array = Array.zeroCreate size
+            Array.blit sp (off - 1 - size) facts 0 size
+            cb.SourceFacts.[idx] <- facts
+
+let certSourceMatches (cb: CertBufSoA) (idx: int) (sp: int array) (off: int) : bool =
+    let f = cb.SourceFacts.[idx]
+    let a = cb.CertI32Off.[idx].Idx
+    let b = cb.CertI64Off.[idx].Idx
+    let data = cb.I64Pool
+    let mutable valid = f.Length >= 4 && off > f.Length && off <= sp.Length && sp.[off - 1] = f.Length &&
+                        f.[0] = cb.CertGoalHash.[idx] && f.[1] = cb.CertOwner.[idx].Idx
+    let mutable i = 0
+    while valid && i < f.Length do
+        decreases (f.Length - i)
+        let at = off - 1 - f.Length + i
+        valid <- at >= 0 && at < sp.Length && f.[i] = sp.[at]
+        i <- i + 1
+    if not valid then false
+    elif cb.CertFamily.[idx].Val = CFAM_SEQUENT_DAG then
+        valid <- f.Length >= 7 && (f.Length - 7) % 3 = 0 && a >= 0 && a <= cb.I32Pool.Length - 6 &&
+                 b >= 0 && b <= data.Length - 4 && f.[2] = data.[b + 2] && f.[3] = cb.CertSite.[idx].Idx &&
+                 f.[4] = cb.I32Pool.[a + 4].Idx && f.[5] = cb.I32Pool.[a + 5].Idx
+        let mutable leaf = certMix64 CDAG_STEP_INSTANCE f.Length
+        i <- 0
+        while valid && i < f.Length do
+            decreases (f.Length - i)
+            leaf <- certMix64 leaf f.[i]
+            i <- i + 1
+        valid && b >= 0 && b < data.Length && data.[b] = leaf
+    elif cb.CertFlags.[idx].Bits = CSEQ_COVER then
+        let count = f.Length - 4
+        valid <- count > 0 && a >= 0 && a <= cb.I32Pool.Length - 3 && b >= 0 && b <= data.Length - count - 2 &&
+                 f.[2] = data.[b] && f.[3] = cb.I32Pool.[a + 1].Idx && cb.I32Pool.[a + 2].Idx = count
+        i <- 0
+        while valid && i < count do
+            decreases (count - i)
+            valid <- f.[4 + i] = data.[b + 2 + i]
+            i <- i + 1
+        if not valid || f.Length < 4 then false
+        elif f.[3] <> COVER_FORALL then true
+        else
+            match cb.SourceAst with
+            | Some ast -> certCoverMatches cb idx ast cb.SourceArgs (cb.I32Pool.[a].Idx - 1) f.[1] f.[2] f.[0]
+            | None -> false
+    elif cb.CertGoalTag.[idx].Val = CGOAL_CONTRACT then
+        let current =
+            match cb.SourceAst with
+            | None -> false
+            | Some ast ->
+                let domain = if f.Length = 7 then f.[3] - 1 else -1
+                let pred = if f.Length = 7 then f.[4] - 1 else -1
+                domain >= 0 && domain < ast.Kind.Length && pred >= 0 && pred < ast.Kind.Length &&
+                ast.Kind.[pred] = NodeKind.Forall && ast.F2.[pred].Idx = domain && ast.F3.[pred].Idx < 0 &&
+                (ast.Kind.[domain] <> NodeKind.ArrLit || ast.F2.[domain].Idx = 0)
+        current && f.Length = 7 && a >= 0 && a <= cb.I32Pool.Length - 2 && b >= 0 && b <= data.Length - 3 &&
+        f.[2] = data.[b + 2] && f.[3] = cb.I32Pool.[a].Idx && f.[4] = cb.I32Pool.[a + 1].Idx &&
+        f.[5] = data.[b] && f.[6] = 0 && data.[b + 1] = f.[6]
+    else
+        f.Length = 12 && b >= 0 && b <= data.Length - CSEQ_BOUND_WORDS && off >= 0 && off <= sp.Length - CSEQ_INDEX_FACTS &&
+        f.[2] = data.[b] && f.[3] = sp.[off + 3] && f.[4] = data.[b + 1] && f.[5] = data.[b + 4] &&
+        f.[6] = data.[b + 5] && f.[7] = data.[b + 7] && f.[8] = data.[b + 6] && f.[9] = data.[b + 8] &&
+        f.[10] = data.[b + 9] && f.[11] = data.[b + 10]
+
+/// Replay a lemma application against the declaration and every linked
+/// requirement and descent row before projecting its conclusion.
+/// @spec-rule: rule.prove.premise@0039, rule.saturation.dependencies@0239
+let certCurrentFact (ast: AstSoA) (hdr: int array) (cts: PhgCtsSoA) (row: int) : bool =
+    if not (phgCurrentJudgment ast hdr cts row) then false
+    elif cts.Rows.Packed.[row].Kind <> int ContractKind.TheoremApp then phgCheckDecided cts row
+    else
+        let call = cts.Rows.Pred.[row].Idx - 1
+        let pos = row * PHG_SUPPORT_WORDS
+        let first = cts.Support.[pos + PHG_PREMISE_FIRST] - 1
+        let decl = cts.Support.[pos + PHG_PROOF_DECL] - 1
+        cts.Rows.Packed.[row].Discharge = int ContractDischarge.Kernel &&
+        call >= 0 && call < ast.Kind.Length && ast.Kind.[call] = NodeKind.Call &&
+        ast.F4.[call].Idx = int CallKind.User && decl >= 0 && decl < ast.Kind.Length &&
+        phgProofDecl ast cts call = decl && first >= 0 && first <= row &&
+        phgLemmaPremises ast hdr cts row cts.Rows.Owner.[row].Idx call decl cts.Support.[pos + 8] true = first
+
+let certDecidedSupport (cts: PhgCtsSoA) (row: int) : int =
+    let pos = row * PHG_SUPPORT_WORDS
+    let w = cts.Support
+    let rows = cts.Rows
+    if rows.Packed.[row].Kind = int ContractKind.TheoremApp then
+        let first = w.[pos + PHG_PREMISE_FIRST] - 1
+        let mutable proof = certMix64 (certMix64 rows.Clause.[row].Idx rows.Pred.[row].Idx) w.[pos + PHG_PROOF_DECL]
+        let mutable i = first
+        while i >= 0 && i < row do
+            decreases (row - i)
+            proof <- certMix64 (certMix64 proof rows.Packed.[i].Kind) rows.Pred.[i].Idx
+            i <- i + 1
+        certMix64 proof (row - first)
+    else
+        certMix64 (certMix64 w.[pos + PHG_ORDER_RULE] w.[pos + PHG_FORMULA])
+                  (certMix64 w.[pos + PHG_SCOPE_RULE] w.[pos + PHG_SCOPE_MASK])
+
+/// Recheck the reciprocal PHG edges and the live predicate after import
+/// or mutation. A matching certificate hash alone does not project a check.
+/// @spec-rule: rule.check.elided-gives-then-branch@0034, rule.saturation.revision@0239
+let certCurrentCheck (ast: AstSoA) (cb: CertBufSoA) (child: int) (oi: int) (site: int) (pred: int) (revision: int) : bool =
+    if site <= 0 || site > ast.Kind.Length || child < 0 || child >= cb.CertFamily.Length ||
+       pred <= 0 || pred > ast.Kind.Length || ast.Kind.[site - 1] <> NodeKind.Check ||
+       ast.CheckPredicate.[site - 1].Idx <> pred || ast.F2.[site - 1].Idx + 1 <> pred || not (phgElidesCheck ast (site - 1)) then false
+    else
+        let view = ast.Checks.[0]
+        let cts = view.Contracts
+        let obs = view.Obligations
+        let row = cb.CertNeedId.[child].Idx
+        let b = cb.CertI64Off.[child].Idx
+        revision = cts.Revision && row >= 0 && row < cts.Rows.Owner.Length && row < cts.Support.Length / PHG_SUPPORT_WORDS &&
+        oi >= 0 && oi < obs.Site.Length && oi < view.Header.[phgHdrSlot PhgHdrSlot.ObCnt] &&
+        obs.CheckRow.[oi].Idx = row + 1 && obs.Kind.[oi] = ObligationKind.ContractCheck &&
+        obs.Status.[oi] = ObligationStatus.Static && obs.Site.[oi].Idx = site &&
+        cts.Support.[row * PHG_SUPPORT_WORDS + PHG_CHECK_WITNESS] = oi + 1 &&
+        cts.Rows.Owner.[row].Idx = cb.CertOwner.[child].Idx && cts.Rows.Clause.[row].Idx = site && cts.Rows.Pred.[row].Idx = pred &&
+        cts.Rows.Packed.[row].Kind = int ContractKind.Check && cts.Rows.Packed.[row].Discharge = int ContractDischarge.Proved &&
+        phgCurrentJudgment ast view.Header cts row && phgCheckDecided cts row &&
+        b >= 0 && b <= cb.I64Pool.Length - 4 && cb.I64Pool.[b] = certDecidedSupport cts row
+
+let certLiveCheckProjection (ast: AstSoA) (cb: CertBufSoA) (idx: int) (oi: int) (site: int) (revision: int) : bool =
+    if idx < 0 || idx >= cb.CertFamily.Length || cb.CertFamily.[idx].Val <> CFAM_SEQUENT_DAG then false
+    else
+        let a = cb.CertI32Off.[idx].Idx
+        let b = cb.CertI64Off.[idx].Idx
+        cb.CertI32Len.[idx].Idx = 6 && a >= 0 && a <= cb.I32Pool.Length - 6 && cb.I32Pool.[a + 3].Idx = CDAG_STEP_CHECK &&
+        cb.CertI64Len.[idx].Idx = 4 && b >= 0 && b <= cb.I64Pool.Length - 4 && cb.I64Pool.[b + 3] = revision &&
+        certCurrentCheck ast cb cb.I32Pool.[a + 4].Idx oi site cb.I32Pool.[a + 5].Idx revision
+
+let certMatchesSingleLeaf (cb: CertBufSoA) (idx: int) (leaf: int) : bool =
+    if idx < 0 || idx >= cb.CertFamily.Length || leaf = 0 then false
+    else
+        let pos = cb.CertPremiseOff.[idx].Idx
+        cb.CertPremiseLen.[idx].Idx = 1 && pos >= 0 && pos < cb.I64Pool.Length &&
+        cb.I64Pool.[pos] = leaf && cb.CertPremiseHash.[idx] = certSinglePremiseHash cb.CertSite.[idx].Idx leaf
 
 /// Verify leaf-axiom premise binding for a certificate (`N7` RUP original-clause binding,
 /// Farkas active-row, CutSAT input-row, Octagon cycle-edge, E-Graph base-equality, & Sequent DAG leaf/goal binding).
@@ -3518,7 +4357,71 @@ let certVerifyLeafPremises (cb: CertBufSoA) (idx: int) (sitePrems: int array) (s
             // Fail closed: non-axiom-extracted bound certificates MUST carry >= 1 bound premise handle!
             ok <- false
         // 2. Family-specific leaf axiom & goal-root checks (closing `N7` across ALL proof-carrying families!)
-        if ok && fam = CFAM_PROP_RUP then
+        if ok && fam = CFAM_ALGEBRA then
+            ok <- cb.CertGoalTag.[idx].Val = CGOAL_DECL && cb.CertOwner.[idx].Idx = 0 &&
+                  fl = 0 && bLen = 0 && i32Len = 3 && i64Len = 3 &&
+                  i32Off >= 0 && i32Off <= cb.I32Pool.Length - 3 && i64Off >= 0 && i64Off <= cb.I64Pool.Length - 3
+            if ok then
+                let leaf = certAlgebraPremise cb.I32Pool.[i32Off].Idx cb.I32Pool.[i32Off + 1].Idx cb.I32Pool.[i32Off + 2].Idx cb.I64Pool.[i64Off] cb.I64Pool.[i64Off + 1] cb.I64Pool.[i64Off + 2]
+                ok <- certMatchesSingleLeaf cb idx leaf
+        elif ok && fam = CFAM_SEQ && fl = CSEQ_COVER then
+            ok <- bLen = 0 && i32Len = 3 && i64Len >= 3 && premLen = i64Len - 2 && sitePremLen = premLen &&
+                  i32Off >= 0 && i32Off <= cb.I32Pool.Length - 3 && i64Off >= 0 && i64Off <= cb.I64Pool.Length - i64Len &&
+                  premOff >= 0 && premOff <= cb.I64Pool.Length - premLen
+            if ok then
+                let role = cb.I32Pool.[i32Off + 1].Idx
+                let scope = cb.I64Pool.[i64Off + 1]
+                let owner = cb.CertOwner.[idx].Idx
+                let context = certIndexScope expectGoalHash owner cb.I64Pool.[i64Off]
+                let mutable fold = 1469598103934665603
+                let mutable j = 0
+                ok <- owner >= 0 && cb.CertGoalTag.[idx].Val = certCoverTag role &&
+                      certCoverCount role premLen
+                while j < premLen && ok do
+                    decreases (premLen - j)
+                    let fact = cb.I64Pool.[i64Off + 2 + j]
+                    let leaf = certCoverLeaf (certMix64 context scope) j fact
+                    let destination = sitePremOff + j
+                    ok <- sitePremOff >= 0 && destination >= sitePremOff && destination >= 0 && destination < sitePrems.Length &&
+                          fact <> 0 && leaf = cb.I64Pool.[premOff + j] && leaf = sitePrems.[destination]
+                    fold <- certMix64 fold leaf
+                    j <- j + 1
+                ok <- ok && cb.CertPremiseHash.[idx] = certComputePremiseHash cb.CertSite.[idx].Idx premLen fold
+        elif ok && fam = CFAM_SEQ && fl = CSEQ_SYMBOLIC_SIZED && i32Len = 0 then
+            let owner = cb.CertOwner.[idx].Idx
+            ok <- cb.CertGoalTag.[idx].Val = CGOAL_OBLIGATION && owner >= 0 && i64Len = CSEQ_BOUND_WORDS && bLen = 0 &&
+                  i64Off >= 0 && i64Off <= cb.I64Pool.Length - CSEQ_BOUND_WORDS &&
+                  premLen = 2 && premOff >= 0 && premOff <= cb.I64Pool.Length - 2 &&
+                  sitePremLen = CSEQ_INDEX_FACTS && sitePremOff >= 0 && sitePremOff <= sitePrems.Length - CSEQ_INDEX_FACTS &&
+                  sitePrems.[sitePremOff + 2] = certIndexRule expectGoalHash
+            if ok && sitePremOff >= 0 && sitePremOff <= sitePrems.Length - 7 then
+                let data = cb.I64Pool
+                let scope = certIndexFactScope expectGoalHash owner data.[i64Off] sitePrems.[sitePremOff + 3]
+                                sitePrems.[sitePremOff + 4] sitePrems.[sitePremOff + 5] sitePrems.[sitePremOff + 6]
+                let lowH = certIndexLower scope data.[i64Off + 2] data.[i64Off + 4]
+                let highH = certIndexUpper scope data.[i64Off + 3] data.[i64Off + 10] data.[i64Off + 1]
+                                data.[i64Off + 5] data.[i64Off + 7] data.[i64Off + 6] data.[i64Off + 8] data.[i64Off + 9]
+                let fold = certMix64 (certMix64 1469598103934665603 lowH) highH
+                ok <- data.[premOff] = lowH && data.[premOff + 1] = highH &&
+                      sitePrems.[sitePremOff] = lowH && sitePrems.[sitePremOff + 1] = highH &&
+                      cb.CertPremiseHash.[idx] = certComputePremiseHash cb.CertSite.[idx].Idx 2 fold &&
+                      data.[i64Off + 10] > 0 && data.[i64Off + 2] >= 0 && data.[i64Off + 3] >= 0 &&
+                      expectGoalHash = certIndexGoal cb.CertNeedId.[idx].Idx cb.CertSite.[idx].Idx owner data.[i64Off]
+                          (data.[i64Off + 10] - 1) (data.[i64Off + 2] - 1) (data.[i64Off + 3] - 1) data.[i64Off + 9]
+            else ok <- false
+        elif ok && fam = CFAM_SEQ && fl = CSEQ_SYMBOLIC_SIZED then
+            let owner = cb.CertOwner.[idx].Idx
+            ok <- cb.CertGoalTag.[idx].Val = CGOAL_CONTRACT && owner >= 0 && bLen = 0 && i32Len = 2 && i64Len = 3 &&
+                  sitePremLen = 1 && i32Off >= 0 && i32Off <= cb.I32Pool.Length - 2 && i64Off >= 0 && i64Off <= cb.I64Pool.Length - 3 &&
+                  certMatchesSingleLeaf cb idx (certEmptyPremise expectGoalHash owner cb.I64Pool.[i64Off + 2]
+                      cb.I32Pool.[i32Off].Idx cb.I32Pool.[i32Off + 1].Idx cb.I64Pool.[i64Off] cb.I64Pool.[i64Off + 1])
+        elif ok && fam = CFAM_SEQ && fl = CSEQ_SLICE_LEN then
+            ok <- cb.CertGoalTag.[idx].Val = CGOAL_OBLIGATION && cb.CertOwner.[idx].Idx = 0 &&
+                  expectGoalHash = certComputeGoalHash CGOAL_OBLIGATION cb.CertNeedId.[idx].Idx cb.CertSite.[idx].Idx (int ObligationKind.ArrBounds) 0 &&
+                  i32Len = 0 && i64Len = 4 && i64Off >= 0 && i64Off <= cb.I64Pool.Length - 4 &&
+                  certMatchesSingleLeaf cb idx (certSlicePremise cb.I64Pool.[i64Off] cb.I64Pool.[i64Off + 1] cb.I64Pool.[i64Off + 2] cb.I64Pool.[i64Off + 3])
+        elif ok && fam = CFAM_SEQ then ok <- false
+        elif ok && fam = CFAM_PROP_RUP then
             // N7: Every original RUP clause (`isOrig = 1`) MUST have its exact canonical literal hash in `sitePrems`!
             if sitePremLen <= 0 || i32Len < 4 || i32Off < 0 || i32Off + i32Len > cb.I32Pool.Length then
                 ok <- false
@@ -3603,7 +4506,7 @@ let certVerifyLeafPremises (cb: CertBufSoA) (idx: int) (sitePrems: int array) (s
                 ok <- false
             else
                 let edgeCnt = cb.I32Pool.[i32Off].Idx
-                if edgeCnt < 1 || i32Len < 1 + edgeCnt * 3 || i64Len < edgeCnt then ok <- false
+                if edgeCnt < 1 || edgeCnt > (i32Len - 1) / 3 || i32Len <> 1 + edgeCnt * 3 || i64Len <> edgeCnt then ok <- false
                 else
                     let mutable ei = 0
                     while ei < edgeCnt && ok do
@@ -3618,7 +4521,7 @@ let certVerifyLeafPremises (cb: CertBufSoA) (idx: int) (sitePrems: int array) (s
                         ei <- ei + 1
         elif ok && fam = CFAM_EQUALITY_EGRAPH then
             // Every asserted base equality step (`kind = 1`) MUST match a bound site premise hash!
-            if (fl <> CEQ_COMPACT && fl <> CEQ_FULL_ARITY4) || i32Len < 4 || i32Off < 0 || i32Off + i32Len > cb.I32Pool.Length then
+            if (fl <> CEQ_COMPACT && fl <> CEQ_FULL_ARITY4 && fl <> CEQ_RETURN) || i32Len < 4 || i32Off < 0 || i32Off + i32Len > cb.I32Pool.Length then
                 ok <- false
             else
                 let nodeStride = if fl = CEQ_FULL_ARITY4 then 8 else 3
@@ -3665,6 +4568,14 @@ let certVerifyLeafPremises (cb: CertBufSoA) (idx: int) (sitePrems: int array) (s
                         if sOp = CDAG_STEP_FACT then
                             let leafH = cb.I64Pool.[i64Off + s * 4 + 1]
                             if sitePremLen <= 0 || not (certPremiseInSlice sitePrems sitePremOff sitePremLen leafH) then ok <- false
+                        elif sOp = CDAG_STEP_INSTANCE then
+                            let leaf = cb.I64Pool.[i64Off]
+                            ok <- stepCnt = 1 && premLen = 1 && sitePremLen = 1 && certMatchesSingleLeaf cb idx leaf &&
+                                  certPremiseInSlice sitePrems sitePremOff sitePremLen leaf && certSourceMatches cb idx sitePrems sitePremOff
+                        elif sOp = CDAG_STEP_CHECK then
+                            let leaf = certCheckProjectionLeaf cb.I64Pool.[i64Off + 2] cb.I64Pool.[i64Off] expectGoalHash cb.I64Pool.[i64Off + 3]
+                            ok <- stepCnt = 1 && premLen = 1 && sitePremLen = 1 && certMatchesSingleLeaf cb idx leaf &&
+                                  certPremiseInSlice sitePrems sitePremOff sitePremLen leaf
                         s <- s + 1
                     let rootConcl = cb.I64Pool.[i64Off + (stepCnt - 1) * 4 + 1]
                     if rootConcl <> expectGoalHash then ok <- false
@@ -3684,14 +4595,21 @@ let certVerifyBoundOne (cb: CertBufSoA) (ws: WorkingScratchSoA) (idx: int)
        expectNeedId < 0 || expectSite < 0 || expectPremiseHash = 0 || expectGoalHash = 0 then
         if idx >= 0 && idx < cb.CertVerdict.Length then cb.CertVerdict.[idx] <- byteTag CERT_VERDICT_REJECTED
         CERT_VERDICT_REJECTED
-    elif cb.CertGoalTag.[idx].Val = CGOAL_NONE ||
+    elif sitePremOff < 0 || sitePremLen < 0 || sitePremOff > sitePrems.Length - sitePremLen ||
+         (sitePremLen = CSEQ_INDEX_FACTS && sitePrems.[sitePremOff + 2] = certIndexRule expectGoalHash &&
+          (cb.CertFamily.[idx].Val <> CFAM_SEQ || cb.CertFlags.[idx].Bits <> CSEQ_SYMBOLIC_SIZED ||
+           cb.CertGoalTag.[idx].Val <> CGOAL_OBLIGATION)) ||
+         cb.CertGoalTag.[idx].Val = CGOAL_NONE ||
          cb.CertNeedId.[idx].Idx <> expectNeedId ||
          cb.CertSite.[idx].Idx <> expectSite ||
          cb.CertPremiseHash.[idx] <> expectPremiseHash ||
          cb.CertGoalHash.[idx] <> expectGoalHash then
         cb.CertVerdict.[idx] <- byteTag CERT_VERDICT_REJECTED
         CERT_VERDICT_REJECTED
-    elif not (certVerifyLeafPremises cb idx sitePrems sitePremOff sitePremLen expectGoalHash) then
+    elif (cb.CertFamily.[idx].Val = CFAM_SEQ &&
+          (cb.CertFlags.[idx].Bits = CSEQ_SYMBOLIC_SIZED || cb.CertFlags.[idx].Bits = CSEQ_COVER) &&
+          not (certSourceMatches cb idx sitePrems sitePremOff)) ||
+         not (certVerifyLeafPremises cb idx sitePrems sitePremOff sitePremLen expectGoalHash) then
         cb.CertVerdict.[idx] <- byteTag CERT_VERDICT_REJECTED
         CERT_VERDICT_REJECTED
     else
@@ -3917,7 +4835,7 @@ let emittedEnsureRealCap (em: EmittedSoA) (need: int) : bool =
 let emittedRecordRealConst (em: EmittedSoA) (emRow: int) (realFmtTag: int) (bits: int) : int =
     require (em.Counts.Length >= EC_LEN && emRow >= 0 && realFmtTag >= 1 && realFmtTag <= 5)
     let c = em.Counts.[EC_REAL_CNT]
-    if c >= 0 && emittedEnsureRealCap em (c + 1) &&
+    if c >= 0 && c < 9223372036854775807 && emittedEnsureRealCap em (c + 1) &&
        c < em.ConstRealEmRow.Length && c < em.ConstRealFmt.Length && c < em.ConstRealBits.Length then
         em.ConstRealEmRow.[c] <- nodeIndex emRow
         em.ConstRealFmt.[c] <- byteTag realFmtTag
@@ -3932,7 +4850,7 @@ let emittedAppendArg (em: EmittedSoA) (childRow: int) : int =
     require (em.Counts.Length >= EC_LEN)
     ensure fun r -> r >= -1 && r < em.Args.Length
     let top = em.Counts.[EC_ARG_TOP]
-    if top >= 0 && emittedEnsureArgCap em (top + 1) && top < em.Args.Length then
+    if top >= 0 && top < 9223372036854775807 && emittedEnsureArgCap em (top + 1) && top < em.Args.Length then
         em.Args.[top] <- nodeIndex childRow
         em.Counts.[EC_ARG_TOP] <- top + 1
         top
@@ -3946,7 +4864,7 @@ let emittedAppendNode (em: EmittedSoA) (kind: int) (flags: int) (originFormRow: 
     require (em.Counts.Length >= EC_LEN && kind >= 1 && kind <= 255 && flags >= 0 && flags <= 65535 && argStart >= 0 && argCount >= 0 && monoInstanceId >= 0)
     ensure fun r -> r >= -1 && r < em.Kind.Length
     let row = em.Counts.[EC_CNT]
-    if row < 0 || not (emittedEnsureRowCap em (row + 1)) ||
+    if row < 0 || row >= 9223372036854775807 || not (emittedEnsureRowCap em (row + 1)) ||
        row >= em.Kind.Length || row >= em.Flags.Length || row >= em.OriginFormRow.Length ||
        row >= em.MonoInstanceId.Length || row >= em.TypeId.Length || row >= em.ArgStart.Length ||
        row >= em.ArgCount.Length || row >= em.Widths.Length || row >= em.ProvenWidth.Length ||
@@ -4274,7 +5192,7 @@ let phgCertWireDecodeAndVerify (src: int array) (off: int) (endLim: int)
         let bCnt = src.[off + 5]
         let spCnt = src.[off + 6]
         if cCnt < 0 || i32Cnt < 0 || i64Cnt < 0 || bCnt < 0 || spCnt < 0 ||
-           cCnt > 10000000 || i32Cnt > 100000000 || i64Cnt > 100000000 || bCnt > 100000000 || spCnt > 100000000 then -1
+           cCnt > (endLim - off) / WIRE_CERT_ROW_WORDS || i32Cnt > endLim - off || i64Cnt > endLim - off || bCnt / 8 > endLim - off || spCnt > endLim - off then -1
         else
             let bWords = (bCnt + 7) / 8
             let payloadLen = WIRE_CERT_HDR_WORDS + cCnt * WIRE_CERT_ROW_WORDS + i32Cnt + i64Cnt + bWords + spCnt
@@ -4459,7 +5377,7 @@ let certBufImportSliceRebased (dstCbBox: CertBufSoA array) (srcCb: CertBufSoA) (
                             while s < stepCnt do
                                 invariant (0 <= s && s <= stepCnt)
                                 decreases (stepCnt - s)
-                                if d1.I32Pool.[stepBase + s * 3].Idx = CDAG_STEP_CHILD_CERT then
+                                if certChildStep d1.I32Pool.[stepBase + s * 3].Idx then
                                     let child = d1.I32Pool.[stepBase + s * 3 + 1].Idx
                                     if child >= srcStart && child < srcEnd then
                                         d1.I32Pool.[stepBase + s * 3 + 1] <- nodeIndex (child + delta)
@@ -4490,6 +5408,7 @@ let certBufImportSliceRebased (dstCbBox: CertBufSoA array) (srcCb: CertBufSoA) (
                     d1.CertI64Len.[dstI] <- nodeIndex l64
                     d1.CertByteOff.[dstI] <- nodeIndex dBOff
                     d1.CertByteLen.[dstI] <- nodeIndex lB
+                    d1.SourceFacts.[dstI] <- srcCb.SourceFacts.[k]
                     d1.CertVerdict.[dstI] <- srcCb.CertVerdict.[k]
                     d1.Hdr.[CH_CERT_CNT] <- dstI + 1
                     if fam >= 0 && fam <= 63 then
@@ -4555,43 +5474,21 @@ let certBufCloneInPlace (dstCbBox: CertBufSoA array) (srcIdx: int) : int =
             d1.CertI64Len.[curCnt] <- nodeIndex (if l64 > 0 then l64 else 0)
             d1.CertByteOff.[curCnt] <- nodeIndex dBOff
             d1.CertByteLen.[curCnt] <- nodeIndex (if lB > 0 then lB else 0)
+            d1.SourceFacts.[curCnt] <- d1.SourceFacts.[srcIdx]
             d1.CertVerdict.[curCnt] <- d1.CertVerdict.[srcIdx]
             d1.Hdr.[CH_CERT_CNT] <- curCnt + 1
             if fam >= 0 && fam <= 63 then
                 d1.Hdr.[CH_FAM_MASK] <- d1.Hdr.[CH_FAM_MASK] ||| (1 <<< fam)
             curCnt
 
-/// Rebase a verified `CFAM_SEQUENT_DAG` certificate's goal conclusion hash from `oldGoalH` to `newGoalH`
-/// when a shard/cached contract row is re-indexed to a new parent `NeedId` (`row = first + projection`).
-/// Only rewrites non-`CDAG_STEP_FACT` step hashes matching `oldGoalH` so `CDAG_STEP_FACT` leaf premises stay untouched.
-let certRebindSequentGoal (cb: CertBufSoA) (cIdx: int) (oldGoalH: int) (newGoalH: int) : unit =
-    if cIdx >= 0 && cIdx < cb.Hdr.[CH_CERT_CNT] && cIdx < cb.CertFamily.Length &&
-       oldGoalH <> 0 && newGoalH <> 0 && oldGoalH <> newGoalH &&
-       cb.CertFamily.[cIdx].Val = CFAM_SEQUENT_DAG then
-        let i32Off = cb.CertI32Off.[cIdx].Idx
-        let i32Len = cb.CertI32Len.[cIdx].Idx
-        let i64Off = cb.CertI64Off.[cIdx].Idx
-        let i64Len = cb.CertI64Len.[cIdx].Idx
-        if i32Len >= 3 && i32Off >= 0 && i32Off + i32Len <= cb.I32Pool.Length &&
-           i64Off >= 0 && i64Off + i64Len <= cb.I64Pool.Length then
-            let stepCnt = cb.I32Pool.[i32Off].Idx
-            let renCnt = cb.I32Pool.[i32Off + 1].Idx
-            let mrenCnt = cb.I32Pool.[i32Off + 2].Idx
-            let stepBase = i32Off + 3 + renCnt * 2 + mrenCnt * 2
-            if stepCnt >= 1 && renCnt >= 0 && mrenCnt >= 0 &&
-               stepBase >= i32Off && stepBase + stepCnt * 3 <= i32Off + i32Len &&
-               i64Len >= stepCnt * 4 then
-                let mutable s = 0
-                while s < stepCnt do
-                    invariant (0 <= s && s <= stepCnt)
-                    decreases (stepCnt - s)
-                    let sOp = cb.I32Pool.[stepBase + s * 3].Idx
-                    if sOp <> CDAG_STEP_FACT then
-                        let hPos = i64Off + s * 4
-                        if hPos >= 0 && hPos + 1 < cb.I64Pool.Length then
-                            if cb.I64Pool.[hPos] = oldGoalH then cb.I64Pool.[hPos] <- newGoalH
-                            if cb.I64Pool.[hPos + 1] = oldGoalH then cb.I64Pool.[hPos + 1] <- newGoalH
-                    s <- s + 1
+/// @spec-rule: rule.saturation.identity@0239
+let certRelocateRow (cb: CertBufSoA) (ci: int) (oldRow: int) (newRow: int) (site: int) (tag: int) (goal: int) : bool =
+    if ci < 0 || ci >= cb.Hdr.[CH_CERT_CNT] || ci >= cb.CertFamily.Length || newRow < 0 ||
+       cb.CertNeedId.[ci].Idx <> oldRow || cb.CertSite.[ci].Idx <> site ||
+       cb.CertGoalTag.[ci].Val <> tag || cb.CertGoalHash.[ci] <> goal then false
+    else
+        cb.CertNeedId.[ci] <- nodeIndex newRow
+        true
 
 /// Encode a complete versioned 256-bit checksummed Wire Bundle (`CLEFWIR1`):
 ///   - `UnitDigest0..3` (256-bit unit identity)
@@ -4605,7 +5502,9 @@ let phgWireBundleEncode (f: FormSoA) (unitD: int array) (cb: CertBufSoA) (sitePr
     let fWords = phgWireFormConstWords f
     let cWords = phgCertWireRequiredWords cb sitePremCnt
     let bLim = if bindCnt <= formSiteRows.Length && bindCnt <= sitePremOffs.Length && bindCnt <= sitePremLens.Length then bindCnt else 0
-    if fWords < 0 || cWords < 0 || bLim < 0 || bLim > 100000000 || fWords > 1000000000 || cWords > 1000000000 then
+    let space = ARENA_MAX_WORDS - WIRE_BUNDLE_HDR_WORDS - FREEZE_DIGEST_WORDS
+    if fWords < 0 || cWords < 0 || bLim <> bindCnt || fWords > space || cWords > space - fWords ||
+       bLim > (space - fWords - cWords) / 3 then
         Array.zeroCreate 0
     else
     let payloadWords = WIRE_BUNDLE_HDR_WORDS + fWords + cWords + bLim * 3

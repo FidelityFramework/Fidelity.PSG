@@ -254,9 +254,9 @@ let symTypeVisitCreate (initCap: int) : SymTypeVisit =
       Len = 0 }
 
 let symTypeVisitAdd (v: SymTypeVisit) (id: int) : unit =
-    if id >= 0 && symIntMapGet v.Seen id = 0 then
+    let n = v.Len
+    if id >= 0 && n >= 0 && n < 9223372036854775807 && symIntMapGet v.Seen id = 0 then
         symIntMapSet v.Seen id 1
-        let n = v.Len
         if n >= v.Queue.Length then
             v.Queue <- symGrowIntCol v.Queue n (symNextCap v.Queue.Length (n + 1))
         if n >= 0 && n < v.Queue.Length then
@@ -1810,7 +1810,7 @@ let symSigElemC3 (sym: SymStore) (ei: int) : int =
     if ei >= 0 && ei < a.Length then a.[ei] else 0
 
 let symSigElemSetEntry (sym: SymStore) (ei: int) (sigIdx: int) (c1: int) (c2: int) (c3: int) (node1: int) : unit =
-    if ei >= 0 then
+    if ei >= 0 && ei < 9223372036854775807 then
         symSigElemEnsureCap sym (ei + 1)
         let se = sym.SigElems
         let c = se.Count
@@ -1831,7 +1831,7 @@ let symSigElemSetEntry (sym: SymStore) (ei: int) (sigIdx: int) (c1: int) (c2: in
         if ei < a6.Length then a6.[ei] <- 0
 
 let symSigElemSetCsTp (sym: SymStore) (ei: int) (startIdx: int) (cnt: int) : unit =
-    if ei >= 0 then
+    if ei >= 0 && ei < 9223372036854775807 then
         symSigElemEnsureCap sym (ei + 1)
         let se = sym.SigElems
         let a5 = se.CsTpStart
@@ -2404,7 +2404,7 @@ let symEnsureLiveBodyCap (sym: SymStore) (needEntries: int) : unit =
 let symFnPtrMarkUsed (sym: SymStore) (id: int) : unit =
     if id >= 0 then
         let w = id / 30
-        if w >= sym.Aux.FnPtrUsed.Length then
+        if w >= 0 && w < 9223372036854775807 && w >= sym.Aux.FnPtrUsed.Length then
             sym.Aux.FnPtrUsed <- symGrowIntColAll sym.Aux.FnPtrUsed (symNextCap sym.Aux.FnPtrUsed.Length (w + 1))
         let a = sym.Aux.FnPtrUsed
         if w >= 0 && w < a.Length then a.[w] <- a.[w] ||| (1 <<< (id % 30))
@@ -3002,7 +3002,8 @@ let phgBeginJudgments (store: PhgCtsSoA) (nodes: int) : int =
     store.ProofSym <- phgEmptyProofSym
     store.ProofTokens <- tokenSoaCreate 0
     store.ProofSource <- Array.zeroCreate 0
-    store.Operands <- phgOperandGraph (max 0 (nodes - 1)) (Array.zeroCreate 0)
+    let operandCount = if nodes > 0 then nodes - 1 else 0
+    store.Operands <- phgOperandGraph operandCount (Array.zeroCreate 0)
     store.Revision
 
 /// Prefix syntax survives suffix builds. No previous query, consumer or
@@ -4629,7 +4630,7 @@ let phgZeroContains (sym: SymStore) (root: int) (target: int) : bool =
         let pushTy (t: int) : unit =
             if t >= int TypeRange.RecBase && t < int TypeRange.OptBase && symIntMapGet seen t = 0 then
                 symIntMapSet seen t 1
-                if qLen >= q.Length then q <- symGrowIntColAll q (symNextCap q.Length (qLen + 1))
+                if qLen >= 0 && qLen < 9223372036854775807 && qLen >= q.Length then q <- symGrowIntColAll q (symNextCap q.Length (qLen + 1))
                 if qLen >= 0 && qLen < q.Length then
                     q.[qLen] <- t
                     qLen <- qLen + 1
@@ -4959,12 +4960,13 @@ let phgCaptureInputs (ast: AstSoA) (cts: PhgCtsSoA) (row: int) (root: int) : uni
     let stop = phgInputLength facts.[0]
     let data = facts.[0].ProofWords
     let mutable formal = mark
-    while ok && formal <= pathStart - 3 do
+    if formal < 0 || pathStart < formal || first < pathStart then ok <- false
+    while ok && formal >= 0 && pathStart >= 3 && formal <= pathStart - 3 do
         decreases (pathStart - formal)
         data.[formal + 2] <- seen.[data.[formal]]
         formal <- formal + 3
     let mutable path = pathStart
-    while ok && path <= first - 5 do
+    while ok && path >= 0 && first >= 5 && path <= first - 5 do
         decreases (first - path)
         let guard = data.[path + 3]
         let guardNode = if guard > 0 then guard - 1 else -1 - guard
@@ -5197,50 +5199,97 @@ let phgProofActual (ast: AstSoA) (cts: PhgCtsSoA) (call: int) (node: int) : int 
             if ok then arg else -1
 
 /// @spec-rule: rule.arithmetic.integer-exact@0044, rule.saturation.evidence@0239
-let rec phgDirection (ast: AstSoA) (cts: PhgCtsSoA) (node: int) (call: int) (basis: int) : PhgDirection =
-    if node < 0 || node >= ast.Kind.Length || ast.Ty.[node].Idx <> int PrimType.Int || ast.StorageEffects.[node] <> 0 then
-        phgUnknownDirection ()
-    elif ast.Kind.[node] = NodeKind.Int then
-        let v = phgProofAtom ast cts node
-        if v < 0 then phgUnknownDirection ()
-        else { Offset = v; Coefficient = 0; NextBinder = 0; HasVariables = false }
-    elif ast.Kind.[node] = NodeKind.Var && ast.F4.[node].Idx = int VarKind.ConstLit && phgNamedInteger ast cts node > 0 then
-        { Offset = ast.Aux.[node]; Coefficient = 0; NextBinder = 0; HasVariables = false }
-    elif ast.Kind.[node] = NodeKind.Var && ast.F4.[node].Idx = int VarKind.Local then
-        let key = phgProofAtom ast cts node
-        if key <= 0 then phgUnknownDirection ()
-        elif call >= 0 then phgDirection ast cts (phgProofActual ast cts call node) (-1) basis
+let phgCombineDirection (op: int) (a: PhgDirection) (b: PhgDirection) : PhgDirection =
+    if a.Offset = PHG_NO_COMPONENT || b.Offset = PHG_NO_COMPONENT ||
+       (op = int TokenKind.Star && a.HasVariables && b.HasVariables) then phgUnknownDirection ()
+    else
+        let offset =
+            if op = int TokenKind.Star then phgExactTimes a.Offset b.Offset
+            elif op = int TokenKind.Plus then phgExactPlus a.Offset b.Offset
+            else phgExactPlus a.Offset (0 - b.Offset)
+        let slope =
+            if op = int TokenKind.Star then
+                if a.HasVariables then phgExactTimes a.Coefficient b.Offset
+                else phgExactTimes a.Offset b.Coefficient
+            elif op = int TokenKind.Plus then phgExactPlus a.Coefficient b.Coefficient
+            else phgExactPlus a.Coefficient (0 - b.Coefficient)
+        if offset = PHG_NO_COMPONENT || slope = PHG_NO_COMPONENT then phgUnknownDirection ()
         else
-            { Offset = 0; Coefficient = (if key = basis then 1 else 0)
-              NextBinder = (if key > basis then key else 0); HasVariables = true }
-    elif ast.Kind.[node] = NodeKind.Unary && ast.F1.[node].Idx = int TokenKind.Minus && ast.F2.[node].Idx < node then
-        let a = phgDirection ast cts ast.F2.[node].Idx call basis
-        if a.Offset = PHG_NO_COMPONENT then a
-        else { a with Offset = 0 - a.Offset; Coefficient = 0 - a.Coefficient }
-    elif ast.Kind.[node] = NodeKind.Binop && ast.F2.[node].Idx < node && ast.F3.[node].Idx < node then
-        let op = ast.F1.[node].Idx
-        if op <> int TokenKind.Plus && op <> int TokenKind.Minus && op <> int TokenKind.Star then phgUnknownDirection ()
-        else
-            let a = phgDirection ast cts ast.F2.[node].Idx call basis
-            let b = if ast.F3.[node].Idx = ast.F2.[node].Idx then a else phgDirection ast cts ast.F3.[node].Idx call basis
-            if a.Offset = PHG_NO_COMPONENT || b.Offset = PHG_NO_COMPONENT ||
-               (op = int TokenKind.Star && a.HasVariables && b.HasVariables) then phgUnknownDirection ()
-            else
-                let offset =
-                    if op = int TokenKind.Star then phgExactTimes a.Offset b.Offset
-                    elif op = int TokenKind.Plus then phgExactPlus a.Offset b.Offset
-                    else phgExactPlus a.Offset (0 - b.Offset)
-                let slope =
-                    if op = int TokenKind.Star then
-                        if a.HasVariables then phgExactTimes a.Coefficient b.Offset
-                        else phgExactTimes a.Offset b.Coefficient
-                    elif op = int TokenKind.Plus then phgExactPlus a.Coefficient b.Coefficient
-                    else phgExactPlus a.Coefficient (0 - b.Coefficient)
-                if offset = PHG_NO_COMPONENT || slope = PHG_NO_COMPONENT then phgUnknownDirection ()
+            { Offset = offset; Coefficient = slope; NextBinder = phgNextBinder a.NextBinder b.NextBinder
+              HasVariables = a.HasVariables || b.HasVariables }
+
+type PhgDirectionFrame : struct =
+    { Operator: int; Right: int; Call: int; Left: PhgDirection; HasLeft: bool }
+
+/// An actual is evaluated in the caller exactly once. Preserve the callee
+/// substitution on the pending right operand when descending into the left.
+/// @spec-rule: rule.arithmetic.integer-exact@0044, rule.saturation.evidence@0239
+let phgDirection (ast: AstSoA) (cts: PhgCtsSoA) (root: int) (application: int) (basis: int) : PhgDirection =
+    let mutable stack : PhgDirectionFrame array = Array.zeroCreate 4
+    let mutable top = 0
+    let mutable node = root
+    let mutable call = application
+    let mutable result = phgUnknownDirection ()
+    let mutable enter = true
+    let mutable active = true
+    while active do
+        if enter then
+            enter <- false
+            result <- phgUnknownDirection ()
+            if node >= 0 && node < ast.Kind.Length && ast.Ty.[node].Idx = int PrimType.Int && ast.StorageEffects.[node] = 0 then
+                let kind = ast.Kind.[node]
+                if kind = NodeKind.Int then
+                    let v = phgProofAtom ast cts node
+                    if v >= 0 then result <- { Offset = v; Coefficient = 0; NextBinder = 0; HasVariables = false }
+                elif kind = NodeKind.Var && ast.F4.[node].Idx = int VarKind.ConstLit && phgNamedInteger ast cts node > 0 then
+                    result <- { Offset = ast.Aux.[node]; Coefficient = 0; NextBinder = 0; HasVariables = false }
+                elif kind = NodeKind.Var && ast.F4.[node].Idx = int VarKind.Local then
+                    let key = phgProofAtom ast cts node
+                    if key > 0 && call >= 0 && call < ast.Kind.Length then
+                        node <- phgProofActual ast cts call node
+                        call <- -1
+                        enter <- true
+                    elif key > 0 && call < 0 then
+                        result <- { Offset = 0; Coefficient = (if key = basis then 1 else 0)
+                                    NextBinder = (if key > basis then key else 0); HasVariables = true }
                 else
-                    { Offset = offset; Coefficient = slope; NextBinder = phgNextBinder a.NextBinder b.NextBinder
-                      HasVariables = a.HasVariables || b.HasVariables }
-    else phgUnknownDirection ()
+                    let op = ast.F1.[node].Idx
+                    let left = ast.F2.[node].Idx
+                    let right = ast.F3.[node].Idx
+                    let unary = kind = NodeKind.Unary && op = int TokenKind.Minus
+                    let binary = kind = NodeKind.Binop && right >= 0 && right < node &&
+                                 (op = int TokenKind.Plus || op = int TokenKind.Minus || op = int TokenKind.Star)
+                    if left >= 0 && left < node && (unary || binary) then
+                        if top = stack.Length then
+                            let grown : PhgDirectionFrame array = Array.zeroCreate (stack.Length * 2)
+                            Array.blit stack 0 grown 0 top
+                            stack <- grown
+                        if top >= 0 && top < stack.Length then
+                            stack.[top] <- { Operator = op; Right = (if unary then -1 elif left = right then -2 else right)
+                                             Call = call; Left = result; HasLeft = false }
+                            top <- top + 1
+                            node <- left
+                            enter <- true
+        elif top <= 0 || result.Offset = PHG_NO_COMPONENT then active <- false
+        elif top <= stack.Length then
+            let pos = top - 1
+            let frame = stack.[pos]
+            if frame.Right = -1 then
+                result <- { result with Offset = 0 - result.Offset; Coefficient = 0 - result.Coefficient }
+                top <- pos
+            elif frame.Right = -2 || frame.HasLeft then
+                let lhs = if frame.HasLeft then frame.Left else result
+                result <- phgCombineDirection frame.Operator lhs result
+                top <- pos
+            else
+                stack.[pos] <- { frame with Left = result; HasLeft = true }
+                node <- frame.Right
+                call <- frame.Call
+                enter <- true
+        else
+            result <- phgUnknownDirection ()
+            active <- false
+    result
 
 /// @spec-rule: rule.arithmetic.integer-exact@0044, rule.standing.exactly-one@0009
 let phgConstantDifference (ast: AstSoA) (cts: PhgCtsSoA) (left: int) (right: int) (leftCall: int) (rightCall: int) (op: int) : PhgOrderEvidence =
@@ -7133,64 +7182,106 @@ let phgScaledOrder (ast: AstSoA) (cts: PhgCtsSoA) (row: int) (goal: PhgCompariso
                         i <- prev
                 if facts = 3 then 2 else 0
 
-/// Replay the complete Boolean expression, in evaluation order. Zero
-/// means there is no certificate. A negative answer proves the negation.
-/// Magnitudes 1, 2 and 3 identify closed, entry and branch premises.
-/// @spec-rule: rule.shortcut.and@0030, rule.shortcut.or@0030, rule.saturation.evidence@0239
-let rec phgFormula (ast: AstSoA) (cts: PhgCtsSoA) (row: int) (n: int) (call: int) : int =
-    if n < 0 || n >= ast.Kind.Length || ast.Ty.[n].Idx <> int PrimType.Bool then 0
+let phgFormulaComparison (ast: AstSoA) (cts: PhgCtsSoA) (row: int) (op: int) (a: int) (b: int) (call: int) : int =
+    let test = phgSigns op
+    if test = 0 || ast.Ty.[a].Idx <> ast.Ty.[b].Idx then 0
     else
-        let kind = ast.Kind.[n]
-        let op = ast.F1.[n].Idx
-        let a = ast.F2.[n].Idx
-        let b = ast.F3.[n].Idx
-        if kind = NodeKind.Bool then
-            if op = 1 then 1 elif op = 0 then -1 else 0
-        elif kind = NodeKind.Call && call < 0 &&
-             (ast.StorageEffects.[n] = 0 || (n = cts.Rows.Pred.[row].Idx - 1 && phgCounterScope ast cts.Rows row >= 0)) then
-            let decl = phgPredicateDeclaration ast cts n
-            if decl < 0 then 0
-            else
-                let body = phgResultTerm ast cts ast.F5.[decl]
-                if body >= 0 && body < ast.Kind.Length && ast.Ty.[body].Idx = int PrimType.Bool &&
-                   ast.StorageEffects.[body] = 0 then phgFormula ast cts row body n
-                else 0
-        elif kind = NodeKind.Unary && op = int TokenKind.Not && a < n then
-            0 - phgFormula ast cts row a call
-        elif kind <> NodeKind.Binop || a < 0 || b < 0 || a >= n || b >= n then 0
-        elif op = int TokenKind.And || op = int TokenKind.Or then
-            let left = phgFormula ast cts row a call
-            if left = 0 || (op = int TokenKind.And && left < 0) || (op = int TokenKind.Or && left > 0) then left
-            else
-                let right = phgFormula ast cts row b call
-                let premise = if left > 0 then left else 0 - left
-                if right = 0 then 0 elif right < 0 then min right (0 - premise) else max right premise
+        let lhs = phgResultOperand ast cts row a call
+        let rhs = phgResultOperand ast cts row b call
+        let x = phgFormulaInteger ast cts row lhs call
+        let y = phgFormulaInteger ast cts row rhs call
+        if x <> PHG_NO_COMPONENT && y <> PHG_NO_COMPONENT then
+            let sign = if x < y then 1 elif x = y then 2 else 4
+            if (test &&& sign) = 0 then -1 else 1
         else
-            let test = phgSigns op
-            if test = 0 || ast.Ty.[a].Idx <> ast.Ty.[b].Idx then 0
+            let goal = { Lhs = lhs; Rhs = rhs; Call = call; Test = test }
+            let order = phgScopedComparison ast cts row goal
+            let possible = order.Possible
+            let entry = order.Entry &&& test
+            let source = if entry = 0 || entry = order.Entry then 2 else 3
+            if possible <= 0 then 0
+            elif (possible &&& test) = possible then source
+            elif (possible &&& test) = 0 then 0 - source
             else
-                let lhs = phgResultOperand ast cts row a call
-                let rhs = phgResultOperand ast cts row b call
-                let x = phgFormulaInteger ast cts row lhs call
-                let y = phgFormulaInteger ast cts row rhs call
-                if x <> PHG_NO_COMPONENT && y <> PHG_NO_COMPONENT then
-                    let sign = if x < y then 1 elif x = y then 2 else 4
-                    if (test &&& sign) = 0 then -1 else 1
+                let verdict = phgBoundsVerdict ast cts row goal
+                if verdict <> 0 then verdict
                 else
-                    let goal = { Lhs = lhs; Rhs = rhs; Call = call; Test = test }
-                    let order = phgScopedComparison ast cts row goal
-                    let possible = order.Possible
-                    let entry = order.Entry &&& test
-                    let source = if entry = 0 || entry = order.Entry then 2 else 3
-                    if possible <= 0 then 0
-                    elif (possible &&& test) = possible then source
-                    elif (possible &&& test) = 0 then 0 - source
-                    else
-                        let verdict = phgBoundsVerdict ast cts row goal
-                        if verdict <> 0 then verdict
-                        else
-                            let scaled = phgScaledOrder ast cts row goal
-                            if scaled <> 0 then scaled else phgCounterOrder ast cts row goal
+                    let scaled = phgScaledOrder ast cts row goal
+                    if scaled <> 0 then scaled else phgCounterOrder ast cts row goal
+
+type PhgFormulaFrame : struct =
+    { Right: int
+      Site: int
+      Sign: int
+      Operator: int
+      Premise: int }
+
+/// Replay in source order. Negation and a single permitted call are tail
+/// steps. Only a pending short-circuit operator needs a continuation.
+/// Zero means no certificate, a negative answer proves the negation and
+/// magnitudes 1, 2 and 3 identify closed, entry and branch premises.
+/// @spec-rule: rule.shortcut.and@0030, rule.shortcut.or@0030, rule.not.value@0080, rule.saturation.evidence@0239
+let phgFormula (ast: AstSoA) (cts: PhgCtsSoA) (row: int) (root: int) (site: int) : int =
+    let mutable n = root
+    let mutable call = site
+    let mutable sign = 1
+    let mutable result = 0
+    let mutable stack : PhgFormulaFrame array = Array.zeroCreate 1
+    let mutable top = 0
+    let mutable visit = true
+    while visit || (top > 0 && top <= stack.Length) do
+        if visit then
+            visit <- false
+            result <- 0
+            if n >= 0 && n < ast.Kind.Length && ast.Ty.[n].Idx = int PrimType.Bool then
+                let kind = ast.Kind.[n]
+                let op = ast.F1.[n].Idx
+                let a = ast.F2.[n].Idx
+                let b = ast.F3.[n].Idx
+                if kind = NodeKind.Bool then
+                    result <- if op = 1 then sign elif op = 0 then 0 - sign else 0
+                elif kind = NodeKind.Call && call < 0 &&
+                     (ast.StorageEffects.[n] = 0 || (n = cts.Rows.Pred.[row].Idx - 1 && phgCounterScope ast cts.Rows row >= 0)) then
+                    let decl = phgPredicateDeclaration ast cts n
+                    if decl >= 0 then
+                        let body = phgResultTerm ast cts ast.F5.[decl]
+                        if body >= 0 && body < ast.Kind.Length && ast.Ty.[body].Idx = int PrimType.Bool && ast.StorageEffects.[body] = 0 then
+                            call <- n
+                            n <- body
+                            visit <- true
+                elif kind = NodeKind.Unary && op = int TokenKind.Not && a < n then
+                    sign <- 0 - sign
+                    n <- a
+                    visit <- true
+                elif kind = NodeKind.Binop && a >= 0 && b >= 0 && a < n && b < n then
+                    if op = int TokenKind.And || op = int TokenKind.Or then
+                        if top = stack.Length && top > 0 then
+                            let grown : PhgFormulaFrame array = Array.zeroCreate (top * 2)
+                            Array.blit stack 0 grown 0 top
+                            stack <- grown
+                        if top >= 0 && top < stack.Length then
+                            stack.[top] <- { Right = b; Site = call; Sign = sign; Operator = op; Premise = 0 }
+                            top <- top + 1
+                            sign <- 1
+                            n <- a
+                            visit <- true
+                    else result <- sign * phgFormulaComparison ast cts row op a b call
+        elif top > 0 && top <= stack.Length then
+            let frame = stack.[top - 1]
+            if frame.Premise = 0 && ((frame.Operator = int TokenKind.And && result > 0) ||
+                                     (frame.Operator = int TokenKind.Or && result < 0)) then
+                let premise = if result > 0 then result else 0 - result
+                stack.[top - 1] <- { Right = frame.Right; Site = frame.Site; Sign = frame.Sign; Operator = frame.Operator; Premise = premise }
+                n <- frame.Right
+                call <- frame.Site
+                sign <- 1
+                visit <- true
+            else
+                top <- top - 1
+                if frame.Premise > 0 && result <> 0 then
+                    result <- if result < 0 then min result (0 - frame.Premise) else max result frame.Premise
+                result <- frame.Sign * result
+    if top = 0 then result else 0
 
 /// Both tests refer to the same immutable limit. No relation about the
 /// initial counter is needed, including when the body never executes.
