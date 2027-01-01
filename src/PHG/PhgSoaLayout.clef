@@ -4989,6 +4989,31 @@ let phgCaptureInputs (ast: AstSoA) (cts: PhgCtsSoA) (row: int) (root: int) : uni
     cts.Support.[pos + PHG_INPUT_STOP] <- stop
     cts.Support.[pos + PHG_INPUT_COUNT] <- take
 
+/// A frozen replay visits many uses of the same callee. Mark each reachable
+/// incidence once, following exactly the descending links of phgHasConsumer.
+/// The index belongs to this pass only. A live query still walks the chain.
+/// @spec-rule: rule.saturation.dependencies@0239, rule.saturation.revision@0239
+let phgConsumerIndex (g: PhgOperandGraph) : int array =
+    let data = g.InputFacts.[0].ProofWords
+    let size = phgInputLength g.InputFacts.[0]
+    // Keep each shifted mask representable as a signed integer.
+    let bits : int array = Array.zeroCreate (1 + size / 32)
+    let mutable n = 0
+    while n < g.FirstConsumer.Length do
+        decreases (g.FirstConsumer.Length - n)
+        let mutable at = g.FirstConsumer.[n]
+        let mutable limit = size
+        while at > 0 && at <= limit - PHG_OPERAND_FIELDS - 1 && at < data.Length && data.[at] = n do
+            decreases limit
+            let word = at / 32
+            if word < bits.Length then bits.[word] <- bits.[word] ||| (1 <<< (at &&& 31))
+            limit <- at
+            at <- data.[at + 2]
+        n <- n + 1
+    bits
+
+let phgLiveConsumers : int array = Array.zeroCreate 0
+
 /// @spec-rule: rule.saturation.dependencies@0239
 let phgHasConsumer (g: PhgOperandGraph) (node: int) (at: int) : bool =
     let data = g.InputFacts.[0].ProofWords
@@ -4999,10 +5024,17 @@ let phgHasConsumer (g: PhgOperandGraph) (node: int) (at: int) : bool =
         current <- data.[current + 2]
     current = at && at > 0 && at <= limit - PHG_OPERAND_FIELDS - 1
 
+let phgConsumerCurrent (index: int array) (g: PhgOperandGraph) (node: int) (at: int) : bool =
+    if index.Length = 0 then phgHasConsumer g node at
+    else
+        let data = g.InputFacts.[0].ProofWords
+        at > 0 && at < data.Length && data.[at] = node &&
+        at / 32 < index.Length && (index.[at / 32] &&& (1 <<< (at &&& 31))) <> 0
+
 /// Replay the exact operand slice against this revision, including indirect
 /// argument slots. No marks, allocations or graph mutation on the read path.
 /// @spec-rule: rule.saturation.identity@0239, rule.saturation.projection@0239
-let phgInputsCurrent (ast: AstSoA) (cts: PhgCtsSoA) (row: int) (root: int) : bool =
+let phgInputsCurrentIndexed (index: int array) (ast: AstSoA) (cts: PhgCtsSoA) (row: int) (root: int) : bool =
     let g = cts.Operands
     let data = g.InputFacts.[0].ProofWords
     let links = g.OperandRoles.[0].ProofWords
@@ -5027,7 +5059,7 @@ let phgInputsCurrent (ast: AstSoA) (cts: PhgCtsSoA) (row: int) (root: int) : boo
         if n = clause then clauseSeen <- true
         if n = measure then measureSeen <- true
         ok <- i <= stop - PHG_OPERAND_FIELDS - 1 && n >= 0 && n < ast.Kind.Length && n < g.FirstOperand.Length &&
-              data.[i + 1] = row && data.[i + 2] >= 0 && data.[i + 2] < first && phgHasConsumer g n i &&
+              data.[i + 1] = row && data.[i + 2] >= 0 && data.[i + 2] < first && phgConsumerCurrent index g n i &&
               phgTypedCurrent ast cts n data.[i + 3] i
         if ok then
             let def = phgInputSource ast cts row n assertion step
@@ -5035,7 +5067,7 @@ let phgInputsCurrent (ast: AstSoA) (cts: PhgCtsSoA) (row: int) (root: int) : boo
             if def < 0 then ok <- def = -1 && address = 0
             else
                 ok <- address >= first && address <= stop - PHG_OPERAND_FIELDS - 1 &&
-                      data.[address] = def && data.[address + 1] = row && phgHasConsumer g def address
+                      data.[address] = def && data.[address + 1] = row && phgConsumerCurrent index g def address
         if ok then
             i <- i + PHG_OPERAND_FIELDS
             // Baker prepends slots in source order, then the evaluated
@@ -6076,7 +6108,7 @@ let phgOrderCurrent (ast: AstSoA) (cts: PhgCtsSoA) (row: int) : bool =
     cts.Support.[pos + PHG_ORDER_AXES] = e.Axes && phgOrderConsistent e cts.Rows.Packed.[row].Discharge
 
 /// @spec-rule: rule.saturation.revision@0239, rule.saturation.projection@0239
-let phgRowInputs (ast: AstSoA) (cts: PhgCtsSoA) (row: int) : bool =
+let phgRowInputsIndexed (index: int array) (ast: AstSoA) (cts: PhgCtsSoA) (row: int) : bool =
     let words = cts.Support
     let pos = row * PHG_SUPPORT_WORDS
     let rows = cts.Rows
@@ -6101,13 +6133,13 @@ let phgRowInputs (ast: AstSoA) (cts: PhgCtsSoA) (row: int) : bool =
         words.[pos + 24] = ast.F3.[pred].Idx && words.[pos + 25] = ast.F4.[pred].Idx &&
         words.[pos + 26] = ast.F5.[pred] && words.[pos + 27] = ast.ValueArgs.[pred] &&
         words.[pos + 28] = ast.Control.[pred] && words.[pos + 29] = ast.Owner.[pred] &&
-        words.[pos + 30] = (if ast.Pure.[pred] then 1 else 0) && phgInputsCurrent ast cts row pred &&
+        words.[pos + 30] = (if ast.Pure.[pred] then 1 else 0) && phgInputsCurrentIndexed index ast cts row pred &&
         phgOrderCurrent ast cts row
 
 /// @spec-rule: rule.saturation.revision@0239, rule.saturation.projection@0239
-let phgBaseInputs (ast: AstSoA) (hdr: int array) (cts: PhgCtsSoA) (row: int) : bool =
+let phgBaseInputsIndexed (index: int array) (ast: AstSoA) (hdr: int array) (cts: PhgCtsSoA) (row: int) : bool =
     row >= 0 && row < hdr.[phgHdrSlot PhgHdrSlot.CtCnt] &&
-    cts.Revision = hdr.[phgHdrSlot PhgHdrSlot.RevId] && phgRowInputs ast cts row
+    cts.Revision = hdr.[phgHdrSlot PhgHdrSlot.RevId] && phgRowInputsIndexed index ast cts row
 
 /// A selected arm can compare a helper parameter against a captured
 /// parameter. Both operands must still resolve to their exact definitions.
@@ -6688,7 +6720,7 @@ let phgScopeCurrent (cts: PhgCtsSoA) (row: int) (order: PhgScopeOrder) : bool =
 /// consumer's. This rule never follows another result edge recursively.
 /// @spec-rule: rule.saturation.dependencies@0239, rule.saturation.revision@0239
 let phgApplicationCurrent (ast: AstSoA) (cts: PhgCtsSoA) (r: int) (call: int) (pred: int) : bool =
-    if not (phgRowInputs ast cts r) ||
+    if not (phgRowInputsIndexed phgLiveConsumers ast cts r) ||
        not (phgRankEdge cts r (phgRankEntry ast cts r) (cts.Support.Length / PHG_SUPPORT_WORDS)) then false
     else
         let order = phgScopeEvidence ast cts r
@@ -7751,7 +7783,7 @@ let phgFormulaCurrent (ast: AstSoA) (cts: PhgCtsSoA) (row: int) (order: PhgScope
 /// A requirement's input slice is checked directly. Its own parent is
 /// checked on the next iteration, always at a strictly smaller row.
 /// @spec-rule: rule.saturation.dependencies@0239, rule.saturation.revision@0239
-let phgContextCurrent (ast: AstSoA) (hdr: int array) (cts: PhgCtsSoA) (row: int) : bool =
+let phgContextCurrentIndexed (index: int array) (ast: AstSoA) (hdr: int array) (cts: PhgCtsSoA) (row: int) : bool =
     let words = cts.Support
     let count = hdr.[phgHdrSlot PhgHdrSlot.CtCnt]
     let mutable r = row
@@ -7760,7 +7792,7 @@ let phgContextCurrent (ast: AstSoA) (hdr: int array) (cts: PhgCtsSoA) (row: int)
     while r >= 0 && ok && left > 0 do
         decreases left
         left <- left - 1
-        if not (phgBaseInputs ast hdr cts r) then ok <- false
+        if not (phgBaseInputsIndexed index ast hdr cts r) then ok <- false
         else
             let pos = r * PHG_SUPPORT_WORDS
             let body = phgScopeBody ast cts r
@@ -7788,14 +7820,14 @@ let phgCheckDecided (cts: PhgCtsSoA) (row: int) : bool =
 /// The bound and descent are distinct judgments. Agreement on the
 /// signed difference cannot repair a withdrawn or stale entry row.
 /// @spec-rule: rule.decreases.not-negative@0038, rule.saturation.revision@0239
-let phgCurrentInputs (ast: AstSoA) (hdr: int array) (cts: PhgCtsSoA) (row: int) : bool =
-    if not (phgContextCurrent ast hdr cts row) then false
+let phgCurrentInputsIndexed (index: int array) (ast: AstSoA) (hdr: int array) (cts: PhgCtsSoA) (row: int) : bool =
+    if not (phgContextCurrentIndexed index ast hdr cts row) then false
     else
         let parent = phgRankEntry ast cts row
         let at = row * PHG_SUPPORT_WORDS
         phgRankEdge cts row parent hdr.[phgHdrSlot PhgHdrSlot.CtCnt] &&
         (parent = 0 ||
-         (phgContextCurrent ast hdr cts (parent - 1) &&
+         (phgContextCurrentIndexed index ast hdr cts (parent - 1) &&
           cts.Support.[(parent - 1) * PHG_SUPPORT_WORDS + 8] = cts.Support.[at + 8] &&
           // A call from a helper to a local recursive closure must replay
           // both the nonnegative entry and the particular affirmative use.
@@ -7804,6 +7836,9 @@ let phgCurrentInputs (ast: AstSoA) (hdr: int array) (cts: PhgCtsSoA) (row: int) 
            (cts.Rows.Packed.[row].Discharge <> int ContractDischarge.Kernel &&
             cts.Rows.Packed.[row].Discharge <> int ContractDischarge.Proved) ||
            (phgCheckDecided cts row && phgCheckDecided cts (parent - 1)))))
+
+let phgCurrentInputs (ast: AstSoA) (hdr: int array) (cts: PhgCtsSoA) (row: int) : bool =
+    phgCurrentInputsIndexed phgLiveConsumers ast hdr cts row
 
 /// Follow the resolved callee, including nested lambdas. A successful
 /// descent must name the callee's actual measure (first coordinate for
@@ -7923,8 +7958,8 @@ let phgKernelPremises (ast: AstSoA) (hdr: int array) (cts: PhgCtsSoA) (row: int)
     else -1
 
 /// @spec-rule: rule.saturation.dependencies@0239, rule.saturation.projection@0239
-let phgCurrentJudgment (ast: AstSoA) (hdr: int array) (cts: PhgCtsSoA) (row: int) : bool =
-    if not (phgCurrentInputs ast hdr cts row) then false
+let phgCurrentJudgmentIndexed (index: int array) (ast: AstSoA) (hdr: int array) (cts: PhgCtsSoA) (row: int) : bool =
+    if not (phgCurrentInputsIndexed index ast hdr cts row) then false
     elif cts.Rows.Packed.[row].Kind = int ContractKind.Check && cts.Rows.Packed.[row].Discharge = int ContractDischarge.Proved then
         phgCheckDecided cts row
     elif cts.Rows.Packed.[row].Discharge <> int ContractDischarge.Kernel then true
@@ -7933,6 +7968,9 @@ let phgCurrentJudgment (ast: AstSoA) (hdr: int array) (cts: PhgCtsSoA) (row: int
         let pos = row * PHG_SUPPORT_WORDS
         let first = phgKernelPremises ast hdr cts row rows.Owner.[row].Idx (rows.Clause.[row].Idx - 1) (rows.Pred.[row].Idx - 1) rows.Packed.[row].Kind cts.Support.[pos + 8] true
         first >= 0 && cts.Support.[pos + PHG_PREMISE_FIRST] = first + 1
+
+let phgCurrentJudgment (ast: AstSoA) (hdr: int array) (cts: PhgCtsSoA) (row: int) : bool =
+    phgCurrentJudgmentIndexed phgLiveConsumers ast hdr cts row
 
 /// An induction hypothesis can precede its exits. Absence of a recorded
 /// failure is only a veto check, never independent evidence for a bound.
