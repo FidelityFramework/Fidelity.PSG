@@ -791,6 +791,8 @@ type CertBufSoA =
         CertVerdict.Length = CertFamily.Length &&
         Hdr.Length = CH_HDR_LEN)
 
+let certNoSourceFacts : int array = Array.zeroCreate 0
+
 let certBufCreate (certCap: int) (i32Cap: int) (i64Cap: int) (byteCap: int) : CertBufSoA =
     require (certCap >= 1 && i32Cap >= 1 && i64Cap >= 1 && byteCap >= 1)
     ensure fun r -> r.Hdr.Length = CH_HDR_LEN && r.CertFamily.Length = certCap && r.I32Pool.Length = i32Cap && r.I64Pool.Length = i64Cap && r.BytePool.Length = byteCap
@@ -810,7 +812,7 @@ let certBufCreate (certCap: int) (i32Cap: int) (i64Cap: int) (byteCap: int) : Ce
       CertI64Len = Array.zeroCreate certCap
       CertByteOff = Array.zeroCreate certCap
       CertByteLen = Array.zeroCreate certCap
-      SourceFacts = Array.create certCap (Array.zeroCreate 0)
+      SourceFacts = Array.create certCap certNoSourceFacts
       SourceAst = None
       SourceArgs = Array.zeroCreate 0
       CertVerdict = Array.zeroCreate certCap
@@ -1656,14 +1658,11 @@ let liveCertPinCert (l: LiveCertLedger) (certIdx: int) : unit =
     if certIdx >= 0 && l.LastState.Length >= LCL_LAST_LEN && l.LastState.[LCL_LAST_CERT] = certIdx then
         l.LastState.[LCL_LAST_CERT] <- -1
 
-/// O(1) speculative cert reclamation: if the very top cert in `l.Buf` is an unclaimed speculative
-/// sub-goal cert (`NeedId = 0 && Site = 0 && GoalTag = CGOAL_CONTRACT` from E-Graph / Octagon / Cut)
-/// still sitting unclaimed in `l.LastState`, roll back pool tops to before that cert so unclaimed
-/// speculative certs NEVER bloat RSS (and NEVER touch recorded `Obs`/`Ct`/`Decl` certs!).
-let liveCertReclaimUnclaimed (l: LiveCertLedger) : unit =
+/// Rewind only the unbound top row and its trailing payloads. Published
+/// certificates and premises referenced by a later row stay in place.
+let liveCertReclaimTop (l: LiveCertLedger) (lastC: int) (spOff: int) (spLen: int) : unit =
     if l.LastState.Length >= LCL_LAST_LEN && l.SitePremTop.Length >= 1 then
         let cb = l.Buf
-        let lastC = l.LastState.[LCL_LAST_CERT]
         let cnt = cb.Hdr.[CH_CERT_CNT]
         if lastC >= 0 && lastC = cnt - 1 && lastC < cb.CertFamily.Length then
             let fam = cb.CertFamily.[lastC].Val
@@ -1688,13 +1687,14 @@ let liveCertReclaimUnclaimed (l: LiveCertLedger) : unit =
                     cb.Hdr.[CH_I64_TOP] <- o64
                 if pLen > 0 && pOff >= 0 && pOff + pLen = cb.Hdr.[CH_I64_TOP] then
                     cb.Hdr.[CH_I64_TOP] <- pOff
-                let spOff = l.LastState.[LCL_LAST_PREM_OFF]
-                let spLen = l.LastState.[LCL_LAST_PREM_LEN]
                 if spOff >= 0 && spLen >= 0 && spOff + spLen = l.SitePremTop.[0] then
                     l.SitePremTop.[0] <- spOff
-                cb.SourceFacts.[lastC] <- Array.zeroCreate 0
+                cb.SourceFacts.[lastC] <- certNoSourceFacts
                 cb.Hdr.[CH_CERT_CNT] <- lastC
-                l.LastState.[LCL_LAST_CERT] <- -1
+                if l.LastState.[LCL_LAST_CERT] = lastC then l.LastState.[LCL_LAST_CERT] <- -1
+
+let liveCertReclaimUnclaimed (l: LiveCertLedger) : unit =
+    liveCertReclaimTop l l.LastState.[LCL_LAST_CERT] l.LastState.[LCL_LAST_PREM_OFF] l.LastState.[LCL_LAST_PREM_LEN]
 
 let liveCertEnsureBuf (l: LiveCertLedger) (addCerts: int) (addI32: int) (addI64: int) (addBytes: int) : bool =
     liveCertReclaimUnclaimed l
@@ -4291,19 +4291,79 @@ let certBoundKey (ast: AstSoA) (q: int) : int =
     let ti = ast.F1.[q].Idx
     if ti >= 0 && ti < tokens.Binder.Length then tokens.Binder.[ti] else 0
 
+/// Evaluate a polynomial over nonnegative integers in Z/mZ. The
+/// restricted leaves ensure that truncating remainder is nonnegative.
+/// @spec-rule: rule.arithmetic.integer-exact@0044, rule.saturation.identity@0239
+let rec certResidue (ast: AstSoA) (n: int) (binder: int) (r: int) (m: int) : int =
+    if n < 0 || n >= ast.Kind.Length || ast.Ty.[n].Idx <> int PrimType.Int || ast.StorageEffects.[n] <> 0 || m <= 0 then -1
+    elif ast.Kind.[n] = NodeKind.Int then
+        let value = phgNatural ast.Checks.[0].Contracts ast.F1.[n].Idx
+        if value < 0 then -1 else value % m
+    elif ast.Kind.[n] = NodeKind.Var && binder > 0 && certLocalKey ast n = binder then r
+    elif ast.Kind.[n] <> NodeKind.Binop then -1
+    else
+        let op = ast.F1.[n].Idx
+        let x = ast.F2.[n].Idx
+        let y = ast.F3.[n].Idx
+        if x < 0 || y < 0 || x >= n || y >= n || (op <> int TokenKind.Plus && op <> int TokenKind.Star) then -1
+        else
+            let a = certResidue ast x binder r m
+            let b = certResidue ast y binder r m
+            if a < 0 || b < 0 || a >= m || b >= m then -1
+            elif op = int TokenKind.Plus then
+                if a >= m - b then a - (m - b) else a + b
+            elif b = 0 || a <= 9223372036854775807 / b then (a * b) % m
+            else
+                let mutable acc = 0
+                let mutable factor = a
+                let mutable bits = b
+                while bits > 0 do
+                    if bits % 2 = 1 then acc <- if acc >= m - factor then acc - (m - factor) else acc + factor
+                    factor <- if factor >= m - factor then factor - (m - factor) else factor + factor
+                    bits <- bits / 2
+                acc
+
+/// The same typed source is checked at discharge and on every cover replay.
+/// @spec-rule: rule.saturation.evidence@0239, rule.saturation.unbounded@0239
+let certResidueCover (ast: AstSoA) (body: int) (binder: int) (lo: int) (hi: int) : bool =
+    if lo < 0 || lo > hi || binder <= 0 || body < 0 || body >= ast.Kind.Length ||
+       ast.Kind.[body] <> NodeKind.Binop || ast.Ty.[body].Idx <> int PrimType.Bool || ast.F1.[body].Idx <> int TokenKind.Eq then false
+    else
+        let x = ast.F2.[body].Idx
+        let y = ast.F3.[body].Idx
+        if x < 0 || x >= ast.Kind.Length || y < 0 || y >= ast.Kind.Length ||
+           ast.Kind.[x] <> NodeKind.Binop || ast.Kind.[y] <> NodeKind.Binop ||
+           ast.Ty.[x].Idx <> int PrimType.Int || ast.Ty.[y].Idx <> int PrimType.Int ||
+           ast.F1.[x].Idx <> int TokenKind.Mod || ast.F1.[y].Idx <> int TokenKind.Mod then false
+        else
+            let m = certClosedInt ast ast.F3.[x].Idx
+            let mutable valid = m > 0 && m - 1 <= hi - lo && m = certClosedInt ast ast.F3.[y].Idx
+            let mutable r = 0
+            while valid && r < m do
+                decreases (m - r)
+                let a = certResidue ast ast.F2.[x].Idx binder r m
+                valid <- a >= 0 && a = certResidue ast ast.F2.[y].Idx binder r m
+                r <- r + 1
+            valid
+
 /// Match the tested element, including its index binder, comparison and
 /// closed threshold. A different array, read or binding has no such premise.
 /// @spec-rule: rule.saturation.identity@0239, rule.index.required@0062
-let certElementTest (ast: AstSoA) (test: int) (arrayKey: int) (item: int) (op: int) (threshold: int) : bool =
+let certElementTest (ast: AstSoA) (test: int) (arrayKey: int) (item: int) (expectedSigns: int) (threshold: int) : bool =
     if test < 0 || test >= ast.Kind.Length || ast.Kind.[test] <> NodeKind.Binop || ast.Ty.[test].Idx <> int PrimType.Bool ||
-       ast.F1.[test].Idx <> op || phgSigns op = 0 || item <= 0 || threshold = PHG_NO_COMPONENT ||
-       certClosedInt ast ast.F3.[test].Idx <> threshold then false
+       expectedSigns = 0 || item <= 0 || threshold = PHG_NO_COMPONENT then false
     else
-        let lhs = ast.F2.[test].Idx
-        if lhs < 0 || lhs >= ast.Kind.Length || ast.Ty.[lhs].Idx <> int PrimType.Int then false
-        elif arrayKey = 0 then certLocalKey ast lhs = item
-        else ast.Kind.[lhs] = NodeKind.Index && certLocalKey ast ast.F1.[lhs].Idx = arrayKey &&
-             certLocalKey ast ast.F2.[lhs].Idx = item
+        let left = ast.F2.[test].Idx
+        let right = ast.F3.[test].Idx
+        let reverse = if arrayKey = 0 then certLocalKey ast right = item else right >= 0 && right < ast.Kind.Length && ast.Kind.[right] = NodeKind.Index
+        let read = if reverse then right else left
+        let signs = phgSigns ast.F1.[test].Idx
+        (if reverse then phgReverseSigns signs else signs) = expectedSigns &&
+        certClosedInt ast (if reverse then left else right) = threshold &&
+        read >= 0 && read < ast.Kind.Length && ast.Ty.[read].Idx = int PrimType.Int &&
+        (if arrayKey = 0 then certLocalKey ast read = item
+         else ast.Kind.[read] = NodeKind.Index && certLocalKey ast ast.F1.[read].Idx = arrayKey &&
+              certLocalKey ast ast.F2.[read].Idx = item)
 
 let certPredecessorKey (ast: AstSoA) (hi: int) : int =
     if hi >= 0 && hi < ast.Kind.Length && ast.Kind.[hi] = NodeKind.Binop && ast.F1.[hi].Idx = int TokenKind.Minus &&
@@ -4313,7 +4373,7 @@ let certPredecessorKey (ast: AstSoA) (hi: int) : int =
 /// The loop starts with an empty prefix. Its only update advances the
 /// counter by one, and the positive guard proves the newly included case.
 /// @spec-rule: rule.invariant.while.obligation-entry@0041, rule.invariant.while.obligation-step@0041
-let certPrefixStep (ast: AstSoA) (site: int) (arrayKey: int) (counter: int) (op: int) (threshold: int) : bool =
+let certPrefixStep (ast: AstSoA) (site: int) (arrayKey: int) (counter: int) (expectedSigns: int) (threshold: int) : bool =
     let cts = ast.Checks.[0].Contracts
     let loop = ast.LoopOwner.[site]
     if loop < 0 || loop >= ast.Kind.Length || ast.Kind.[loop] <> NodeKind.While || counter <= 0 then false
@@ -4322,7 +4382,7 @@ let certPrefixStep (ast: AstSoA) (site: int) (arrayKey: int) (counter: int) (op:
         let guard = ast.F1.[loop].Idx
         if block < 0 || block >= ast.Kind.Length || ast.Kind.[block] <> NodeKind.Block || ast.Control.[site] <> block ||
            guard < 0 || guard >= ast.Kind.Length || ast.Kind.[guard] <> NodeKind.Binop || ast.F1.[guard].Idx <> int TokenKind.And ||
-           not (certElementTest ast ast.F3.[guard].Idx arrayKey counter op threshold) then false
+           not (certElementTest ast ast.F3.[guard].Idx arrayKey counter expectedSigns threshold) then false
         else
             let step = phgRankUpdate ast cts loop
             let limit = ast.F2.[block].Idx - 1
@@ -4347,9 +4407,10 @@ let certPrefixStep (ast: AstSoA) (site: int) (arrayKey: int) (counter: int) (op:
                          rhs >= 0 && rhs < ast.Kind.Length && ast.Kind.[rhs] = NodeKind.Binop && ast.F1.[rhs].Idx = int TokenKind.Plus &&
                          certLocalKey ast ast.F2.[rhs].Idx = counter && certClosedInt ast ast.F3.[rhs].Idx = 1 &&
                          first >= 0 && first < ast.Kind.Length && ast.Kind.[first] = NodeKind.Binop &&
-                         ast.F1.[first].Idx = int TokenKind.Lt && certLocalKey ast ast.F2.[first].Idx = counter
+                         ((ast.F1.[first].Idx = int TokenKind.Lt && certLocalKey ast ast.F2.[first].Idx = counter) ||
+                          (ast.F1.[first].Idx = int TokenKind.Gt && certLocalKey ast ast.F3.[first].Idx = counter))
                 if valid && first >= 0 && first < ast.Kind.Length && outer >= 0 && outer < ast.Kind.Length then
-                    let length = ast.F3.[first].Idx
+                    let length = if ast.F1.[first].Idx = int TokenKind.Gt then ast.F2.[first].Idx else ast.F3.[first].Idx
                     valid <- length >= 0 && length < ast.Kind.Length && ast.Kind.[length] = NodeKind.ArrLength &&
                              certLocalKey ast ast.F1.[length].Idx = arrayKey
                     let mutable pos = 0
@@ -4390,7 +4451,7 @@ let certResultDefinition (ast: AstSoA) (code: int) : int =
 /// Check a unary filter/predicate by substitution, or evaluate the
 /// initializer over the entire nonnegative range of valid array indices.
 /// @spec-rule: rule.saturation.evidence@0239, rule.premise.only-what-holds@0033
-let certCallbackTest (ast: AstSoA) (arg: int) (op: int) (threshold: int) (init: bool) : bool =
+let certCallbackTest (ast: AstSoA) (arg: int) (expectedSigns: int) (threshold: int) (init: bool) : bool =
     let cts = ast.Checks.[0].Contracts
     let args = cts.Operands.ArgumentNodes
     if arg < 0 || arg >= ast.Kind.Length then false
@@ -4417,9 +4478,9 @@ let certCallbackTest (ast: AstSoA) (arg: int) (op: int) (threshold: int) (init: 
                 elif init && ast.Ty.[test].Idx = int PrimType.Int then
                     let indices : PhgBounds = { Least = 0; Greatest = 9223372036854775806; Basis = 1 }
                     let computed = certClosedValue ast test key indices
-                    computed.Basis > 0 && phgCompareIntervals (phgSigns op) computed (phgPoint threshold) > 0
+                    computed.Basis > 0 && phgCompareIntervals expectedSigns computed (phgPoint threshold) > 0
                 elif init then false
-                else certElementTest ast test 0 key op threshold
+                else certElementTest ast test 0 key expectedSigns threshold
 
 let certLengthKey (ast: AstSoA) (hi: int) : int =
     if hi < 0 || hi >= ast.Kind.Length || ast.Kind.[hi] <> NodeKind.Binop ||
@@ -4432,7 +4493,7 @@ let certLengthKey (ast: AstSoA) (hi: int) : int =
 /// Both the collection and the callback must be the formals used by the
 /// quantifier. The projected item must be bound by that same quantifier.
 /// @spec-rule: rule.ensure.obligation@0038, rule.require.premise@0038, rule.saturation.identity@0239
-let certQuantifiedCall (ast: AstSoA) (call: int) (collection: int) (op: int) (threshold: int) : bool =
+let certQuantifiedCall (ast: AstSoA) (call: int) (collection: int) (expectedSigns: int) (threshold: int) : bool =
     let cts = ast.Checks.[0].Contracts
     let args = cts.Operands.ArgumentNodes
     let target = ast.Target.[call]
@@ -4443,7 +4504,7 @@ let certQuantifiedCall (ast: AstSoA) (call: int) (collection: int) (op: int) (th
     let q = certResultDefinition ast code
     if q < 0 || q >= ast.Kind.Length || ast.Kind.[q] <> NodeKind.Forall || ast.F5.[q] <> 0 ||
        start < 0 || start > args.Length - 2 || ps < 0 || ps > args.Length - 2 || ast.F3.[call].Idx <> 2 ||
-       certLocalKey ast args.[start + 1] <> collection || not (certCallbackTest ast args.[start] op threshold false) then false
+       certLocalKey ast args.[start + 1] <> collection || not (certCallbackTest ast args.[start] expectedSigns threshold false) then false
     else
         let domain = ast.F2.[q].Idx
         let high = ast.F3.[q].Idx
@@ -4622,9 +4683,16 @@ let certQuantifiedPremise (ast: AstSoA) (site: int) (q: int) (owner: int) : bool
        owner <= 0 || owner > ast.Kind.Length ||
        body < 0 || body >= ast.Kind.Length || ast.Kind.[body] <> NodeKind.Binop || ast.F5.[q] <> 0 then false
     else
-        let op = ast.F1.[body].Idx
-        let threshold = certClosedInt ast ast.F3.[body].Idx
-        let lhs = ast.F2.[body].Idx
+        let left = ast.F2.[body].Idx
+        let right = ast.F3.[body].Idx
+        let binder = certBoundKey ast q
+        let reverse =
+            if high < 0 then binder > 0 && certLocalKey ast right = binder
+            else right >= 0 && right < ast.Kind.Length && ast.Kind.[right] = NodeKind.Index
+        let lhs = if reverse then right else left
+        let threshold = certClosedInt ast (if reverse then left else right)
+        let rawSigns = phgSigns ast.F1.[body].Idx
+        let signs = if reverse then phgReverseSigns rawSigns else rawSigns
         let arrayKey =
             if high < 0 then certLocalKey ast dom
             elif lhs >= 0 && lhs < ast.Kind.Length && ast.Kind.[lhs] = NodeKind.Index then certLocalKey ast ast.F1.[lhs].Idx
@@ -4633,19 +4701,13 @@ let certQuantifiedPremise (ast: AstSoA) (site: int) (q: int) (owner: int) : bool
         let block = ast.Control.[site]
         if ast.Kind.[site] = NodeKind.Call && high >= 0 then
             // @spec-rule: rule.saturation.equivalence@0239, rule.saturation.identity@0239
-            let rhs = ast.F3.[body].Idx
-            let reverse = rhs >= 0 && rhs < ast.Kind.Length && ast.Kind.[rhs] = NodeKind.Index
-            let read = if reverse then rhs else lhs
-            let limit = if reverse then certClosedInt ast lhs else threshold
-            let signs = if reverse then phgReverseSigns (phgSigns op) else phgSigns op
             let receiver = certLengthKey ast high
-            let binder = certBoundKey ast q
             ast.Ty.[body].Idx = int PrimType.Bool && receiver > 0 && binder > 0 && signs <> 0 &&
-            limit <> PHG_NO_COMPONENT && certClosedInt ast dom = 0 &&
-            read >= 0 && read < ast.Kind.Length && ast.Kind.[read] = NodeKind.Index && ast.Ty.[read].Idx = int PrimType.Int &&
-            certLocalKey ast ast.F1.[read].Idx = receiver && certLocalKey ast ast.F2.[read].Idx = binder &&
-            certLiteralActual ast site ast.F1.[read].Idx signs limit
-        elif arrayKey <= 0 || not (certElementTest ast body itemArray (certBoundKey ast q) op threshold) ||
+            threshold <> PHG_NO_COMPONENT && certClosedInt ast dom = 0 &&
+            lhs >= 0 && lhs < ast.Kind.Length && ast.Kind.[lhs] = NodeKind.Index && ast.Ty.[lhs].Idx = int PrimType.Int &&
+            certLocalKey ast ast.F1.[lhs].Idx = receiver && certLocalKey ast ast.F2.[lhs].Idx = binder &&
+            certLiteralActual ast site ast.F1.[lhs].Idx signs threshold
+        elif arrayKey <= 0 || not (certElementTest ast body itemArray binder signs threshold) ||
              (high >= 0 && certClosedInt ast dom <> 0) then false
         elif ast.Kind.[site] = NodeKind.Ensure && high < 0 && phgProofAtom ast cts site = arrayKey then
             let call = phgResultTerm ast cts block
@@ -4654,9 +4716,9 @@ let certQuantifiedPremise (ast: AstSoA) (site: int) (q: int) (owner: int) : bool
             else
                 let start = phgValueArgs ast call
                 (ast.F4.[call].Idx = int CallKind.ArrFilter || ast.F4.[call].Idx = int CallKind.ListFilter) &&
-                start >= 0 && start < args.Length && certCallbackTest ast args.[start] op threshold false
+                start >= 0 && start < args.Length && certCallbackTest ast args.[start] signs threshold false
         elif ast.Kind.[site] = NodeKind.Invariant && high >= 0 then
-            certPrefixStep ast site arrayKey (certPredecessorKey ast high) op threshold
+            certPrefixStep ast site arrayKey (certPredecessorKey ast high) signs threshold
         elif ast.Kind.[site] <> NodeKind.Prove || block < 0 || block >= ast.Kind.Length || ast.Kind.[block] <> NodeKind.Block ||
              ast.Control.[block] <> owner - 1 || ast.F2.[block].Idx > cts.Operands.ArgumentNodes.Length then false
         else
@@ -4675,7 +4737,7 @@ let certQuantifiedPremise (ast: AstSoA) (site: int) (q: int) (owner: int) : bool
                 elif ast.Kind.[line] = NodeKind.Require && not stored then
                     let prior = ast.F2.[line].Idx
                     if prior >= 0 && prior < ast.Kind.Length && ast.Kind.[prior] = NodeKind.Forall && ast.F5.[prior] = 0 &&
-                       certElementTest ast ast.F4.[prior].Idx itemArray (certBoundKey ast prior) op threshold then
+                       certElementTest ast ast.F4.[prior].Idx itemArray (certBoundKey ast prior) signs threshold then
                         let lo = ast.F2.[prior].Idx
                         let hi = ast.F3.[prior].Idx
                         if high < 0 && hi < 0 && certLocalKey ast lo = arrayKey then found <- true
@@ -4683,7 +4745,7 @@ let certQuantifiedPremise (ast: AstSoA) (site: int) (q: int) (owner: int) : bool
                             upper <- certPredecessorKey ast hi
                             found <- upper > 0
                     elif prior >= 0 && prior < ast.Kind.Length && ast.Kind.[prior] = NodeKind.Call &&
-                         (high < 0 || certLengthKey ast high = arrayKey) && certQuantifiedCall ast prior arrayKey op threshold then
+                         (high < 0 || certLengthKey ast high = arrayKey) && certQuantifiedCall ast prior arrayKey signs threshold then
                         found <- true
                 elif ast.Kind.[line] = NodeKind.Let && not stored then
                     let value = ast.F4.[line].Idx
@@ -4695,16 +4757,16 @@ let certQuantifiedPremise (ast: AstSoA) (site: int) (q: int) (owner: int) : bool
                         let kind = ast.F4.[value].Idx
                         if start >= 0 && start <= args.Length - 2 then
                             if high < 0 && (kind = int CallKind.ArrFilter || kind = int CallKind.ListFilter) then
-                                found <- certCallbackTest ast args.[start] op threshold false
+                                found <- certCallbackTest ast args.[start] signs threshold false
                             elif high >= 0 && kind = int CallKind.ArrInit then
                                 upper <- certLocalKey ast args.[start]
-                                found <- upper > 0 && certCallbackTest ast args.[start + 1] op threshold true
+                                found <- upper > 0 && certCallbackTest ast args.[start + 1] signs threshold true
                     elif value < 0 || value >= ast.Kind.Length || not (certPreservesCollection ast line) then valid <- false
                 elif (ast.Kind.[line] = NodeKind.Prove || ast.Kind.[line] = NodeKind.Ensure) && not stored then ()
                 elif ast.Kind.[line] = NodeKind.AssignIdx && found && upper > 0 && not stored then
                     let value = certClosedInt ast ast.F3.[line].Idx
                     valid <- certLocalKey ast ast.F1.[line].Idx = arrayKey && certLocalKey ast ast.F2.[line].Idx = upper &&
-                             value <> PHG_NO_COMPONENT && phgCompareIntervals (phgSigns op) (phgPoint value) (phgPoint threshold) > 0
+                             value <> PHG_NO_COMPONENT && phgCompareIntervals signs (phgPoint value) (phgPoint threshold) > 0
                     stored <- true
                 else valid <- false
                 i <- i + 1
@@ -4893,7 +4955,8 @@ let certCoverMatches (cb: CertBufSoA) (idx: int) (ast: AstSoA) (ex: int array)
                     let span : PhgBounds = { Least = min lo hi; Greatest = max lo hi; Basis = 1 }
                     valid <- valid && cb.I64Pool.[b + 2] = certMix64 (certMix64 dom high) (certMix64 binder body) &&
                              ((high >= 0 && lo <> PHG_NO_COMPONENT && hi <> PHG_NO_COMPONENT && stride <> PHG_NO_COMPONENT && stride <> 0 &&
-                               ((stride > 0 && lo > hi) || (stride < 0 && lo < hi) || certForallCase ast body binder span ||
+                               ((stride > 0 && lo > hi) || (stride < 0 && lo < hi) || certResidueCover ast body binder span.Least span.Greatest ||
+                                certForallCase ast body binder span ||
                                 (stride = 1 && certForallCase ast n 0 (phgPoint 0)))) ||
                               certQuantifiedPremise ast (cb.CertSite.[idx].Idx - 1) n owner)
                 else valid <- false

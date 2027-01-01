@@ -1155,6 +1155,7 @@ let literal PHG_INC_WHILE_PATH = 17
 let literal PHG_INC_EGRAPH_SIMP = 18
 let literal PHG_INC_LINEAR_ACCUM = 19
 let literal PHG_INC_CDCL = 20
+let literal PHG_FORALL_UNROLL_LIMIT = 21
 
 type PhgTraceBlock : struct = { Words: int array }
 type PhgJournal : struct =
@@ -1173,6 +1174,11 @@ let phgRecordIncompleteStop (journal: PhgJournal) (reasonSlot: int) : unit =
     if reasonSlot >= PHG_INC_FORALL_UNROLL && reasonSlot <= PHG_INC_CDCL && journal.State.Length >= PHG_JOURNAL_STATE_LEN then
         journal.State.[PHG_INC_TOTAL] <- journal.State.[PHG_INC_TOTAL] + 1
         journal.State.[reasonSlot] <- journal.State.[reasonSlot] + 1
+
+/// @spec-rule: rule.saturation.unbounded@0239, rule.saturation.incomplete@0239
+let phgForallBudget (journal: PhgJournal) (width: int) : int =
+    let configured = journal.State.[PHG_FORALL_UNROLL_LIMIT]
+    if configured > 0 && configured < width then configured else width
 
 /// Count accepted queue insertions and removals across the revision, including
 /// work which never produces a change. Coalesced insertions count only once.
