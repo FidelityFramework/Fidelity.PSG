@@ -288,8 +288,8 @@ let forStepRoundTrip () : bool =
 
 let duFlagsCapAligned () : bool =
     let sym = symStoreCreate 0
-    symEnsureModCap sym 4
-    symEnsureDuCap sym 3001
+    let _ = symEnsureModCap sym 4
+    let _ = symEnsureDuCap sym 3001
     setAt sym.Core.Mod.CeFlags 0 4242
     setAt sym.Core.Du.Flags 512 ((int DuFlag.TagOnly) ||| (int DuFlag.RequireQualifiedAccess))
     setAt sym.Core.Du.Flags 3000 ((int DuFlag.Struct) ||| (int DuFlag.TagOnly))
@@ -304,23 +304,15 @@ let freezeBarrierTamper () : bool =
     let sym = symStoreCreate 0
     let st : int array = Array.zeroCreate 64
     let actual : int array = Array.zeroCreate FREEZE_DIGEST_WORDS
-    st.[stSlotIdx StateSlot.AstCnt] <- 4
+    let mutable row = 0
+    while row < 4 do
+        let _ = astAppendRow ast NodeKind.Check 0 0 0 0 0 0 0
+        row <- row + 1
     st.[stSlotIdx StateSlot.ExCnt] <- 4
-    st.[stSlotIdx StateSlot.FnCnt] <- 1
-    st.[stSlotIdx StateSlot.FnSigCnt] <- 1
-    st.[stSlotIdx StateSlot.RecFldCnt] <- 1
-    st.[stSlotIdx StateSlot.DuCnt] <- 1
-    st.[stSlotIdx StateSlot.DuCaseCnt] <- 1
-    st.[stSlotIdx StateSlot.RecCnt] <- 1
-    st.[stSlotIdx StateSlot.TupCnt] <- 1
-    st.[stSlotIdx StateSlot.OptCnt] <- 1
-    st.[stSlotIdx StateSlot.ResCnt] <- 1
-    st.[stSlotIdx StateSlot.DimCnt] <- 1
-    st.[stSlotIdx StateSlot.StrCnt] <- 1
     sym.Raw.[symSlot SymRegion.CapCnt] <- 1
     sym.Raw.[symSlot SymRegion.EnumCnt] <- 1
-    setAt sym.Aux.Opt 0 (int PrimType.Int)
-    setAt sym.Aux.Dim SYM_DIM_STRIDE 1
+    setAt sym.Aux.Opt.Data 0 (int PrimType.Int)
+    setAt sym.Aux.Dim.Data SYM_DIM_STRIDE 1
     ast.Kind.[0] <- NodeKind.Check
     ast.F3.[0] <- nodeIndex 17
     ast.F5.[0] <- 23
@@ -335,6 +327,17 @@ let freezeBarrierTamper () : bool =
     setAt sym.Core.Du.Flags 0 (int DuFlag.Struct)
     setAt sym.Ext.Cap.Ty 0 (int PrimType.IntArr)
     setAt sym.Core.Str.Len 0 7
+    sym.Core.Fn.Used.[0] <- 1
+    sym.Core.FnSig.Used <- 1
+    sym.Core.RecFld.Used <- 1
+    sym.Core.Du.Used <- 1
+    sym.Core.DuCase.Used <- 1
+    sym.Core.Rec.Used <- 1
+    sym.Core.Tup.Used <- 1
+    sym.Aux.Opt.Used <- 1
+    sym.Core.Res.Used <- 1
+    sym.Aux.Dim.Used <- 1
+    sym.Core.Str.Used <- 1
     phgFreezeStated true ast ex sym st
     let mutable ok = phgVerifyFreezeDigest ast ex sym st actual
     // Post-freeze writes strictly to working/scratch tables must preserve the stated digest.
@@ -398,19 +401,22 @@ let freezeBarrierTamper () : bool =
     setAt sym.Core.Str.Len 0 8
     if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
     setAt sym.Core.Str.Len 0 7
-    st.[stSlotIdx StateSlot.AstCnt] <- 5
+    wk.State.[AST_WORK_AST_CNT] <- 3
     if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
-    st.[stSlotIdx StateSlot.AstCnt] <- 4
+    wk.State.[AST_WORK_AST_CNT] <- 5
+    wk.State.[AST_WORK_FROZEN_AST_CNT] <- 5
+    if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
+    wk.State.[AST_WORK_FROZEN_AST_CNT] <- 4
     st.[stSlotIdx StateSlot.ExCnt] <- 5
     if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
     st.[stSlotIdx StateSlot.ExCnt] <- 4
     // Newly hardened stated SymStore tables: Opt, Rec, Du, DuCase, Tup, Res, Dim, Enum, MlirFlagSlot.
-    st.[stSlotIdx StateSlot.OptCnt] <- 2
+    sym.Aux.Opt.Used <- 2
     if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
-    st.[stSlotIdx StateSlot.OptCnt] <- 1
-    setAt sym.Aux.Opt 0 (int PrimType.OctetView)
+    sym.Aux.Opt.Used <- 1
+    setAt sym.Aux.Opt.Data 0 (int PrimType.OctetView)
     if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
-    setAt sym.Aux.Opt 0 (int PrimType.Int)
+    setAt sym.Aux.Opt.Data 0 (int PrimType.Int)
     setAt sym.Core.Rec.FldCnt 0 3
     if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
     setAt sym.Core.Rec.FldCnt 0 0
@@ -423,9 +429,9 @@ let freezeBarrierTamper () : bool =
     setAt sym.Core.Res.OkTy 0 (int PrimType.Str)
     if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
     setAt sym.Core.Res.OkTy 0 0
-    setAt sym.Aux.Dim SYM_DIM_STRIDE 2
+    setAt sym.Aux.Dim.Data SYM_DIM_STRIDE 2
     if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
-    setAt sym.Aux.Dim SYM_DIM_STRIDE 1
+    setAt sym.Aux.Dim.Data SYM_DIM_STRIDE 1
     setAt sym.Ext.Enum.CaseCnt 0 4
     if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
     setAt sym.Ext.Enum.CaseCnt 0 0

@@ -568,7 +568,7 @@ let phgComputeFreezeDigest (ast: AstSoA) (ex: int array) (sym: SymStore) (st: in
     outDigest.[1] <- -7046029254386353131
     outDigest.[2] <- 7640891576956012809
     outDigest.[3] <- 1402946736689701973
-    let rawAstCnt = st.[stSlotIdx StateSlot.AstCnt]
+    let rawAstCnt = (astStatedCount ast)
     let rawExCnt = st.[stSlotIdx StateSlot.ExCnt]
     let astLim = phgFreezeClamp rawAstCnt ast.Kind.Length
     let exLim = phgFreezeClamp rawExCnt ex.Length
@@ -598,7 +598,7 @@ let phgComputeFreezeDigest (ast: AstSoA) (ex: int array) (sym: SymStore) (st: in
         phgFreezeMix outDigest ex.[i]
         i <- i + 1
     phgFreezeMix outDigest 3003
-    let fnCnt = st.[stSlotIdx StateSlot.FnCnt]
+    let fnCnt = sym.Core.Fn.Used.[0]
     let fnLim = phgFreezeClamp fnCnt sym.Core.Fn.Flags.Length
     phgFreezeMix outDigest fnCnt
     i <- 0
@@ -615,7 +615,7 @@ let phgComputeFreezeDigest (ast: AstSoA) (ex: int array) (sym: SymStore) (st: in
         phgFreezeMixAt outDigest sym.Core.Fn.Aux i
         i <- i + 1
     phgFreezeMix outDigest 4004
-    let fsCnt = st.[stSlotIdx StateSlot.FnSigCnt]
+    let fsCnt = sym.Core.FnSig.Used
     let fsLim = phgFreezeClamp fsCnt sym.Core.FnSig.Flags.Length
     phgFreezeMix outDigest fsCnt
     i <- 0
@@ -631,7 +631,7 @@ let phgComputeFreezeDigest (ast: AstSoA) (ex: int array) (sym: SymStore) (st: in
         phgFreezeMixAt outDigest sym.Core.FnSig.Flags i
         i <- i + 1
     phgFreezeMix outDigest 5005
-    let rfCnt = st.[stSlotIdx StateSlot.RecFldCnt]
+    let rfCnt = sym.Core.RecFld.Used
     let rfLim = phgFreezeClamp rfCnt sym.Core.RecFld.Ty.Length
     phgFreezeMix outDigest rfCnt
     i <- 0
@@ -644,7 +644,7 @@ let phgComputeFreezeDigest (ast: AstSoA) (ex: int array) (sym: SymStore) (st: in
         phgFreezeMixAt outDigest sym.Core.RecFld.Flags i
         i <- i + 1
     phgFreezeMix outDigest 6006
-    let duCnt = st.[stSlotIdx StateSlot.DuCnt]
+    let duCnt = sym.Core.Du.Used
     let duFlags = sym.Core.Du.Flags
     let duLim = phgFreezeClamp duCnt duFlags.Length
     phgFreezeMix outDigest duCnt
@@ -669,7 +669,7 @@ let phgComputeFreezeDigest (ast: AstSoA) (ex: int array) (sym: SymStore) (st: in
         phgFreezeMixAt outDigest sym.Ext.Cap.Flags i
         i <- i + 1
     phgFreezeMix outDigest 8008
-    let strCnt = st.[stSlotIdx StateSlot.StrCnt]
+    let strCnt = sym.Core.Str.Used
     let strLim = phgFreezeClamp strCnt sym.Core.Str.Off.Length
     phgFreezeMix outDigest strCnt
     i <- 0
@@ -680,7 +680,7 @@ let phgComputeFreezeDigest (ast: AstSoA) (ex: int array) (sym: SymStore) (st: in
         phgFreezeMixAt outDigest sym.Core.Str.Len i
         i <- i + 1
     phgFreezeMix outDigest 9009
-    let recCnt = st.[stSlotIdx StateSlot.RecCnt]
+    let recCnt = sym.Core.Rec.Used
     let recLim = phgFreezeClamp recCnt sym.Core.Rec.NameOff.Length
     let recFlags = sym.Core.Rec.Flags
     phgFreezeMix outDigest recCnt
@@ -709,7 +709,7 @@ let phgComputeFreezeDigest (ast: AstSoA) (ex: int array) (sym: SymStore) (st: in
         phgFreezeMixAt outDigest sym.Core.Du.DeclNode i
         phgFreezeMixAt outDigest sym.Core.Du.OwnerMod i
         i <- i + 1
-    let duCaseCnt = st.[stSlotIdx StateSlot.DuCaseCnt]
+    let duCaseCnt = sym.Core.DuCase.Used
     let duCaseLim = phgFreezeClamp duCaseCnt sym.Core.DuCase.NameOff.Length
     phgFreezeMix outDigest duCaseCnt
     i <- 0
@@ -726,7 +726,7 @@ let phgComputeFreezeDigest (ast: AstSoA) (ex: int array) (sym: SymStore) (st: in
         phgFreezeMixAt outDigest sym.Core.DuCase.P2 i
         i <- i + 1
     phgFreezeMix outDigest 11011
-    let tupCnt = st.[stSlotIdx StateSlot.TupCnt]
+    let tupCnt = sym.Core.Tup.Used
     let tupLim = phgFreezeClamp tupCnt sym.Core.Tup.Arity.Length
     phgFreezeMix outDigest tupCnt
     i <- 0
@@ -742,8 +742,8 @@ let phgComputeFreezeDigest (ast: AstSoA) (ex: int array) (sym: SymStore) (st: in
         phgFreezeMixAt outDigest sym.Core.Tup.Kind i
         i <- i + 1
     phgFreezeMix outDigest 12012
-    let optCnt = st.[stSlotIdx StateSlot.OptCnt]
-    let optArr = sym.Aux.Opt
+    let optCnt = sym.Aux.Opt.Used
+    let optArr = sym.Aux.Opt.Data
     let optLim = phgFreezeClamp optCnt optArr.Length
     phgFreezeMix outDigest optCnt
     i <- 0
@@ -753,7 +753,7 @@ let phgComputeFreezeDigest (ast: AstSoA) (ex: int array) (sym: SymStore) (st: in
         phgFreezeMix outDigest optArr.[i]
         i <- i + 1
     phgFreezeMix outDigest 13013
-    let resCnt = st.[stSlotIdx StateSlot.ResCnt]
+    let resCnt = sym.Core.Res.Used
     let resLim = phgFreezeClamp resCnt sym.Core.Res.OkTy.Length
     phgFreezeMix outDigest resCnt
     i <- 0
@@ -809,8 +809,8 @@ let phgComputeFreezeDigest (ast: AstSoA) (ex: int array) (sym: SymStore) (st: in
         phgFreezeMix outDigest listArr.[i]
         i <- i + 1
     phgFreezeMix outDigest 15015
-    let dimCnt = st.[stSlotIdx StateSlot.DimCnt]
-    let dimArr = sym.Aux.Dim
+    let dimCnt = sym.Aux.Dim.Used
+    let dimArr = sym.Aux.Dim.Data
     let maxDims = if dimArr.Length >= SYM_DIM_STRIDE then (dimArr.Length / SYM_DIM_STRIDE) - 1 else 0
     let dimLim0 = phgFreezeClamp dimCnt maxDims
     let dimLim = if dimLim0 < 536870911 then dimLim0 else 536870911
@@ -887,11 +887,10 @@ let phgComputeFreezeDigest (ast: AstSoA) (ex: int array) (sym: SymStore) (st: in
 let phgFreezeStated (captureDigest: bool) (ast: AstSoA) (ex: int array) (sym: SymStore) (st: int array) : unit =
     require (st.Length >= 64)
     let wk = ast.Work.[0]
-    let ac = st.[stSlotIdx StateSlot.AstCnt]
+    let ac = wk.State.[AST_WORK_AST_CNT]
     let ec = st.[stSlotIdx StateSlot.ExCnt]
     wk.State.[AST_WORK_FROZEN_AST_CNT] <- ac
     wk.State.[AST_WORK_FROZEN_EX_CNT] <- ec
-    wk.State.[AST_WORK_AST_CNT] <- ac
     wk.State.[AST_WORK_EX_CNT] <- ec
     wk.State.[AST_WORK_FROZEN] <- 1
     if captureDigest then
@@ -910,7 +909,9 @@ let phgVerifyFreezeDigest (ast: AstSoA) (ex: int array) (sym: SymStore) (st: int
     if wk.State.[AST_WORK_FROZEN] = 0 then false
     else
         phgComputeFreezeDigest ast ex sym st actualOut
-        st.[stSlotIdx StateSlot.AstCnt] = wk.State.[AST_WORK_FROZEN_AST_CNT] &&
+        let frozen = wk.State.[AST_WORK_FROZEN_AST_CNT]
+        let current = wk.State.[AST_WORK_AST_CNT]
+        frozen >= 0 && frozen <= current && current <= ast.Kind.Length &&
         st.[stSlotIdx StateSlot.ExCnt] = wk.State.[AST_WORK_FROZEN_EX_CNT] &&
         actualOut.[0] = wk.FreezeDigest.[0] &&
         actualOut.[1] = wk.FreezeDigest.[1] &&

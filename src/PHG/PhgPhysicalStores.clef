@@ -278,7 +278,7 @@ let isNicheOptCHandleTy (sym: SymStore) (t: int) : bool =
     let r = phgRepTy sym t
     if r >= (int TypeRange.OptBase) && r < (int TypeRange.ResBase) then
         let oi = r - (int TypeRange.OptBase)
-        let a = sym.Aux.Opt
+        let a = sym.Aux.Opt.Data
         if oi >= 0 && oi < a.Length then
             let inner = phgRepTy sym a.[oi]
             isCHandleTy inner || isFnPtrTy inner
@@ -528,7 +528,7 @@ let rec unboxedWordCountRec (sym: SymStore) (t: int) (depth: int) : int =
             else 0
         elif r >= (int TypeRange.OptBase) && r < (int TypeRange.ResBase) && not (isNicheOptCHandleTy sym r) then
             let oi = r - (int TypeRange.OptBase)
-            let optArr = sym.Aux.Opt
+            let optArr = sym.Aux.Opt.Data
             if oi >= 0 && oi < optArr.Length then
                 let inW = unboxedWordCountRec sym optArr.[oi] (depth + 1)
                 if inW > 0 then
@@ -874,7 +874,7 @@ let phgDuCasePayloadTy (sym: SymStore) (caseId: int) (idx: int) : int =
 /// @spec-rule: rule.pattern.union-case.by-field-name.matches@0071
 let phgSetDuCaseFldName (sym: SymStore) (caseId: int) (slot: int) (nameOff: int) (nameLen: int) : unit =
     if caseId >= 0 && slot >= 0 && slot < 3 then
-        symEnsureDuCaseCap sym (caseId + 1)
+        let _ = symEnsureDuCaseCap sym (caseId + 1)
         let fld = sym.Core.DuCase.Fld
         let idx = caseId * 6 + slot * 2
         if idx >= 0 && idx + 1 < fld.Length then
@@ -930,7 +930,7 @@ let insertEagerSorted (sym: SymStore) (outFns: int array) (cnt: int) (fi: int) (
 let collectEagerGlobalsSorted (sym: SymStore) (st: int array) (outFns: int array) : int =
     ensure fun r -> 0 <= r && r <= outFns.Length
     let _sFn = sym.Core.Fn
-    let fnCnt = st.[stSlotIdx StateSlot.FnCnt]
+    let fnCnt = sym.Core.Fn.Used.[0]
     let outCap = outFns.Length
     if outCap <= 0 then 0
     else

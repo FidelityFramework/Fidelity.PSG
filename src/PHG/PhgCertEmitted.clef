@@ -4815,6 +4815,29 @@ let certPreservesCollection (ast: AstSoA) (line: int) : bool =
                 j <- j + 1
             ok || certConstructsClosures ast call
 
+/// Find the enclosing statement only through edges whose earlier operands
+/// preserve the allocation. An arm, loop, shared edge or cycle is not a path.
+/// @spec-rule: rule.mutable-storage.reads-same-value@0040, rule.saturation.dependencies@0239
+let certLiteralUseLine (ast: AstSoA) (site: int) : int =
+    let mutable child = site
+    let mutable line = -1
+    let mutable left = ast.Kind.Length
+    while child >= 0 && child < ast.Kind.Length && left > 0 && line < 0 do
+        decreases left
+        left <- left - 1
+        let parent = ast.Control.[child]
+        if parent < 0 || parent >= ast.Kind.Length || ast.Owner.[parent] <> ast.Owner.[child] then child <- -1
+        elif ast.Kind.[parent] = NodeKind.Block then line <- child
+        elif ast.Kind.[parent] = NodeKind.Let && ast.F4.[parent].Idx = child then child <- parent
+        elif ast.Kind.[parent] = NodeKind.Match && ast.F1.[parent].Idx = child then child <- parent
+        elif ast.Kind.[parent] = NodeKind.If && (ast.F2.[parent].Idx = child || ast.F3.[parent].Idx = child) &&
+             certPreservesCollection ast ast.F1.[parent].Idx then child <- parent
+        elif ast.Kind.[parent] = NodeKind.Binop &&
+             (ast.F2.[parent].Idx = child || (ast.F3.[parent].Idx = child && certPreservesCollection ast ast.F2.[parent].Idx)) then
+            child <- parent
+        else child <- -1
+    line
+
 /// The allocation's length survives an element write, its contents do
 /// not. Follow immutable aliases to their common literal and check the
 /// intervening block, including effects through other names for the array.
@@ -4826,13 +4849,7 @@ let certLiteralCurrent (ast: AstSoA) (site: int) (actual: int) (root: int) : boo
          root < 0 || root >= ast.Kind.Length then false
     else
         let def = ast.Control.[root]
-        let parent = ast.Control.[site]
-        let line =
-            if parent < 0 || parent >= ast.Kind.Length then site
-            elif ast.Kind.[parent] = NodeKind.Let then parent
-            elif ast.Kind.[parent] = NodeKind.If && (ast.F2.[parent].Idx = site || ast.F3.[parent].Idx = site) &&
-                 certPreservesCollection ast ast.F1.[parent].Idx then parent
-            else site
+        let line = certLiteralUseLine ast site
         let scope = if line >= 0 && line < ast.Kind.Length then ast.Control.[line] else -1
         if scope < 0 || scope >= ast.Kind.Length || ast.Kind.[scope] <> NodeKind.Block ||
            def < 0 || def >= ast.Kind.Length || ast.Kind.[def] <> NodeKind.Let || ast.F2.[def].Idx <> 0 ||
@@ -4856,7 +4873,7 @@ let certLiteralCurrent (ast: AstSoA) (site: int) (actual: int) (root: int) : boo
 /// Literal entries must still be current at the call, and every one must
 /// satisfy the comparison. Do not infer success from a nonempty domain.
 /// @spec-rule: rule.require.obligation@0038, rule.mutable-storage.reads-same-value@0040
-let certLiteralActual (ast: AstSoA) (call: int) (variable: int) (signs: int) (threshold: int) : bool =
+let certLiteralActual (ast: AstSoA) (call: int) (variable: int) (high: int) (signs: int) (threshold: int) : bool =
     let cts = ast.Checks.[0].Contracts
     let args = cts.Operands.ArgumentNodes
     let actual = phgProofActual ast cts call variable
@@ -4865,7 +4882,11 @@ let certLiteralActual (ast: AstSoA) (call: int) (variable: int) (signs: int) (th
     else
         let start = ast.F1.[root].Idx
         let size = ast.F2.[root].Idx
-        let mutable ok = start >= 0 && size >= 0 && size <= args.Length && start <= args.Length - size
+        let receiver = certLengthKey ast high
+        let fullRange =
+            if receiver > 0 then receiver = certLocalKey ast variable
+            else certClosedInt ast high = size - 1
+        let mutable ok = fullRange && start >= 0 && size >= 0 && size <= args.Length && start <= args.Length - size
         let mutable i = 0
         while ok && i < size do
             decreases (size - i)
@@ -4885,6 +4906,28 @@ let certLiteralActual (ast: AstSoA) (call: int) (variable: int) (signs: int) (th
             j <- j + 1
         ok && certLiteralCurrent ast call actual root
 
+/// Reconstruct every comparison in the caller. Each read must use this
+/// binder and the full range of its own resolved, still-current literal.
+/// @spec-rule: rule.saturation.equivalence@0239, rule.saturation.identity@0239
+let rec certLiteralTests (ast: AstSoA) (call: int) (high: int) (binder: int) (test: int) : bool =
+    if test < 0 || test >= ast.Kind.Length || ast.Kind.[test] <> NodeKind.Binop || ast.Ty.[test].Idx <> int PrimType.Bool then false
+    else
+        let a = ast.F2.[test].Idx
+        let b = ast.F3.[test].Idx
+        let op = ast.F1.[test].Idx
+        if a < 0 || b < 0 || a >= test || b >= test then false
+        elif op = int TokenKind.And then
+            certLiteralTests ast call high binder a && certLiteralTests ast call high binder b
+        else
+            let reverse = ast.Kind.[b] = NodeKind.Index
+            let read = if reverse then b else a
+            let signs = if reverse then phgReverseSigns (phgSigns op) else phgSigns op
+            let threshold = certClosedInt ast (if reverse then a else b)
+            let variable = ast.F1.[read].Idx
+            let key = certLocalKey ast variable
+            key > 0 && certElementTest ast test key binder signs threshold &&
+            certLiteralActual ast call variable high signs threshold
+
 /// Replay an unchanged universal premise or its extension by one store.
 /// Only an entry requirement in this body can supply the old prefix.
 /// @spec-rule: rule.require.premise@0038, rule.mutable-storage.reads-same-value@0040, rule.prove.obligation@0039
@@ -4896,6 +4939,8 @@ let certQuantifiedPremise (ast: AstSoA) (site: int) (q: int) (owner: int) : bool
     if site < 0 || site >= ast.Kind.Length || (ast.Kind.[site] <> NodeKind.Call && ast.F2.[site].Idx <> q) ||
        owner <= 0 || owner > ast.Kind.Length ||
        body < 0 || body >= ast.Kind.Length || ast.Kind.[body] <> NodeKind.Binop || ast.F5.[q] <> 0 then false
+    elif ast.Kind.[site] = NodeKind.Call && high >= 0 then
+        certClosedInt ast dom = 0 && certLiteralTests ast site high (certBoundKey ast q) body
     else
         let left = ast.F2.[body].Idx
         let right = ast.F3.[body].Idx
@@ -4913,15 +4958,7 @@ let certQuantifiedPremise (ast: AstSoA) (site: int) (q: int) (owner: int) : bool
             else 0
         let itemArray = if high < 0 then 0 else arrayKey
         let block = ast.Control.[site]
-        if ast.Kind.[site] = NodeKind.Call && high >= 0 then
-            // @spec-rule: rule.saturation.equivalence@0239, rule.saturation.identity@0239
-            let receiver = certLengthKey ast high
-            ast.Ty.[body].Idx = int PrimType.Bool && receiver > 0 && binder > 0 && signs <> 0 &&
-            threshold <> PHG_NO_COMPONENT && certClosedInt ast dom = 0 &&
-            lhs >= 0 && lhs < ast.Kind.Length && ast.Kind.[lhs] = NodeKind.Index && ast.Ty.[lhs].Idx = int PrimType.Int &&
-            certLocalKey ast ast.F1.[lhs].Idx = receiver && certLocalKey ast ast.F2.[lhs].Idx = binder &&
-            certLiteralActual ast site ast.F1.[lhs].Idx signs threshold
-        elif arrayKey <= 0 || not (certElementTest ast body itemArray binder signs threshold) ||
+        if arrayKey <= 0 || not (certElementTest ast body itemArray binder signs threshold) ||
              (high >= 0 && certClosedInt ast dom <> 0) then false
         elif ast.Kind.[site] = NodeKind.Ensure && high < 0 && phgProofAtom ast cts site = arrayKey then
             let call = phgResultTerm ast cts block
