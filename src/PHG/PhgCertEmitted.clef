@@ -5414,11 +5414,13 @@ let certBoundVersion (ast: AstSoA) (cts: PhgCtsSoA) (rows: CertBoundStore) (n: i
                 data.[at + 19] <- (if ast.Pure.[n] then 1 else 0)
                 edge <- graph.FirstOperand.[n]
                 let mutable pos = at + 20
-                while edge > 0 && edge <= links.Length - 3 && pos >= 20 && pos <= stop - 2 && pos <= data.Length - 2 do
+                limit <- phgInputLength graph.OperandRoles.[0]
+                while edge > 0 && edge <= limit - 3 && edge <= links.Length - 3 && pos >= 20 && pos <= stop - 2 && pos <= data.Length - 2 do
                     decreases (data.Length - pos)
                     data.[pos] <- links.[edge + 1]
                     data.[pos + 1] <- links.[edge + 2]
                     pos <- pos + 2
+                    limit <- edge
                     edge <- links.[edge]
                 if edge <> 0 || pos <> stop then false
                 else
@@ -5580,11 +5582,13 @@ let certBoundInputsIndexed (seen: int array) (ast: AstSoA) (ex: int array) (site
                                  data.[at + 18] = ast.NextWrite.[n] && data.[at + 19] = (if ast.Pure.[n] then 1 else 0)
                         at <- at + 20
                         let mutable edge = if n >= 0 && n < graph.FirstOperand.Length then graph.FirstOperand.[n] else -1
-                        while valid && edge > 0 && edge <= links.Length - 3 && at > 0 && at <= stop - 2 && at <= data.Length - 2 do
+                        let mutable limit = phgInputLength graph.OperandRoles.[0]
+                        while valid && edge > 0 && edge <= limit - 3 && edge <= links.Length - 3 && at > 0 && at <= stop - 2 && at <= data.Length - 2 do
                             decreases (data.Length - at)
                             let slot = links.[edge + 2]
                             valid <- links.[edge + 1] = data.[at] && slot = data.[at + 1] &&
                                      (slot = -1 || (slot >= 0 && slot < ex.Length && ex.[slot] = data.[at]))
+                            limit <- edge
                             edge <- links.[edge]
                             at <- at + 2
                         valid <- valid && edge = 0 && at = stop
