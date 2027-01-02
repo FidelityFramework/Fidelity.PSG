@@ -562,17 +562,20 @@ let phgFreezeFinalize (lanes: int array) : unit =
 /// Compute deterministic 256-bit freeze digest over all stated AstSoA, Ex, and SymStore rows.
 /// Performs zero mutations to stated compiler state.
 /// @spec-rule: rule.saturation.identity@0239, rule.phase.design-time-fact-not-recomputed@0008
-let phgComputeFreezeDigest (ast: AstSoA) (ex: int array) (sym: SymStore) (st: int array) (outDigest: int array) : unit =
+let phgComputeFreezeDigest (tok: TokenSoA) (files: FileSpanSoA) (ast: AstSoA) (ex: int array) (sym: SymStore) (st: int array) (outDigest: int array) : unit =
     require (st.Length >= 64 && outDigest.Length >= FREEZE_DIGEST_WORDS)
     outDigest.[0] <- -3750763034362895579
     outDigest.[1] <- -7046029254386353131
     outDigest.[2] <- 7640891576956012809
     outDigest.[3] <- 1402946736689701973
     let rawAstCnt = (astStatedCount ast)
-    let rawExCnt = st.[stSlotIdx StateSlot.ExCnt]
+    let rawExCnt = astStatedExCount ast
     let astLim = phgFreezeClamp rawAstCnt ast.Kind.Length
     let exLim = phgFreezeClamp rawExCnt ex.Length
     phgFreezeMix outDigest 1001
+    phgFreezeMix outDigest tok.Count.[0]
+    phgFreezeMix outDigest files.Used.[0]
+    phgFreezeMix outDigest files.ByteCount.[0]
     phgFreezeMix outDigest rawAstCnt
     phgFreezeMix outDigest rawExCnt
     let mutable i = 0
@@ -655,8 +658,7 @@ let phgComputeFreezeDigest (ast: AstSoA) (ex: int array) (sym: SymStore) (st: in
         phgFreezeMix outDigest duFlags.[i]
         i <- i + 1
     phgFreezeMix outDigest 7007
-    let capSlot = symSlot SymRegion.CapCnt
-    let rawCap = if capSlot < sym.Raw.Length then sym.Raw.[capSlot] else 0
+    let rawCap = sym.Ext.Cap.Used
     let capLim = phgFreezeClamp rawCap sym.Ext.Cap.Ty.Length
     phgFreezeMix outDigest rawCap
     i <- 0
@@ -764,9 +766,8 @@ let phgComputeFreezeDigest (ast: AstSoA) (ex: int array) (sym: SymStore) (st: in
         phgFreezeMixAt outDigest sym.Core.Res.ErrTy i
         i <- i + 1
     phgFreezeMix outDigest 14014
-    let arrCntSlot = symSlot SymRegion.ArrCnt
-    let rawArrCnt = if arrCntSlot < sym.Raw.Length then sym.Raw.[arrCntSlot] else 0
-    let arrArr = sym.Aux.Arr
+    let rawArrCnt = sym.Aux.Arr.Used
+    let arrArr = sym.Aux.Arr.Data
     let arrLim = phgFreezeClamp rawArrCnt arrArr.Length
     phgFreezeMix outDigest rawArrCnt
     i <- 0
@@ -775,9 +776,8 @@ let phgComputeFreezeDigest (ast: AstSoA) (ex: int array) (sym: SymStore) (st: in
         decreases (arrLim - i)
         phgFreezeMix outDigest arrArr.[i]
         i <- i + 1
-    let viewCntSlot = symSlot SymRegion.ViewCnt
-    let rawViewCnt = if viewCntSlot < sym.Raw.Length then sym.Raw.[viewCntSlot] else 0
-    let viewArr = sym.Aux.View
+    let rawViewCnt = sym.Aux.View.Used
+    let viewArr = sym.Aux.View.Data
     let viewLim = phgFreezeClamp rawViewCnt viewArr.Length
     phgFreezeMix outDigest rawViewCnt
     i <- 0
@@ -786,9 +786,8 @@ let phgComputeFreezeDigest (ast: AstSoA) (ex: int array) (sym: SymStore) (st: in
         decreases (viewLim - i)
         phgFreezeMix outDigest viewArr.[i]
         i <- i + 1
-    let roViewCntSlot = symSlot SymRegion.RoViewCnt
-    let rawRoViewCnt = if roViewCntSlot < sym.Raw.Length then sym.Raw.[roViewCntSlot] else 0
-    let roViewArr = sym.Aux.RoView
+    let rawRoViewCnt = sym.Aux.RoView.Used
+    let roViewArr = sym.Aux.RoView.Data
     let roViewLim = phgFreezeClamp rawRoViewCnt roViewArr.Length
     phgFreezeMix outDigest rawRoViewCnt
     i <- 0
@@ -797,9 +796,8 @@ let phgComputeFreezeDigest (ast: AstSoA) (ex: int array) (sym: SymStore) (st: in
         decreases (roViewLim - i)
         phgFreezeMix outDigest roViewArr.[i]
         i <- i + 1
-    let listCntSlot = symSlot SymRegion.ListCnt
-    let rawListCnt = if listCntSlot < sym.Raw.Length then sym.Raw.[listCntSlot] else 0
-    let listArr = sym.Aux.List
+    let rawListCnt = sym.Aux.List.Used
+    let listArr = sym.Aux.List.Data
     let listLim = phgFreezeClamp rawListCnt listArr.Length
     phgFreezeMix outDigest rawListCnt
     i <- 0
@@ -828,8 +826,7 @@ let phgComputeFreezeDigest (ast: AstSoA) (ex: int array) (sym: SymStore) (st: in
             dj <- dj + 1
         i <- i + 1
     phgFreezeMix outDigest 16016
-    let enumCntSlot = symSlot SymRegion.EnumCnt
-    let rawEnumCnt = if enumCntSlot < sym.Raw.Length then sym.Raw.[enumCntSlot] else 0
+    let rawEnumCnt = sym.Ext.Enum.Used
     let enumLim = phgFreezeClamp rawEnumCnt sym.Ext.Enum.NameOff.Length
     phgFreezeMix outDigest rawEnumCnt
     i <- 0
@@ -842,8 +839,7 @@ let phgComputeFreezeDigest (ast: AstSoA) (ex: int array) (sym: SymStore) (st: in
         phgFreezeMixAt outDigest sym.Ext.Enum.CaseCnt i
         phgFreezeMixAt outDigest sym.Ext.Enum.MetaWord i
         i <- i + 1
-    let ecCntSlot = symSlot SymRegion.EnumCaseCnt
-    let rawEcCnt = if ecCntSlot < sym.Raw.Length then sym.Raw.[ecCntSlot] else 0
+    let rawEcCnt = sym.Ext.EnumCase.Used
     let ecLim = phgFreezeClamp rawEcCnt sym.Ext.EnumCase.NameOff.Length
     phgFreezeMix outDigest rawEcCnt
     i <- 0
@@ -865,7 +861,6 @@ let phgComputeFreezeDigest (ast: AstSoA) (ex: int array) (sym: SymStore) (st: in
     let mf6 = mlirFlagIdx MlirFlagSlot.UseBoxView32
     let mf7 = mlirFlagIdx MlirFlagSlot.UseBoxView16
     let mf8 = mlirFlagIdx MlirFlagSlot.UseBoxOctetView
-    let mf9 = mlirFlagIdx MlirFlagSlot.PhgNodeCnt
     if mf0 < sym.Raw.Length then phgFreezeMix outDigest sym.Raw.[mf0]
     if mf1 < sym.Raw.Length then phgFreezeMix outDigest sym.Raw.[mf1]
     if mf2 < sym.Raw.Length then phgFreezeMix outDigest sym.Raw.[mf2]
@@ -875,27 +870,72 @@ let phgComputeFreezeDigest (ast: AstSoA) (ex: int array) (sym: SymStore) (st: in
     if mf6 < sym.Raw.Length then phgFreezeMix outDigest sym.Raw.[mf6]
     if mf7 < sym.Raw.Length then phgFreezeMix outDigest sym.Raw.[mf7]
     if mf8 < sym.Raw.Length then phgFreezeMix outDigest sym.Raw.[mf8]
-    if mf9 < sym.Raw.Length then phgFreezeMix outDigest sym.Raw.[mf9]
-    let mpCntSlot = symSlot SymRegion.MatchPlanCnt
-    let mlCntSlot = symSlot SymRegion.MatchLutCnt
-    if mpCntSlot < sym.Raw.Length then phgFreezeMix outDigest sym.Raw.[mpCntSlot]
-    if mlCntSlot < sym.Raw.Length then phgFreezeMix outDigest sym.Raw.[mlCntSlot]
+    phgFreezeMix outDigest sym.Ext.MatchPlan.Used
+    phgFreezeMix outDigest sym.Aux.MatchLut.Used
+    phgFreezeMix outDigest (astDeclStart ast)
+    phgFreezeMix outDigest (astDeclCount ast)
+    phgFreezeMix outDigest sym.Ext.GType.Used
+    phgFreezeMix outDigest sym.Ext.TParam.Used
+    phgFreezeMix outDigest sym.Ext.MonoType.Used
+    phgFreezeMix outDigest sym.Ext.TSub.Used
+    phgFreezeMix outDigest sym.Ext.MonoFn.Used
+    phgFreezeMix outDigest sym.Ext.Rfn.Used
+    phgFreezeMix outDigest sym.Ext.CeOp.Used
+    phgFreezeMix outDigest sym.Ext.CeSeq.Used
+    phgFreezeMix outDigest sym.Ext.CeExt.Used
+    phgFreezeMix outDigest sym.Ext.CeOpen.Used
+    phgFreezeMix outDigest sym.Ext.DocAttr.Used
+    phgFreezeMix outDigest sym.Cs.Abbrev.Used
+    phgFreezeMix outDigest sym.Cs.CsConstr.Used
+    phgFreezeMix outDigest sym.Cs.CsMem.Used.[0]
+    phgFreezeMix outDigest sym.Cs.CsLaw.Used
+    phgFreezeMix outDigest sym.Cs.CsAblaw.Used
+    phgFreezeMix outDigest sym.Aux.JsRef.Used
+    phgFreezeMix outDigest sym.Aux.InRef.Used
+    phgFreezeMix outDigest sym.Aux.OutRef.Used
+    phgFreezeMix outDigest sym.Aux.ByRef.Used
+    phgFreezeMix outDigest sym.Aux.WoView.Used
+    phgFreezeMix outDigest sym.Aux.RoJsRef.Used
+    phgFreezeMix outDigest sym.Aux.CHandle.Used
+    phgFreezeMix outDigest sym.Aux.FnPtr.Used
+    phgFreezeMix outDigest sym.Aux.CsMonoArg.Used
+    phgFreezeMix outDigest sym.Aux.OpenMod.Used
+    phgFreezeMix outDigest sym.Aux.OpenSnapPool.Used
+    phgFreezeMix outDigest sym.Aux.OpenSnapMeta.Used
+    phgFreezeMix outDigest sym.Aux.CeExtends.Used
+    phgFreezeMix outDigest sym.Aux.ActivePat.Used
+    phgFreezeMix outDigest sym.Actors.Bodies.Used.[0]
+    phgFreezeMix outDigest sym.Actors.Waits.Used.[0]
+    phgFreezeMix outDigest sym.Core.Fn.GroupCount
+    phgFreezeMix outDigest sym.Core.Str.ByteCount
+    phgFreezeMix outDigest sym.Core.Const.Used
+    phgFreezeMix outDigest sym.Core.Mod.Used.[0]
+    phgFreezeMix outDigest sym.Core.Loc.Used
+    phgFreezeMix outDigest sym.Core.Loc.Floor
+    phgFreezeMix outDigest sym.Ext.Diag.Used
+    phgFreezeMix outDigest sym.Ext.LamMeta.Used
+    phgFreezeMix outDigest sym.Aux.Meas.Used
+    phgFreezeMix outDigest sym.SigElems.Count.[0]
     phgFreezeFinalize outDigest
 
 /// Freeze stated AstSoA/Ex/SymStore rows, initialize post-freeze working cursors,
 /// and capture the authoritative 256-bit freeze digest when `captureDigest` is true.
-let phgFreezeStated (captureDigest: bool) (ast: AstSoA) (ex: int array) (sym: SymStore) (st: int array) : unit =
+let phgFreezePrefix (ast: AstSoA) (st: int array) : unit =
     require (st.Length >= 64)
     let wk = ast.Work.[0]
     let ac = wk.State.[AST_WORK_AST_CNT]
-    let ec = st.[stSlotIdx StateSlot.ExCnt]
+    let ec = wk.State.[AST_WORK_EX_CNT]
     wk.State.[AST_WORK_FROZEN_AST_CNT] <- ac
     wk.State.[AST_WORK_FROZEN_EX_CNT] <- ec
-    wk.State.[AST_WORK_EX_CNT] <- ec
     wk.State.[AST_WORK_FROZEN] <- 1
+
+let phgFreezeStated (tok: TokenSoA) (files: FileSpanSoA) (captureDigest: bool) (ast: AstSoA) (ex: int array) (sym: SymStore) (st: int array) : unit =
+    require (st.Length >= 64)
+    phgFreezePrefix ast st
+    let wk = ast.Work.[0]
     if captureDigest then
         let tmp : int array = Array.zeroCreate FREEZE_DIGEST_WORDS
-        phgComputeFreezeDigest ast ex sym st tmp
+        phgComputeFreezeDigest tok files ast ex sym st tmp
         wk.FreezeDigest.[0] <- tmp.[0]
         wk.FreezeDigest.[1] <- tmp.[1]
         wk.FreezeDigest.[2] <- tmp.[2]
@@ -903,16 +943,18 @@ let phgFreezeStated (captureDigest: bool) (ast: AstSoA) (ex: int array) (sym: Sy
 
 /// Recompute the 256-bit stated freeze digest and verify byte-identical equality against the frozen barrier.
 /// Fails closed (returns `false`) on any stated-row mutation or stated count drift.
-let phgVerifyFreezeDigest (ast: AstSoA) (ex: int array) (sym: SymStore) (st: int array) (actualOut: int array) : bool =
+let phgVerifyFreezeDigest (tok: TokenSoA) (files: FileSpanSoA) (ast: AstSoA) (ex: int array) (sym: SymStore) (st: int array) (actualOut: int array) : bool =
     require (st.Length >= 64 && actualOut.Length >= FREEZE_DIGEST_WORDS)
     let wk = ast.Work.[0]
     if wk.State.[AST_WORK_FROZEN] = 0 then false
     else
-        phgComputeFreezeDigest ast ex sym st actualOut
+        phgComputeFreezeDigest tok files ast ex sym st actualOut
         let frozen = wk.State.[AST_WORK_FROZEN_AST_CNT]
         let current = wk.State.[AST_WORK_AST_CNT]
         frozen >= 0 && frozen <= current && current <= ast.Kind.Length &&
-        st.[stSlotIdx StateSlot.ExCnt] = wk.State.[AST_WORK_FROZEN_EX_CNT] &&
+        0 <= wk.State.[AST_WORK_FROZEN_EX_CNT] &&
+        wk.State.[AST_WORK_FROZEN_EX_CNT] <= wk.State.[AST_WORK_EX_CNT] &&
+        wk.State.[AST_WORK_EX_CNT] <= ex.Length &&
         actualOut.[0] = wk.FreezeDigest.[0] &&
         actualOut.[1] = wk.FreezeDigest.[1] &&
         actualOut.[2] = wk.FreezeDigest.[2] &&

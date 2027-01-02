@@ -40,10 +40,35 @@ let tokIsTellOp (tok: TokenSoA) (ti: int) : bool =
     ensure fun r -> (ti >= 0 && ti < tok.Kind.Length) || r = false
     if ti < 0 || ti >= tok.Kind.Length then false else tok.Kind.[ti] = TokenKind.TellOp
 
-let pushStk (stk: int array) (st: int array) (v: int) : unit =
-    let top = st.[stSlotIdx StateSlot.StkTop]
-    stk.[top] <- v
-    st.[stSlotIdx StateSlot.StkTop] <- top + 1
+let scratchStackFault (st: int array) : unit =
+    let slot = stSlotIdx StateSlot.ErrCnt
+    if 0 <= slot && slot < st.Length then st.[stSlotIdx StateSlot.ErrCnt] <- st.[stSlotIdx StateSlot.ErrCnt] + 1
+
+let restoreStk (stk: ScratchStack) (st: int array) (keep: int) : unit =
+    if keep < 0 || keep > stk.Used || keep > stk.Data.Length then scratchStackFault st
+    else
+        stk.Used <- keep
+        prove (stk.Used = keep)
+
+let appendStkRow (stk: ScratchStack) (data: int array) (top: int) (v: int) : unit =
+    require (0 <= top && top < data.Length)
+    ensure fun _ -> stk.Used = top + 1
+    data.[top] <- v
+    stk.Used <- top + 1
+
+/// @spec-rule: rule.saturation.unbounded@0239, rule.index.required@0062
+let pushStk (stk: ScratchStack) (st: int array) (v: int) : unit =
+    let top = stk.Used
+    let data = stk.Data
+    if top < 0 || top >= 9223372036854775807 then scratchStackFault st
+    elif top < data.Length then
+        appendStkRow stk data top v
+    elif top = data.Length then
+        let nc = symNextCap data.Length (top + 1)
+        let grown = symGrowIntColAll data nc
+        stk.Data <- grown
+        appendStkRow stk grown top v
+    else scratchStackFault st
 
 let decodeEscape (c: int) : int =
     if c = int 'n' then 10
@@ -107,79 +132,99 @@ let hashSlice (buf: int array) (off: int) (len: int) (seed: int) : int =
         i <- i + 1
     if h < 0 then 0 - h else h
 
-let emitOctet (out: int array) (st: int array) (b: int) : unit =
-    let p = st.[stSlotIdx StateSlot.OutLen]
-    out.[p] <- b &&& 255
-    st.[stSlotIdx StateSlot.OutLen] <- p + 1
+let outputFault (st: int array) : unit =
+    let slot = stSlotIdx StateSlot.ErrCnt
+    if slot >= 0 && slot < st.Length then st.[stSlotIdx StateSlot.ErrCnt] <- st.[stSlotIdx StateSlot.ErrCnt] + 1
 
-let emitStr (out: int array) (st: int array) (s: string) : unit =
-    let n = s.Length
-    let p = st.[stSlotIdx StateSlot.OutLen]
-    let mutable i = 0
-    while i < n do
-        out.[p + i] <- int s.[i]
-        i <- i + 1
-    st.[stSlotIdx StateSlot.OutLen] <- p + n
-
-let emitSlice (out: int array) (st: int array) (src: int array) (off: int) (len: int) : unit =
-    let p = st.[stSlotIdx StateSlot.OutLen]
-    if len > 0 then
-        Array.blit src off out p len
-        st.[stSlotIdx StateSlot.OutLen] <- p + len
-
-let emitInt (out: int array) (st: int array) (v: int) : unit =
-    if v = 0 then
-        emitOctet out st (int '0')
-    elif v > 0 && v < 10 then
-        emitOctet out st (int '0' + v)
+let emitOctet (out: OutputBuffer) (st: int array) (b: int) : unit =
+    let p = out.Used
+    if p < 0 || p > out.Data.Length || p >= 9223372036854775807 then outputFault st
     else
-        let mutable cur = v
-        let isNeg = v < 0
-        if isNeg then
-            emitOctet out st (int '-')
-        let startP = st.[stSlotIdx StateSlot.OutLen]
-        let mutable p = startP
-        if isNeg then
-            let q = cur / 10
-            let r = -(cur % 10)
-            out.[p] <- int '0' + (r &&& 15)
-            p <- p + 1
-            cur <- -q
-        while cur > 0 do
-            let d = cur % 10
-            out.[p] <- int '0' + (d &&& 15)
-            p <- p + 1
-            cur <- cur / 10
-        st.[stSlotIdx StateSlot.OutLen] <- p
-        let mutable lo = startP
-        let mutable hi = p - 1
-        while lo < hi do
-            let t = out.[lo]
-            out.[lo] <- out.[hi]
-            out.[hi] <- t
-            lo <- lo + 1
-            hi <- hi - 1
+        let data = outputBufferEnsure out (p + 1)
+        data.[p] <- b &&& 255
+        out.Used <- p + 1
 
-let emitIndent (out: int array) (st: int array) (indent: int) : unit =
-    let n = indent * 2
-    let p = st.[stSlotIdx StateSlot.OutLen]
-    let mutable i = 0
-    while i < n do
-        out.[p + i] <- int ' '
-        i <- i + 1
-    st.[stSlotIdx StateSlot.OutLen] <- p + n
+let emitStr (out: OutputBuffer) (st: int array) (s: string) : unit =
+    let n = s.Length
+    let p = out.Used
+    if p < 0 || p > out.Data.Length || n > 9223372036854775807 - p then outputFault st
+    else
+        let data = outputBufferEnsure out (p + n)
+        let mutable i = 0
+        while i < n do
+            invariant (0 <= i && i <= n)
+            decreases (n - i)
+            data.[p + i] <- int s.[i]
+            i <- i + 1
+        out.Used <- p + n
+
+let emitSlice (out: OutputBuffer) (st: int array) (src: int array) (off: int) (len: int) : unit =
+    let p = out.Used
+    if p < 0 || p > out.Data.Length || len < 0 || len > 9223372036854775807 - p ||
+       off < 0 || off > src.Length || len > src.Length - off then outputFault st
+    elif len > 0 then
+        let data = outputBufferEnsure out (p + len)
+        Array.blit src off data p len
+        out.Used <- p + len
+
+/// A signed 64-bit decimal needs at most nineteen digits and a sign. Keep the
+/// magnitude negative so the minimum signed value never needs to be negated.
+let emitInt (out: OutputBuffer) (st: int array) (v: int) : unit =
+    if v >= 0 && v < 10 then emitOctet out st (int '0' + v)
+    else
+        let first = out.Used
+        if first < 0 || first > out.Data.Length || first > 9223372036854775807 - 20 then outputFault st
+        else
+            let data = outputBufferEnsure out (first + 20)
+            if v < 0 then data.[first] <- int '-'
+            let startP = if v < 0 then first + 1 else first
+            let mutable p = startP
+            let mutable cur = if v > 0 then -v else v
+            while cur < 0 do
+                data.[p] <- int '0' - (cur % 10)
+                p <- p + 1
+                cur <- cur / 10
+            let mutable lo = startP
+            let mutable hi = p - 1
+            while lo < hi do
+                let t = data.[lo]
+                data.[lo] <- data.[hi]
+                data.[hi] <- t
+                lo <- lo + 1
+                hi <- hi - 1
+            out.Used <- p
+
+let emitIndent (out: OutputBuffer) (st: int array) (indent: int) : unit =
+    let p = out.Used
+    if p < 0 || p > out.Data.Length || indent < 0 || indent > 9223372036854775807 / 2 then outputFault st
+    else
+        let n = indent * 2
+        let need = p + n
+        if need < 0 then outputFault st
+        else
+            let data = outputBufferEnsure out need
+            let mutable i = 0
+            while i < n do
+                invariant (0 <= i && i <= n)
+                decreases (n - i)
+                data.[p + i] <- int ' '
+                i <- i + 1
+            out.Used <- need
 
 let freshSsa (st: int array) : int =
     let id = st.[stSlotIdx StateSlot.Ssa]
     st.[stSlotIdx StateSlot.Ssa] <- id + 1
     id
 
-let emitSsa (out: int array) (st: int array) (ssa: int) : unit =
-    let p = st.[stSlotIdx StateSlot.OutLen]
-    out.[p] <- int '%'
-    out.[p + 1] <- int 'v'
-    st.[stSlotIdx StateSlot.OutLen] <- p + 2
-    emitInt out st ssa
+let emitSsa (out: OutputBuffer) (st: int array) (ssa: int) : unit =
+    let p = out.Used
+    if p < 0 || p > out.Data.Length || p > 9223372036854775807 - 2 then outputFault st
+    else
+        let data = outputBufferEnsure out (p + 2)
+        data.[p] <- int '%'
+        data.[p + 1] <- int 'v'
+        out.Used <- p + 2
+        emitInt out st ssa
 
 /// Format a 64-bit integer as 16 lowercase hex chars (for `.clef/cache/<name>-<fp>.fphgidx`).
 let phgHex64 (v: int) : string =

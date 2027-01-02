@@ -10,50 +10,9 @@ let literal SYM_SCALAR_LEN = 128
 
 type SymRegion =
     | HashDirty = 0
-    | JsRefCnt = 1
-    | ArrCnt = 2
-    | CapCnt = 3
-    | GTypeCnt = 4
-    | TParamCnt = 5
-    | MonoTypeCnt = 6
-    | TSubCnt = 7
-    | MonoFnCnt = 8
-    | MatchPlanCnt = 9
-    | MatchLutCnt = 10
-    | EnumCnt = 11
-    | EnumCaseCnt = 12
-    | RfnCnt = 13
-    | MutualGrpCnt = 14
-    | CeOpCnt = 15
-    | CeSeqCnt = 16
-    | CeExtCnt = 17
-    | CeOpenCnt = 18
-    | DocAttrCnt = 19
-    | ViewCnt = 20
-    | RoViewCnt = 21
-    | ListCnt = 22
-    | AbbrevCnt = 23
-    | CsConstrCnt = 24
-    | CsMemCnt = 25
-    | CsLawCnt = 26
-    | CsMonoArgCnt = 27
-    | CsAblawCnt = 28
     | CsCurScope = 29
-    | InRefCnt = 30
-    | OutRefCnt = 31
-    | ByRefCnt = 32
-    | WoViewCnt = 33
-    | RoJsRefCnt = 34
-    | CHandleCnt = 35
-    | FnPtrCnt = 36
-    | OpenModCnt = 37
-    | OpenSnapPoolCnt = 38
-    | OpenSnapMetaCnt = 39
-    | CeExtendsCnt = 40
-    | ActivePatCnt = 41
-    | LiveBodyCnt = 42
+    | CsScopeModule = 30
     | LiveFlag = 43
-    | RpcWaitCnt = 44
     | TcFlags = 48
     | MlirFlags = 64
 
@@ -93,7 +52,11 @@ let literal SYM_CS_ABLAW_STRIDE = 10
 
 prove sym_scalar_slots_disjoint =
     ensure (
-        (int SymRegion.RpcWaitCnt) < (int SymRegion.TcFlags)
+        0 <= (int SymRegion.HashDirty)
+        && (int SymRegion.HashDirty) < (int SymRegion.CsCurScope)
+        && (int SymRegion.CsCurScope) < (int SymRegion.CsScopeModule)
+        && (int SymRegion.CsScopeModule) < (int SymRegion.LiveFlag)
+        && (int SymRegion.LiveFlag) < (int SymRegion.TcFlags)
         && (int SymRegion.TcFlags) + 16 <= (int SymRegion.MlirFlags)
         && (int SymRegion.MlirFlags) + 32 <= SYM_SCALAR_LEN
         && ((int DuFlag.Abstract) &&& ((int DuFlag.TagOnly) ||| (int DuFlag.Struct))) = 0

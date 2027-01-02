@@ -212,7 +212,7 @@ let arrElemTy (ty: int) (sym: SymStore) : int =
     elif ty = (int PrimType.StrArr) then (int PrimType.Str)
     elif ty >= (int TypeRange.ArrBase) && ty <= (int TypeRangeMax.ArrMax) then
         let idx = ty - (int TypeRange.ArrBase)
-        let a = sym.Aux.Arr
+        let a = sym.Aux.Arr.Data
         if idx >= 0 && idx < a.Length then a.[idx]
         else (int PrimType.Unknown)
     else (int PrimType.Unknown)
@@ -229,15 +229,15 @@ let isPassingRefTy (t: int) : bool =
 let passingRefElemTy (sym: SymStore) (t: int) : int =
     if isInRefTy t then
         let idx = t - (int TypeRange.InRefBase)
-        let a = sym.Aux.InRef
+        let a = sym.Aux.InRef.Data
         if idx >= 0 && idx < a.Length then a.[idx] else (int PrimType.Unknown)
     elif isOutRefTy t then
         let idx = t - (int TypeRange.OutRefBase)
-        let a = sym.Aux.OutRef
+        let a = sym.Aux.OutRef.Data
         if idx >= 0 && idx < a.Length then a.[idx] else (int PrimType.Unknown)
     elif isByRefTy t then
         let idx = t - (int TypeRange.ByRefBase)
-        let a = sym.Aux.ByRef
+        let a = sym.Aux.ByRef.Data
         if idx >= 0 && idx < a.Length then a.[idx] else (int PrimType.Unknown)
     else (int PrimType.Unknown)
 
@@ -246,7 +246,7 @@ let passingRefElemTy (sym: SymStore) (t: int) : int =
 let roJsRefElemTy (sym: SymStore) (t: int) : int =
     if isRoJsRefTy t then
         let idx = t - (int TypeRange.RoJsRefBase)
-        let a = sym.Aux.RoJsRef
+        let a = sym.Aux.RoJsRef.Data
         if idx >= 0 && idx < a.Length then a.[idx] else (int PrimType.Unknown)
     else (int PrimType.Unknown)
 
@@ -255,7 +255,7 @@ let roJsRefElemTy (sym: SymStore) (t: int) : int =
 let chandleInnerTy (sym: SymStore) (t: int) : int =
     if isCHandleTy t then
         let idx = t - (int TypeRange.CHandleBase)
-        let a = sym.Aux.CHandle
+        let a = sym.Aux.CHandle.Data
         if idx >= 0 && idx < a.Length then a.[idx] else (int PrimType.Unknown)
     else (int PrimType.Unknown)
 
@@ -264,7 +264,7 @@ let chandleInnerTy (sym: SymStore) (t: int) : int =
 let fnptrInnerTy (sym: SymStore) (t: int) : int =
     if isFnPtrTy t then
         let idx = t - (int TypeRange.FnPtrBase)
-        let a = sym.Aux.FnPtr
+        let a = sym.Aux.FnPtr.Data
         if idx >= 0 && idx < a.Length then a.[idx] else (int PrimType.Unknown)
     else (int PrimType.Unknown)
 
@@ -291,7 +291,7 @@ let isNullableCHandleOptTy (sym: SymStore) (t: int) : bool = isNicheOptCHandleTy
 let builtinListElemTy (sym: SymStore) (t: int) : int =
     if t >= (int TypeRange.ListBase) && t <= (int TypeRangeMax.ListMax) then
         let idx = t - (int TypeRange.ListBase)
-        let a = sym.Aux.List
+        let a = sym.Aux.List.Data
         if idx >= 0 && idx < a.Length then a.[idx] else (int PrimType.Unknown)
     else (int PrimType.Unknown)
 
@@ -315,7 +315,7 @@ let findRefinedFnType (sym: SymStore) (fnTy: int) : int =
     let _sRfn = sym.Ext.Rfn
     if fnTy < (int TypeRange.FnBase) || fnTy >= (int TypeRange.TvarBase) then -1
     else
-        let cnt = sym.Raw.[(symSlot SymRegion.RfnCnt)]
+        let cnt = sym.Ext.Rfn.Used
         if cnt <= 0 then -1
         else
             let fnTyArr = _sRfn.FnTyId
@@ -611,7 +611,7 @@ let elemStorageBits (sym: SymStore) (elemTy: int) : int =
         elif isEnumTy rty then
             let ei = rty - (int TypeRange.EnumBase)
             let _sEnum = sym.Ext.Enum
-            if ei >= 0 && ei < sym.Raw.[(symSlot SymRegion.EnumCnt)] && ei < _sEnum.MetaWord.Length then
+            if ei >= 0 && ei < sym.Ext.Enum.Used && ei < _sEnum.MetaWord.Length then
                 enumMetaCarrierBits _sEnum.MetaWord.[ei]
             else 64
         elif isTagOnlyDuTy sym rty then
@@ -639,7 +639,7 @@ let elemStorageSigned (sym: SymStore) (elemTy: int) : bool =
     if isEnumTy rty then
         let ei = rty - (int TypeRange.EnumBase)
         let _sEnum = sym.Ext.Enum
-        ei >= 0 && ei < sym.Raw.[(symSlot SymRegion.EnumCnt)] && ei < _sEnum.MetaWord.Length && not (enumMetaIsUnsigned _sEnum.MetaWord.[ei])
+        ei >= 0 && ei < sym.Ext.Enum.Used && ei < _sEnum.MetaWord.Length && not (enumMetaIsUnsigned _sEnum.MetaWord.[ei])
     elif isBoundedSingleIntStructTy sym rty then
         isBoundedSingleIntStructSigned sym (rty - (int TypeRange.RecBase))
     else false
@@ -717,11 +717,11 @@ let phgRecHasBoxedField (sym: SymStore) (ri: int) : bool =
                 fi <- fi + 1
             hit
 
-/// Read arbitrary-arity tuple element type `idx` (`0..3` inline in `SymTupSoA`, `>= 4` from `sym.Aux.CsMonoArg` via `ExOff`).
+/// Read arbitrary-arity tuple element type `idx` (`0..3` inline in `SymTupSoA`, `>= 4` from `sym.Aux.CsMonoArg.Data` via `ExOff`).
 let phgTupElemTy (sym: SymStore) (tupId: int) (idx: int) : int =
     phgTupleSlot sym sym.Core.Tup tupId idx
 
-/// Read arbitrary-arity function parameter type `idx` (`0..3` inline in `SymFnSigSoA`, `>= 4` from `sym.Aux.CsMonoArg` via `Aux`).
+/// Read arbitrary-arity function parameter type `idx` (`0..3` inline in `SymFnSigSoA`, `>= 4` from `sym.Aux.CsMonoArg.Data` via `Aux`).
 let phgFnParamTy (sym: SymStore) (sigId: int) (idx: int) : int =
     let sFs = sym.Core.FnSig
     if idx < 0 || sigId < 0 || sigId >= sFs.ParamCnt.Length then (int PrimType.Unknown)
@@ -731,7 +731,7 @@ let phgFnParamTy (sym: SymStore) (sigId: int) (idx: int) : int =
     elif idx = 3 then sFs.P3.[sigId]
     else
         let exOff = sFs.Aux.[sigId]
-        let a = sym.Aux.CsMonoArg
+        let a = sym.Aux.CsMonoArg.Data
         if exOff >= 0 && idx - 4 < a.Length - exOff then a.[exOff + (idx - 4)]
         else (int PrimType.Unknown)
 
@@ -781,50 +781,82 @@ let findRecField (src: int array) (sym: SymStore) (recId: int) (ns: int) (nl: in
         i <- i + 1
     found
 
+let symLocFault (st: int array) : unit =
+    let slot = stSlotIdx StateSlot.ErrCnt
+    if 0 <= slot && slot < st.Length then st.[stSlotIdx StateSlot.ErrCnt] <- st.[stSlotIdx StateSlot.ErrCnt] + 1
+
+/// @spec-rule: rule.scope.innermost@0046
+let symLocRestore (loc: SymLocSoA) (saved: SymLocScope) (st: int array) : unit =
+    if saved.Floor < 0 || saved.Floor > saved.Used || saved.Used > loc.Used || saved.Used > loc.NameOff.Length then
+        symLocFault st
+    else
+        loc.Floor <- saved.Floor
+        loc.Used <- saved.Used
+        prove (loc.Used = saved.Used && loc.Floor = saved.Floor)
+
 /// @spec-rule: rule.saturation.identity@0239, rule.closure.mutable-capture@0217
 let findCapturedLocal (sym: SymStore) (st: int array) (declOff: int) (declLen: int) : int =
     let loc = sym.Core.Loc
-    let floor = st.[stSlotIdx StateSlot.LocFloor]
-    let mutable i = st.[stSlotIdx StateSlot.LocCnt] - 1
-    while i >= floor && (loc.NameOff.[i] <> declOff || loc.NameLen.[i] <> declLen) do
-        i <- i - 1
-    if i >= floor then i else -1
-
-let findLocal (src: int array) (sym: SymStore) (st: int array) (ns: int) (nl: int) : int =
-    let _sLoc = sym.Core.Loc
-    let floor = st.[stSlotIdx StateSlot.LocFloor]
-    let mutable i = st.[stSlotIdx StateSlot.LocCnt] - 1
-    let mutable found = -1
-    if nl = 0 && ns <= -2 then
-        while i >= floor && found < 0 do
-            let o = i
-            if _sLoc.NameLen.[o] = 0 && _sLoc.NameOff.[o] = ns then found <- i
-            i <- i - 1
+    let floor = loc.Floor
+    let used = loc.Used
+    if floor < 0 || floor > used || used > loc.NameOff.Length then
+        symLocFault st
+        -1
     else
-        let firstB = if nl > 0 && ns >= 0 && ns < src.Length then src.[ns] else -1
-        while i >= floor && found < 0 do
-            let o = i
-            if _sLoc.NameLen.[o] = nl then
-                let lOff = _sLoc.NameOff.[o]
-                if not (nl = 0 && lOff <= -2) && (nl = 0 || (lOff >= 0 && lOff < src.Length && src.[lOff] = firstB && bytesEq src lOff nl src ns nl)) then
-                    found <- i
+        let mutable i = used - 1
+        while i >= floor && (loc.NameOff.[i] <> declOff || loc.NameLen.[i] <> declLen) do
+            invariant (floor - 1 <= i && i < used)
+            decreases (i + 1 - floor)
             i <- i - 1
-    found
+        if i >= floor then i else -1
+
+/// @spec-rule: rule.scope.innermost@0046, rule.index.required@0062
+let findLocal (src: int array) (sym: SymStore) (st: int array) (ns: int) (nl: int) : int =
+    let loc = sym.Core.Loc
+    let floor = loc.Floor
+    let used = loc.Used
+    if floor < 0 || floor > used || used > loc.NameOff.Length then
+        symLocFault st
+        -1
+    else
+        let mutable i = used - 1
+        let mutable found = -1
+        if nl = 0 && ns <= -2 then
+            while i >= floor && found < 0 do
+                invariant (floor - 1 <= i && i < used)
+                decreases (i + 1 - floor)
+                if loc.NameLen.[i] = 0 && loc.NameOff.[i] = ns then found <- i
+                i <- i - 1
+        else
+            let firstB = if nl > 0 && ns >= 0 && ns < src.Length then src.[ns] else -1
+            while i >= floor && found < 0 do
+                invariant (floor - 1 <= i && i < used)
+                decreases (i + 1 - floor)
+                if loc.NameLen.[i] = nl then
+                    let lOff = loc.NameOff.[i]
+                    if not (nl = 0 && lOff <= -2) && (nl = 0 || (lOff >= 0 && lOff < src.Length && src.[lOff] = firstB && bytesEq src lOff nl src ns nl)) then
+                        found <- i
+                i <- i - 1
+        found
+
+/// @spec-rule: rule.scope.innermost@0046, rule.saturation.unbounded@0239
+let symLocAppend (loc: SymLocSoA) (idx: int) (ns: int) (nl: int) (ty: int) (slotInfo: int) (cFlags: int) (cVal: int) : unit =
+    require (0 <= idx && idx < loc.NameOff.Length)
+    ensure fun _ -> loc.Used = idx + 1 && loc.Used <= loc.NameOff.Length
+    loc.NameOff.[idx] <- ns
+    loc.NameLen.[idx] <- nl
+    loc.Ty.[idx] <- ty
+    loc.SlotInfo.[idx] <- slotInfo
+    loc.Kind.[idx] <- cFlags
+    loc.AuxVal.[idx] <- cVal
+    loc.Used <- idx + 1
 
 let pushLocalEx (sym: SymStore) (st: int array) (ns: int) (nl: int) (ty: int) (slotInfo: int) (cFlags: int) (cVal: int) : unit =
-    let idx = st.[stSlotIdx StateSlot.LocCnt]
-    if idx >= 0 then
-        symEnsureLocCap sym (idx + 1)
-        let _sLoc = sym.Core.Loc
-        st.[stSlotIdx StateSlot.LocCnt] <- idx + 1
-        let o = idx
-        if o < _sLoc.NameOff.Length then
-            _sLoc.NameOff.[o] <- ns
-            _sLoc.NameLen.[o] <- nl
-            _sLoc.Ty.[o] <- ty
-            _sLoc.SlotInfo.[o] <- slotInfo
-            _sLoc.Kind.[o] <- cFlags
-            _sLoc.AuxVal.[o] <- cVal
+    let idx = sym.Core.Loc.Used
+    if idx < 0 || idx >= 9223372036854775807 then symLocFault st
+    else
+        let loc = symEnsureLocCap sym (idx + 1)
+        symLocAppend loc idx ns nl ty slotInfo cFlags cVal
 
 let pushLocal (sym: SymStore) (st: int array) (ns: int) (nl: int) (ty: int) (slotInfo: int) : unit =
     pushLocalEx sym st ns nl ty slotInfo 0 0
@@ -866,7 +898,7 @@ let rec isTrivialGlobalConst (nid: int) (ast: AstSoA) (depth: int) : bool =
         | _ -> false
 
 /// Read arbitrary-arity DU case payload type `idx` (`0..2` inline in `SymDuCaseSoA` when `pc <= 3`;
-/// when `pc > 3`, `0..1` inline and `2..pc-1` stored in `sym.Aux.CsMonoArg` via `P2`).
+/// when `pc > 3`, `0..1` inline and `2..pc-1` stored in `sym.Aux.CsMonoArg.Data` via `P2`).
 let phgDuCasePayloadTy (sym: SymStore) (caseId: int) (idx: int) : int =
     phgPayloadSlot sym sym.Core.DuCase caseId idx
 
@@ -1146,8 +1178,7 @@ let phgThmInsert (phgHdr: int array) (soa: PhgTheoremSoA) (thmId: int) (premiseF
 /// @spec-rule: rule.index.required@0062
 let liveBodyAdd (sym: SymStore) (nameTok: int) (declNode: int) (pristine: int) : int =
     ensure fun r -> r >= -1
-    let slot = symSlot SymRegion.LiveBodyCnt
-    let n = sym.Raw.[slot]
+    let n = sym.Actors.Bodies.Used.[0]
     let old = sym.Actors.Bodies
     if n = old.NameTok.Length && n > 0 && n <= 9223372036854775807 / (2 * 3 * 8) then
         let capacity = 2 * n
@@ -1169,17 +1200,17 @@ let liveBodyAdd (sym: SymStore) (nameTok: int) (declNode: int) (pristine: int) :
         rows.NameTok.[n] <- nameTok
         rows.DeclNode.[n] <- declNode
         rows.Pristine.[n] <- pristine
-        sym.Raw.[slot] <- n + 1
+        sym.Actors.Bodies.Used.[0] <- n + 1
         n
 
 /// Reset the logical extent. Readers cannot observe old rows after a reset.
 let rpcWaitReset (sym: SymStore) : unit =
-    prove (0 <= symSlot SymRegion.RpcWaitCnt && symSlot SymRegion.RpcWaitCnt < SYM_SCALAR_LEN)
-    sym.Raw.[symSlot SymRegion.RpcWaitCnt] <- 0
+    prove (sym.Actors.Waits.Used.Length = 1)
+    sym.Actors.Waits.Used.[0] <- 0
 
 let rpcWaitTotal (sym: SymStore) : int =
     ensure fun r -> r >= 0
-    let n = sym.Raw.[symSlot SymRegion.RpcWaitCnt]
+    let n = sym.Actors.Waits.Used.[0]
     if n > 0 then n else 0
 
 let rpcWaitCnt (sym: SymStore) : int =
@@ -1193,8 +1224,7 @@ let rpcWaitCnt (sym: SymStore) : int =
 /// @spec-rule: rule.index.required@0062
 let rpcWaitAdd (sym: SymStore) (callNode: int) (cls: RpcWaitClass) (payload: int) (anchorTok: int) : int =
     ensure fun r -> r >= -1
-    let slot = symSlot SymRegion.RpcWaitCnt
-    let n = sym.Raw.[slot]
+    let n = sym.Actors.Waits.Used.[0]
     let old = sym.Actors.Waits
     if n = old.CallNode.Length && n > 0 && n <= 9223372036854775807 / (2 * 4 * 8) then
         let capacity = 2 * n
@@ -1218,7 +1248,7 @@ let rpcWaitAdd (sym: SymStore) (callNode: int) (cls: RpcWaitClass) (payload: int
         rows.Class.[n] <- int cls
         rows.Payload.[n] <- payload
         rows.Anchor.[n] <- anchorTok
-        sym.Raw.[slot] <- n + 1
+        sym.Actors.Waits.Used.[0] <- n + 1
         n
 
 /// @spec-rule: rule.index.required@0062

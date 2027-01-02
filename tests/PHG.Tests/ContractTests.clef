@@ -104,7 +104,7 @@ let actorTables () : bool =
     let sym = symStoreCreate 0
     symEnsureActivePatCap sym 257
     let lastPattern = 256 * 8 - 1
-    setAt sym.Aux.ActivePat lastPattern 737
+    setAt sym.Aux.ActivePat.Data lastPattern 737
     sym.Raw.[symSlot SymRegion.LiveFlag] <- 2
     let mutable valid = true
     for i = 0 to 150 do
@@ -132,7 +132,7 @@ let actorTables () : bool =
         rpcWaitReset sym
         rpcWaitDemote sym 0 RpcWaitReason.RequestedSupervision
         if waitClasses.[0] <> 99 then valid <- false
-    valid && getAt sym.Aux.ActivePat lastPattern = 737 && sym.Raw.[symSlot SymRegion.LiveFlag] = 2
+    valid && getAt sym.Aux.ActivePat.Data lastPattern = 737 && sym.Raw.[symSlot SymRegion.LiveFlag] = 2
     && rpcWaitCnt sym = 0 && rpcWaitAnchorAt sym 0 = -1
     && rpcWaitClassAt sym (-1) = RpcWaitClass.Unresolved && rpcWaitClassAt sym 0 = RpcWaitClass.Unresolved
     && rpcWaitAdd sym 8 RpcWaitClass.AcyclicStatic 0 11 = 0 && rpcWaitAnchorAt sym 0 = 11
@@ -299,6 +299,8 @@ let duFlagsCapAligned () : bool =
     isTagOnlyDuTy sym ((int TypeRange.DuBase) + 3000)
 
 let freezeBarrierTamper () : bool =
+    let tok = tokenSoaCreate 1
+    let files = fileSpanSoaCreate 1
     let ast = astSoaCreate 32
     let ex : int array = Array.zeroCreate 32
     let sym = symStoreCreate 0
@@ -308,9 +310,8 @@ let freezeBarrierTamper () : bool =
     while row < 4 do
         let _ = astAppendRow ast NodeKind.Check 0 0 0 0 0 0 0
         row <- row + 1
-    st.[stSlotIdx StateSlot.ExCnt] <- 4
-    sym.Raw.[symSlot SymRegion.CapCnt] <- 1
-    sym.Raw.[symSlot SymRegion.EnumCnt] <- 1
+    sym.Ext.Cap.Used <- 1
+    sym.Ext.Enum.Used <- 1
     setAt sym.Aux.Opt.Data 0 (int PrimType.Int)
     setAt sym.Aux.Dim.Data SYM_DIM_STRIDE 1
     ast.Kind.[0] <- NodeKind.Check
@@ -338,8 +339,9 @@ let freezeBarrierTamper () : bool =
     sym.Core.Res.Used <- 1
     sym.Aux.Dim.Used <- 1
     sym.Core.Str.Used <- 1
-    phgFreezeStated true ast ex sym st
-    let mutable ok = phgVerifyFreezeDigest ast ex sym st actual
+    let _ = publishExSpan ast ex 0 4 1
+    phgFreezeStated tok files true ast ex sym st
+    let mutable ok = phgVerifyFreezeDigest tok files ast ex sym st actual
     // Post-freeze writes strictly to working/scratch tables must preserve the stated digest.
     let wk = ast.Work.[0]
     wk.WidthTy.[0] <- nodeIndex (int PrimType.OctetArr)
@@ -352,121 +354,130 @@ let freezeBarrierTamper () : bool =
     setAt sym.Work.FnFlags 0 (int FnFlag.Unreachable)
     setAt sym.Work.FnRetTy 0 (int PrimType.OctetArr)
     let wRow = astAllocWorkRow ast st (int NodeKind.Var) 1 0 0 2 (-1)
-    let wEx = astAllocWorkEx ast ex st 2
+    let wEx = reserveExSpan ast ex 2 1
     if wRow <> 4 || wEx <> 4 then ok <- false
-    if wEx >= 0 && wEx + 1 < ex.Length then
-        ex.[wEx] <- 777
-        ex.[wEx + 1] <- 888
-    if not (phgVerifyFreezeDigest ast ex sym st actual) then ok <- false
+    else
+        ex.[4] <- 777
+        ex.[5] <- 888
+        if not (publishExSpan ast ex wEx 2 1) then ok <- false
+    if not (phgVerifyFreezeDigest tok files ast ex sym st actual) then ok <- false
     // Every stated mutation must immediately trip the freeze barrier (fail closed).
     ast.Kind.[0] <- NodeKind.Var
-    if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
+    if phgVerifyFreezeDigest tok files ast ex sym st actual then ok <- false
     ast.Kind.[0] <- NodeKind.Check
     ast.F3.[0] <- nodeIndex 18
-    if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
+    if phgVerifyFreezeDigest tok files ast ex sym st actual then ok <- false
     ast.F3.[0] <- nodeIndex 17
     ast.F5.[0] <- 24
-    if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
+    if phgVerifyFreezeDigest tok files ast ex sym st actual then ok <- false
     ast.F5.[0] <- 23
     ast.Ty.[0] <- nodeIndex (int PrimType.OctetArr)
-    if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
+    if phgVerifyFreezeDigest tok files ast ex sym st actual then ok <- false
     ast.Ty.[0] <- nodeIndex (int PrimType.IntArr)
     ast.Aux.[0] <- 12
-    if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
+    if phgVerifyFreezeDigest tok files ast ex sym st actual then ok <- false
     ast.Aux.[0] <- 4
     ast.Extent.[0] <- 13
-    if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
+    if phgVerifyFreezeDigest tok files ast ex sym st actual then ok <- false
     ast.Extent.[0] <- 12
     ex.[0] <- 100
-    if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
+    if phgVerifyFreezeDigest tok files ast ex sym st actual then ok <- false
     ex.[0] <- 99
     setAt sym.Core.Fn.Flags 0 ((int FnFlag.Rec) ||| (int FnFlag.Unreachable))
-    if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
+    if phgVerifyFreezeDigest tok files ast ex sym st actual then ok <- false
     setAt sym.Core.Fn.Flags 0 (int FnFlag.Rec)
     setAt sym.Core.Fn.RetTy 0 (int PrimType.OctetArr)
-    if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
+    if phgVerifyFreezeDigest tok files ast ex sym st actual then ok <- false
     setAt sym.Core.Fn.RetTy 0 (int PrimType.IntArr)
     setAt sym.Core.FnSig.Flags 0 4
-    if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
+    if phgVerifyFreezeDigest tok files ast ex sym st actual then ok <- false
     setAt sym.Core.FnSig.Flags 0 3
     setAt sym.Core.RecFld.Ty 0 (int PrimType.OctetArr)
-    if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
+    if phgVerifyFreezeDigest tok files ast ex sym st actual then ok <- false
     setAt sym.Core.RecFld.Ty 0 (int PrimType.IntArr)
     setAt sym.Core.Du.Flags 0 (int DuFlag.TagOnly)
-    if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
+    if phgVerifyFreezeDigest tok files ast ex sym st actual then ok <- false
     setAt sym.Core.Du.Flags 0 (int DuFlag.Struct)
     setAt sym.Ext.Cap.Ty 0 (int PrimType.OctetArr)
-    if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
+    if phgVerifyFreezeDigest tok files ast ex sym st actual then ok <- false
     setAt sym.Ext.Cap.Ty 0 (int PrimType.IntArr)
     setAt sym.Core.Str.Len 0 8
-    if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
+    if phgVerifyFreezeDigest tok files ast ex sym st actual then ok <- false
     setAt sym.Core.Str.Len 0 7
     wk.State.[AST_WORK_AST_CNT] <- 3
-    if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
+    if phgVerifyFreezeDigest tok files ast ex sym st actual then ok <- false
     wk.State.[AST_WORK_AST_CNT] <- 5
     wk.State.[AST_WORK_FROZEN_AST_CNT] <- 5
-    if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
+    if phgVerifyFreezeDigest tok files ast ex sym st actual then ok <- false
     wk.State.[AST_WORK_FROZEN_AST_CNT] <- 4
-    st.[stSlotIdx StateSlot.ExCnt] <- 5
-    if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
-    st.[stSlotIdx StateSlot.ExCnt] <- 4
+    wk.State.[AST_WORK_FROZEN_EX_CNT] <- 5
+    if phgVerifyFreezeDigest tok files ast ex sym st actual then ok <- false
+    wk.State.[AST_WORK_FROZEN_EX_CNT] <- 4
     // Newly hardened stated SymStore tables: Opt, Rec, Du, DuCase, Tup, Res, Dim, Enum, MlirFlagSlot.
     sym.Aux.Opt.Used <- 2
-    if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
+    if phgVerifyFreezeDigest tok files ast ex sym st actual then ok <- false
     sym.Aux.Opt.Used <- 1
     setAt sym.Aux.Opt.Data 0 (int PrimType.OctetView)
-    if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
+    if phgVerifyFreezeDigest tok files ast ex sym st actual then ok <- false
     setAt sym.Aux.Opt.Data 0 (int PrimType.Int)
     setAt sym.Core.Rec.FldCnt 0 3
-    if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
+    if phgVerifyFreezeDigest tok files ast ex sym st actual then ok <- false
     setAt sym.Core.Rec.FldCnt 0 0
     setAt sym.Core.DuCase.PayCnt 0 2
-    if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
+    if phgVerifyFreezeDigest tok files ast ex sym st actual then ok <- false
     setAt sym.Core.DuCase.PayCnt 0 0
     setAt sym.Core.Tup.Arity 0 2
-    if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
+    if phgVerifyFreezeDigest tok files ast ex sym st actual then ok <- false
     setAt sym.Core.Tup.Arity 0 0
     setAt sym.Core.Res.OkTy 0 (int PrimType.Str)
-    if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
+    if phgVerifyFreezeDigest tok files ast ex sym st actual then ok <- false
     setAt sym.Core.Res.OkTy 0 0
     setAt sym.Aux.Dim.Data SYM_DIM_STRIDE 2
-    if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
+    if phgVerifyFreezeDigest tok files ast ex sym st actual then ok <- false
     setAt sym.Aux.Dim.Data SYM_DIM_STRIDE 1
     setAt sym.Ext.Enum.CaseCnt 0 4
-    if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
+    if phgVerifyFreezeDigest tok files ast ex sym st actual then ok <- false
     setAt sym.Ext.Enum.CaseCnt 0 0
     sym.Raw.[mlirFlagIdx MlirFlagSlot.UseBoxOctetView] <- 1
-    if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
+    if phgVerifyFreezeDigest tok files ast ex sym st actual then ok <- false
     sym.Raw.[mlirFlagIdx MlirFlagSlot.UseBoxOctetView] <- 0
     sym.Raw.[mlirFlagIdx MlirFlagSlot.UseEmptyI8Global] <- 1
-    if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
+    if phgVerifyFreezeDigest tok files ast ex sym st actual then ok <- false
     sym.Raw.[mlirFlagIdx MlirFlagSlot.UseEmptyI8Global] <- 0
-    sym.Raw.[mlirFlagIdx MlirFlagSlot.PhgNodeCnt] <- 9
-    if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
-    sym.Raw.[mlirFlagIdx MlirFlagSlot.PhgNodeCnt] <- 0
+    sym.Core.Str.ByteCount <- 9
+    if phgVerifyFreezeDigest tok files ast ex sym st actual then ok <- false
+    sym.Core.Str.ByteCount <- 0
+    sym.Core.Const.Used <- 1
+    if phgVerifyFreezeDigest tok files ast ex sym st actual then ok <- false
+    sym.Core.Const.Used <- 0
+    sym.Core.Mod.Used.[0] <- 1
+    if phgVerifyFreezeDigest tok files ast ex sym st actual then ok <- false
+    sym.Core.Mod.Used.[0] <- 0
     // Post-freeze working MLIR flags & MatchPlan/MatchLut must NOT trip the stated freeze digest.
     sym.Work.State.[SYM_WORK_USE_BOX_OCTET] <- 1
     sym.Work.State.[SYM_WORK_USE_EMPTY_I8] <- 1
-    sym.Work.State.[SYM_WORK_PHG_NODE_CNT] <- 9
-    sym.Work.State.[SYM_WORK_MATCH_PLAN_CNT] <- 2
-    sym.Work.State.[SYM_WORK_MATCH_LUT_CNT] <- 4
+    let graph : int array = Array.zeroCreate 32
+    sym.Work.GraphHeader <- graph
+    graph.[phgHdrSlot PhgHdrSlot.NodeCnt] <- 9
+    sym.Work.MatchPlan.Used <- 2
+    sym.Work.MatchLut.Used <- 4
     setAt sym.Work.MatchPlan.Kind 0 3
-    setAt sym.Work.MatchLut 0 42
+    setAt sym.Work.MatchLut.Data 0 42
     if not (symUseBoxOctetView sym && symUseEmptyI8Global sym && symPhgNodeCnt sym = 9) then ok <- false
-    if not (phgVerifyFreezeDigest ast ex sym st actual) then ok <- false
-    // Stated MatchPlanCnt / MatchLutCnt in sym.Raw MUST trip the freeze digest if mutated.
-    sym.Raw.[symSlot SymRegion.MatchPlanCnt] <- 1
-    if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
-    sym.Raw.[symSlot SymRegion.MatchPlanCnt] <- 0
-    sym.Raw.[symSlot SymRegion.MatchLutCnt] <- 1
-    if phgVerifyFreezeDigest ast ex sym st actual then ok <- false
-    sym.Raw.[symSlot SymRegion.MatchLutCnt] <- 0
+    if not (phgVerifyFreezeDigest tok files ast ex sym st actual) then ok <- false
+    // The matching tables in the stated revision are protected independently.
+    sym.Ext.MatchPlan.Used <- 1
+    if phgVerifyFreezeDigest tok files ast ex sym st actual then ok <- false
+    sym.Ext.MatchPlan.Used <- 0
+    sym.Aux.MatchLut.Used <- 1
+    if phgVerifyFreezeDigest tok files ast ex sym st actual then ok <- false
+    sym.Aux.MatchLut.Used <- 0
     // Suffix unfreeze + reset helper clears suffix working slots cleanly.
     astUnfreezeForSuffix ast 0
     symWorkResetForSuffix sym 0 0 0
     if wk.State.[AST_WORK_FROZEN] <> 0 || wk.WidthTy.[0].Idx <> 0 || getAt sym.Work.FnFlags 0 <> 0 || symUseBoxOctetView sym then ok <- false
-    phgFreezeStated true ast ex sym st
-    ok && phgVerifyFreezeDigest ast ex sym st actual
+    phgFreezeStated tok files true ast ex sym st
+    ok && phgVerifyFreezeDigest tok files ast ex sym st actual
 
 let formPopulateValidFooter (f: FormSoA) : unit =
     require (f.Counts.Length = FC_COUNTS_LEN && f.TargetInfo.Length = FT_TARGET_LEN && f.FrontChecksMask.Length = 1 && f.FreezeDigest.Length = FREEZE_DIGEST_WORDS)

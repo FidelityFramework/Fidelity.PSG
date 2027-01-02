@@ -284,7 +284,8 @@ type SymConstSoA =
     invariant (NameLen.Length = NameOff.Length && Val.Length = NameOff.Length && Ty.Length = NameOff.Length)
 
 type SymFnSoA =
-    { Used: int array
+    { mutable GroupCount: int
+      Used: int array
       NameOff: int array
       NameLen: int array
       DeclNode: int array
@@ -299,14 +300,63 @@ type SymFnSoA =
       MemConstr: int array }
     invariant (Used.Length = 1 && NameLen.Length = NameOff.Length && DeclNode.Length = NameOff.Length && ParamStart.Length = NameOff.Length && ParamCnt.Length = NameOff.Length && RetTy.Length = NameOff.Length && Flags.Length = NameOff.Length && Aux.Length = NameOff.Length && ExternCt.Length = NameOff.Length && MutualGrp.Length = NameOff.Length && OpenSnap.Length = NameOff.Length && MemConstr.Length = NameOff.Length)
 
+type OutputBuffer = { mutable Data: int array; mutable Used: int }
+
+let outputBufferCreate (capacity: int) : OutputBuffer =
+    ensure fun out -> out.Used = 0 && out.Data.Length >= capacity
+    let n = if capacity > 0 then capacity else 0
+    { Data = Array.zeroCreate n; Used = 0 }
+
+let outputBufferReset (out: OutputBuffer) : unit =
+    ensure fun _ -> out.Used = 0
+    out.Used <- 0
+
+/// Growth copies only the initialized prefix. Reused output keeps its capacity.
+/// @spec-rule: rule.saturation.unbounded@0239
+let outputBufferEnsure (out: OutputBuffer) (need: int) : int array =
+    require (need >= 0)
+    ensure fun data -> data.Length >= need
+    let data = out.Data
+    if need <= data.Length then data
+    else
+        let capacity = symNextCap data.Length need
+        let grown = symGrowIntCol data out.Used capacity
+        prove (grown.Length >= need)
+        out.Data <- grown
+        grown
+
+type ScratchStack = { mutable Data: int array; mutable Used: int }
+
+let scratchStackCreate (capacity: int) : ScratchStack =
+    ensure fun s -> s.Used = 0 && s.Data.Length >= capacity
+    let n = if capacity > 0 then capacity else 0
+    { Data = Array.zeroCreate n; Used = 0 }
+
+let scratchStackReset (stk: ScratchStack) : unit =
+    ensure fun _ -> stk.Used = 0
+    stk.Used <- 0
+
 type SymLocSoA =
-    { NameOff: int array
+    { mutable Used: int; mutable Floor: int
+      NameOff: int array
       NameLen: int array
       Ty: int array
       SlotInfo: int array
       Kind: int array
       AuxVal: int array }
     invariant (NameLen.Length = NameOff.Length && Ty.Length = NameOff.Length && SlotInfo.Length = NameOff.Length && Kind.Length = NameOff.Length && AuxVal.Length = NameOff.Length)
+
+type SymLocScope : struct = { Used: int; Floor: int }
+
+/// @spec-rule: rule.scope.innermost@0046
+let symLocCheckpoint (loc: SymLocSoA) : SymLocScope =
+    ensure fun saved -> saved.Used = loc.Used && saved.Floor = loc.Floor
+    { Used = loc.Used; Floor = loc.Floor }
+
+let symLocReset (loc: SymLocSoA) : unit =
+    ensure fun _ -> loc.Used = 0 && loc.Floor = 0
+    loc.Floor <- 0
+    loc.Used <- 0
 
 type SymStrSoA =
     { mutable ByteCount: int; mutable Used: int
@@ -408,7 +458,8 @@ type SymDiagSoA =
     invariant (Len.Length = Off.Length && CodeId.Length = Off.Length && Aux.Length = Off.Length)
 
 type SymCapSoA =
-    { Off: int array; Len: int array; Ty: int array; Flags: int array }
+    { mutable Used: int
+      Off: int array; Len: int array; Ty: int array; Flags: int array }
     invariant (Len.Length = Off.Length && Ty.Length = Off.Length && Flags.Length = Off.Length)
 
 type SymLamMetaSoA =
@@ -417,67 +468,81 @@ type SymLamMetaSoA =
     invariant (CapCnt.Length = CapStart.Length && Flags.Length = CapStart.Length && OwnerLetN.Length = CapStart.Length)
 
 type SymGTypeSoA =
-    { NameOff: int array; NameLen: int array; Kind: int array; DeclNode: int array
+    { mutable Used: int
+      NameOff: int array; NameLen: int array; Kind: int array; DeclNode: int array
       TpStart: int array; TpCnt: int array; OwnerMod: int array; NameHash: int array
       Key: int array }
     invariant (NameLen.Length = NameOff.Length && Kind.Length = NameOff.Length && DeclNode.Length = NameOff.Length && TpStart.Length = NameOff.Length && TpCnt.Length = NameOff.Length && OwnerMod.Length = NameOff.Length && NameHash.Length = NameOff.Length)
 
 type SymTParamSoA =
-    { Off: int array; Len: int array; Sort: int array; BoundStart: int array; BoundCnt: int array }
+    { mutable Used: int
+      Off: int array; Len: int array; Sort: int array; BoundStart: int array; BoundCnt: int array }
     invariant (Len.Length = Off.Length && Sort.Length = Off.Length && BoundStart.Length = Off.Length && BoundCnt.Length = Off.Length)
 
 type SymMonoTypeSoA =
-    { KindAndTid: int array; ArgCnt: int array; A0: int array; A1: int array
+    { mutable Used: int
+      KindAndTid: int array; ArgCnt: int array; A0: int array; A1: int array
       A2: int array; ConcreteId: int array; Key: int array }
     invariant (ArgCnt.Length = KindAndTid.Length && A0.Length = KindAndTid.Length && A1.Length = KindAndTid.Length && A2.Length = KindAndTid.Length && ConcreteId.Length = KindAndTid.Length)
 
 type SymTSubSoA =
-    { Off: int array; Len: int array; ConcreteTy: int array }
+    { mutable Used: int
+      Off: int array; Len: int array; ConcreteTy: int array }
     invariant (Len.Length = Off.Length && ConcreteTy.Length = Off.Length)
 
 type SymMonoFnSoA =
-    { TemplateFi: int array; ArgCnt: int array; A0: int array; A1: int array
+    { mutable Used: int
+      TemplateFi: int array; ArgCnt: int array; A0: int array; A1: int array
       A2: int array; A3: int array; ConcreteFi: int array; Flags: int array
       Key: int array }
     invariant (ArgCnt.Length = TemplateFi.Length && A0.Length = TemplateFi.Length && A1.Length = TemplateFi.Length && A2.Length = TemplateFi.Length && A3.Length = TemplateFi.Length && ConcreteFi.Length = TemplateFi.Length && Flags.Length = TemplateFi.Length)
 
 type SymMatchPlanSoA =
-    { Kind: int array; MinTag: int array; Mask: int array; Aux: int array }
+    { mutable Used: int
+      Kind: int array; MinTag: int array; Mask: int array; Aux: int array }
     invariant (MinTag.Length = Kind.Length && Mask.Length = Kind.Length && Aux.Length = Kind.Length)
 
 type SymEnumSoA =
-    { NameOff: int array; NameLen: int array; CaseStart: int array; CaseCnt: int array
+    { mutable Used: int
+      NameOff: int array; NameLen: int array; CaseStart: int array; CaseCnt: int array
       MinVal: int array; MaxVal: int array; MetaWord: int array; DeclNode: int array }
     invariant (NameLen.Length = NameOff.Length && CaseStart.Length = NameOff.Length && CaseCnt.Length = NameOff.Length && MinVal.Length = NameOff.Length && MaxVal.Length = NameOff.Length && MetaWord.Length = NameOff.Length && DeclNode.Length = NameOff.Length)
 
 type SymEnumCaseSoA =
-    { NameOff: int array; NameLen: int array; EnumId: int array; ConstVal: int array }
+    { mutable Used: int
+      NameOff: int array; NameLen: int array; EnumId: int array; ConstVal: int array }
     invariant (NameLen.Length = NameOff.Length && EnumId.Length = NameOff.Length && ConstVal.Length = NameOff.Length)
 
 type SymRfnSoA =
-    { FnTyId: int array; PNameTok0: int array; PNameTok1: int array; ReqPredN: int array
+    { mutable Used: int
+      FnTyId: int array; PNameTok0: int array; PNameTok1: int array; ReqPredN: int array
       EnsPredN: int array; EnsRetTok: int array; RfnNode: int array; Flags: int array }
     invariant (PNameTok0.Length = FnTyId.Length && PNameTok1.Length = FnTyId.Length && ReqPredN.Length = FnTyId.Length && EnsPredN.Length = FnTyId.Length && EnsRetTok.Length = FnTyId.Length && RfnNode.Length = FnTyId.Length && Flags.Length = FnTyId.Length)
 
 type SymCeOpSoA =
-    { OwnerModId: int array; OpKind: int array; FnId: int array; CustomNameTok: int array }
+    { mutable Used: int
+      OwnerModId: int array; OpKind: int array; FnId: int array; CustomNameTok: int array }
     invariant (OpKind.Length = OwnerModId.Length && FnId.Length = OwnerModId.Length && CustomNameTok.Length = OwnerModId.Length)
 
 type SymCeSeqSoA =
-    { VarTok: int array; LoN: int array; HiN: int array; CondN: int array
+    { mutable Used: int
+      VarTok: int array; LoN: int array; HiN: int array; CondN: int array
       YieldN: int array; C5: int array; C6: int array; C7: int array }
     invariant (LoN.Length = VarTok.Length && HiN.Length = VarTok.Length && CondN.Length = VarTok.Length && YieldN.Length = VarTok.Length && C5.Length = VarTok.Length && C6.Length = VarTok.Length && C7.Length = VarTok.Length)
 
 type SymCeExtSoA =
-    { ExtModId: int array; TargetModId: int array }
+    { mutable Used: int
+      ExtModId: int array; TargetModId: int array }
     invariant (TargetModId.Length = ExtModId.Length)
 
 type SymCeOpenSoA =
-    { ModId: int array; OpenOff: int array; ScopeEndOff: int array; Aux: int array }
+    { mutable Used: int
+      ModId: int array; OpenOff: int array; ScopeEndOff: int array; Aux: int array }
     invariant (OpenOff.Length = ModId.Length && ScopeEndOff.Length = ModId.Length && Aux.Length = ModId.Length)
 
 type SymDocAttrSoA =
-    { ItemKind: int array; ItemId: int array; DocFlags: int array
+    { mutable Used: int
+      ItemKind: int array; ItemId: int array; DocFlags: int array
       DocGroupTok: int array; LifeMsgTok: int array; MustUseMsgTok: int array }
     invariant (ItemId.Length = ItemKind.Length && DocFlags.Length = ItemKind.Length && DocGroupTok.Length = ItemKind.Length && LifeMsgTok.Length = ItemKind.Length && MustUseMsgTok.Length = ItemKind.Length)
 
@@ -500,22 +565,26 @@ type SymRecLenRelSoA =
     invariant (Delta.Length = AnchorFldPlus1.Length && ConstLo.Length = AnchorFldPlus1.Length && ConstHiPlus1.Length = AnchorFldPlus1.Length && BoundColumnPlus1.Length = AnchorFldPlus1.Length)
 
 type SymAbbrevSoA =
-    { C0: int array; C1: int array; C2: int array; C3: int array
+    { mutable Used: int
+      C0: int array; C1: int array; C2: int array; C3: int array
       C4: int array; C5: int array; C6: int array; C7: int array
       Owner: int array }
     invariant (C1.Length = C0.Length && C2.Length = C0.Length && C3.Length = C0.Length && C4.Length = C0.Length && C5.Length = C0.Length && C6.Length = C0.Length && C7.Length = C0.Length && Owner.Length = C0.Length)
 
 type SymCsConstrSoA =
-    { C0: int array; C1: int array; C2: int array; C3: int array
+    { mutable Used: int
+      C0: int array; C1: int array; C2: int array; C3: int array
       C4: int array; C5: int array; C6: int array; C7: int array }
     invariant (C1.Length = C0.Length && C2.Length = C0.Length && C3.Length = C0.Length && C4.Length = C0.Length && C5.Length = C0.Length && C6.Length = C0.Length && C7.Length = C0.Length)
 
 type SymCsMemSoA =
-    { C0: int array; C1: int array; C2: int array; C3: int array }
-    invariant (C1.Length = C0.Length && C2.Length = C0.Length && C3.Length = C0.Length)
+    { Used: int array
+      C0: int array; C1: int array; C2: int array; C3: int array }
+    invariant (Used.Length = 1 && C1.Length = C0.Length && C2.Length = C0.Length && C3.Length = C0.Length)
 
 type SymCsLawSoA =
-    { C0: int array; C1: int array; C2: int array; C3: int array }
+    { mutable Used: int
+      C0: int array; C1: int array; C2: int array; C3: int array }
     invariant (C1.Length = C0.Length && C2.Length = C0.Length && C3.Length = C0.Length)
 
 type SymCsAblawHeadSoA =
@@ -527,39 +596,39 @@ type SymCsAblawTailSoA =
     invariant (C7.Length = C6.Length && C8.Length = C6.Length && C9.Length = C6.Length)
 
 type SymCsAblawSoA =
-    { mutable Head: SymCsAblawHeadSoA
+    { mutable Used: int
+      mutable Head: SymCsAblawHeadSoA
       mutable Tail: SymCsAblawTailSoA }
 
 type SymFlatRows = { mutable Data: int array; mutable Used: int }
 
 type SymAuxStore =
     { Opt: SymFlatRows
-      mutable Arr: int array
-      mutable JsRef: int array
-      mutable View: int array
-      mutable RoView: int array
-      mutable List: int array
-      mutable InRef: int array
-      mutable OutRef: int array
-      mutable ByRef: int array
-      mutable WoView: int array
-      mutable RoJsRef: int array
-      mutable CHandle: int array
-      mutable FnPtr: int array
+      Arr: SymFlatRows
+      JsRef: SymFlatRows
+      View: SymFlatRows
+      RoView: SymFlatRows
+      List: SymFlatRows
+      InRef: SymFlatRows
+      OutRef: SymFlatRows
+      ByRef: SymFlatRows
+      WoView: SymFlatRows
+      RoJsRef: SymFlatRows
+      CHandle: SymFlatRows
+      FnPtr: SymFlatRows
       mutable FnPtrUsed: int array
       Meas: SymFlatRows
       Dim: SymFlatRows
-      mutable MatchLut: int array
-      mutable CsMonoArg: int array
-      mutable OpenMod: int array
-      mutable OpenSnapMeta: int array
-      mutable OpenSnapPool: int array
-      mutable CeExtends: int array
-      mutable ActivePat: int array
+      MatchLut: SymFlatRows
+      CsMonoArg: SymFlatRows
+      OpenMod: SymFlatRows
+      OpenSnapMeta: SymFlatRows
+      OpenSnapPool: SymFlatRows
+      CeExtends: SymFlatRows
+      ActivePat: SymFlatRows
       ArenaAlignMask: SymIntMap
       mutable PhgLenClass: int array
-      mutable PhgRootId: int array
-      mutable LiveBody: int array }
+      mutable PhgRootId: int array }
 
 type SymHashTables =
     { mutable Const: int array
@@ -607,12 +676,13 @@ let symFnSoaCreate () : SymFnSoA =
     let c10 = symInitIntCol n
     let c11 = symInitIntCol n
     let count : int array = Array.zeroCreate 1
-    { Used = count
+    { GroupCount = 0; Used = count
       NameOff = c0; NameLen = c1; DeclNode = c2; ParamStart = c3
       ParamCnt = c4; RetTy = c5; Flags = c6; Aux = c7
       ExternCt = c8; MutualGrp = c9; OpenSnap = c10; MemConstr = c11 }
 
 let symLocSoaCreate () : SymLocSoA =
+    ensure fun loc -> loc.Used = 0 && loc.Floor = 0 && loc.NameOff.Length = 256
     let n = 256
     let c0 = symInitIntCol n
     let c1 = symInitIntCol n
@@ -620,7 +690,7 @@ let symLocSoaCreate () : SymLocSoA =
     let c3 = symInitIntCol n
     let c4 = symInitIntCol n
     let c5 = symInitIntCol n
-    { NameOff = c0; NameLen = c1; Ty = c2; SlotInfo = c3; Kind = c4; AuxVal = c5 }
+    { Used = 0; Floor = 0; NameOff = c0; NameLen = c1; Ty = c2; SlotInfo = c3; Kind = c4; AuxVal = c5 }
 
 let symStrSoaCreate () : SymStrSoA =
     let n = 256
@@ -747,7 +817,7 @@ let symCapSoaCreate () : SymCapSoA =
     let c1 = symInitIntCol n
     let c2 = symInitIntCol n
     let c3 = symInitIntCol n
-    { Off = c0; Len = c1; Ty = c2; Flags = c3 }
+    { Used = 0; Off = c0; Len = c1; Ty = c2; Flags = c3 }
 
 let symLamMetaSoaCreate () : SymLamMetaSoA =
     let n = 128
@@ -769,7 +839,7 @@ let symGTypeSoaCreate () : SymGTypeSoA =
     let c6 = symInitIntCol n
     let c7 = symInitIntCol n
     let c8 = symInitIntCol (n + 4)
-    { NameOff = c0; NameLen = c1; Kind = c2; DeclNode = c3
+    { Used = 0; NameOff = c0; NameLen = c1; Kind = c2; DeclNode = c3
       TpStart = c4; TpCnt = c5; OwnerMod = c6; NameHash = c7; Key = c8 }
 
 let symTParamSoaCreate () : SymTParamSoA =
@@ -779,7 +849,7 @@ let symTParamSoaCreate () : SymTParamSoA =
     let c2 = symInitIntCol n
     let c3 = symInitIntCol n
     let c4 = symInitIntCol n
-    { Off = c0; Len = c1; Sort = c2; BoundStart = c3; BoundCnt = c4 }
+    { Used = 0; Off = c0; Len = c1; Sort = c2; BoundStart = c3; BoundCnt = c4 }
 
 let symMonoTypeSoaCreate () : SymMonoTypeSoA =
     let n = 64
@@ -790,14 +860,14 @@ let symMonoTypeSoaCreate () : SymMonoTypeSoA =
     let c4 = symInitIntCol n
     let c5 = symInitIntCol n
     let c6 = symInitIntCol (n + 4)
-    { KindAndTid = c0; ArgCnt = c1; A0 = c2; A1 = c3; A2 = c4; ConcreteId = c5; Key = c6 }
+    { Used = 0; KindAndTid = c0; ArgCnt = c1; A0 = c2; A1 = c3; A2 = c4; ConcreteId = c5; Key = c6 }
 
 let symTSubSoaCreate () : SymTSubSoA =
     let n = 32
     let c0 = symInitIntCol n
     let c1 = symInitIntCol n
     let c2 = symInitIntCol n
-    { Off = c0; Len = c1; ConcreteTy = c2 }
+    { Used = 0; Off = c0; Len = c1; ConcreteTy = c2 }
 
 let symMonoFnSoaCreate () : SymMonoFnSoA =
     let n = 64
@@ -810,7 +880,7 @@ let symMonoFnSoaCreate () : SymMonoFnSoA =
     let c6 = symInitIntCol n
     let c7 = symInitIntCol n
     let c8 = symInitIntCol (n + 4)
-    { TemplateFi = c0; ArgCnt = c1; A0 = c2; A1 = c3
+    { Used = 0; TemplateFi = c0; ArgCnt = c1; A0 = c2; A1 = c3
       A2 = c4; A3 = c5; ConcreteFi = c6; Flags = c7; Key = c8 }
 
 let symMatchPlanSoaCreate () : SymMatchPlanSoA =
@@ -819,7 +889,7 @@ let symMatchPlanSoaCreate () : SymMatchPlanSoA =
     let c1 = symInitIntCol n
     let c2 = symInitIntCol n
     let c3 = symInitIntCol n
-    { Kind = c0; MinTag = c1; Mask = c2; Aux = c3 }
+    { Used = 0; Kind = c0; MinTag = c1; Mask = c2; Aux = c3 }
 
 let symEnumSoaCreate () : SymEnumSoA =
     let n = 64
@@ -831,7 +901,7 @@ let symEnumSoaCreate () : SymEnumSoA =
     let c5 = symInitIntCol n
     let c6 = symInitIntCol n
     let c7 = symInitIntCol n
-    { NameOff = c0; NameLen = c1; CaseStart = c2; CaseCnt = c3
+    { Used = 0; NameOff = c0; NameLen = c1; CaseStart = c2; CaseCnt = c3
       MinVal = c4; MaxVal = c5; MetaWord = c6; DeclNode = c7 }
 
 let symEnumCaseSoaCreate () : SymEnumCaseSoA =
@@ -840,7 +910,7 @@ let symEnumCaseSoaCreate () : SymEnumCaseSoA =
     let c1 = symInitIntCol n
     let c2 = symInitIntCol n
     let c3 = symInitIntCol n
-    { NameOff = c0; NameLen = c1; EnumId = c2; ConstVal = c3 }
+    { Used = 0; NameOff = c0; NameLen = c1; EnumId = c2; ConstVal = c3 }
 
 let symRfnSoaCreate () : SymRfnSoA =
     let n = 32
@@ -852,7 +922,7 @@ let symRfnSoaCreate () : SymRfnSoA =
     let c5 = symInitIntCol n
     let c6 = symInitIntCol n
     let c7 = symInitIntCol n
-    { FnTyId = c0; PNameTok0 = c1; PNameTok1 = c2; ReqPredN = c3
+    { Used = 0; FnTyId = c0; PNameTok0 = c1; PNameTok1 = c2; ReqPredN = c3
       EnsPredN = c4; EnsRetTok = c5; RfnNode = c6; Flags = c7 }
 
 let symCeOpSoaCreate () : SymCeOpSoA =
@@ -861,7 +931,7 @@ let symCeOpSoaCreate () : SymCeOpSoA =
     let c1 = symInitIntCol n
     let c2 = symInitIntCol n
     let c3 = symInitIntCol n
-    { OwnerModId = c0; OpKind = c1; FnId = c2; CustomNameTok = c3 }
+    { Used = 0; OwnerModId = c0; OpKind = c1; FnId = c2; CustomNameTok = c3 }
 
 let symCeSeqSoaCreate () : SymCeSeqSoA =
     let n = 32
@@ -873,14 +943,14 @@ let symCeSeqSoaCreate () : SymCeSeqSoA =
     let c5 = symInitIntCol n
     let c6 = symInitIntCol n
     let c7 = symInitIntCol n
-    { VarTok = c0; LoN = c1; HiN = c2; CondN = c3
+    { Used = 0; VarTok = c0; LoN = c1; HiN = c2; CondN = c3
       YieldN = c4; C5 = c5; C6 = c6; C7 = c7 }
 
 let symCeExtSoaCreate () : SymCeExtSoA =
     let n = 32
     let c0 = symInitIntCol n
     let c1 = symInitIntCol n
-    { ExtModId = c0; TargetModId = c1 }
+    { Used = 0; ExtModId = c0; TargetModId = c1 }
 
 let symCeOpenSoaCreate () : SymCeOpenSoA =
     let n = 64
@@ -888,7 +958,7 @@ let symCeOpenSoaCreate () : SymCeOpenSoA =
     let c1 = symInitIntCol n
     let c2 = symInitIntCol n
     let c3 = symInitIntCol n
-    { ModId = c0; OpenOff = c1; ScopeEndOff = c2; Aux = c3 }
+    { Used = 0; ModId = c0; OpenOff = c1; ScopeEndOff = c2; Aux = c3 }
 
 let symDocAttrSoaCreate () : SymDocAttrSoA =
     let n = 128
@@ -898,7 +968,7 @@ let symDocAttrSoaCreate () : SymDocAttrSoA =
     let c3 = symInitIntCol n
     let c4 = symInitIntCol n
     let c5 = symInitIntCol n
-    { ItemKind = c0; ItemId = c1; DocFlags = c2
+    { Used = 0; ItemKind = c0; ItemId = c1; DocFlags = c2
       DocGroupTok = c3; LifeMsgTok = c4; MustUseMsgTok = c5 }
 
 let symRecLayoutSoaCreate () : SymRecLayoutSoA =
@@ -937,7 +1007,7 @@ let symAbbrevSoaCreate () : SymAbbrevSoA =
     let c6 = symInitIntCol n
     let c7 = symInitIntCol n
     let c8 = symInitIntCol n
-    { C0 = c0; C1 = c1; C2 = c2; C3 = c3
+    { Used = 0; C0 = c0; C1 = c1; C2 = c2; C3 = c3
       C4 = c4; C5 = c5; C6 = c6; C7 = c7; Owner = c8 }
 
 let symCsConstrSoaCreate () : SymCsConstrSoA =
@@ -950,7 +1020,7 @@ let symCsConstrSoaCreate () : SymCsConstrSoA =
     let c5 = symInitIntCol n
     let c6 = symInitIntCol n
     let c7 = symInitIntCol n
-    { C0 = c0; C1 = c1; C2 = c2; C3 = c3
+    { Used = 0; C0 = c0; C1 = c1; C2 = c2; C3 = c3
       C4 = c4; C5 = c5; C6 = c6; C7 = c7 }
 
 let symCsMemSoaCreate () : SymCsMemSoA =
@@ -959,7 +1029,7 @@ let symCsMemSoaCreate () : SymCsMemSoA =
     let c1 = symInitIntCol n
     let c2 = symInitIntCol n
     let c3 = symInitIntCol n
-    { C0 = c0; C1 = c1; C2 = c2; C3 = c3 }
+    { Used = Array.zeroCreate 1; C0 = c0; C1 = c1; C2 = c2; C3 = c3 }
 
 let symCsLawSoaCreate () : SymCsLawSoA =
     let n = 64
@@ -967,7 +1037,7 @@ let symCsLawSoaCreate () : SymCsLawSoA =
     let c1 = symInitIntCol n
     let c2 = symInitIntCol n
     let c3 = symInitIntCol n
-    { C0 = c0; C1 = c1; C2 = c2; C3 = c3 }
+    { Used = 0; C0 = c0; C1 = c1; C2 = c2; C3 = c3 }
 
 let symCsAblawSoaCreate () : SymCsAblawSoA =
     let n = 32
@@ -983,36 +1053,35 @@ let symCsAblawSoaCreate () : SymCsAblawSoA =
     let t8 = symInitIntCol n
     let t9 = symInitIntCol n
     let t : SymCsAblawTailSoA = { C6 = t6; C7 = t7; C8 = t8; C9 = t9 }
-    { Head = h; Tail = t }
+    { Used = 0; Head = h; Tail = t }
 
 let symAuxStoreCreate () : SymAuxStore =
     { Opt = { Data = symInitIntCol 68; Used = 0 }
-      Arr = symInitIntCol 68
-      JsRef = symInitIntCol 36
-      View = symInitIntCol 36
-      RoView = symInitIntCol 36
-      List = symInitIntCol 36
-      InRef = symInitIntCol 36
-      OutRef = symInitIntCol 36
-      ByRef = symInitIntCol 36
-      WoView = symInitIntCol 36
-      RoJsRef = symInitIntCol 36
-      CHandle = symInitIntCol 36
-      FnPtr = symInitIntCol 36
+      Arr = { Data = symInitIntCol 68; Used = 0 }
+      JsRef = { Data = symInitIntCol 36; Used = 0 }
+      View = { Data = symInitIntCol 36; Used = 0 }
+      RoView = { Data = symInitIntCol 36; Used = 0 }
+      List = { Data = symInitIntCol 36; Used = 0 }
+      InRef = { Data = symInitIntCol 36; Used = 0 }
+      OutRef = { Data = symInitIntCol 36; Used = 0 }
+      ByRef = { Data = symInitIntCol 36; Used = 0 }
+      WoView = { Data = symInitIntCol 36; Used = 0 }
+      RoJsRef = { Data = symInitIntCol 36; Used = 0 }
+      CHandle = { Data = symInitIntCol 36; Used = 0 }
+      FnPtr = { Data = symInitIntCol 36; Used = 0 }
       FnPtrUsed = symInitIntCol 16
       Meas = { Data = symInitIntCol (32 * 4); Used = 0 }
       Dim = { Data = symInitIntCol (32 * SYM_DIM_STRIDE); Used = 0 }
-      MatchLut = symInitIntCol 256
-      CsMonoArg = symInitIntCol 256
-      OpenMod = symInitIntCol 32
-      OpenSnapMeta = symInitIntCol (64 * 2)
-      OpenSnapPool = symInitIntCol 256
-      CeExtends = symInitIntCol (32 * 2)
-      ActivePat = symInitIntCol (32 * 8)
+      MatchLut = { Data = symInitIntCol 256; Used = 0 }
+      CsMonoArg = { Data = symInitIntCol 256; Used = 0 }
+      OpenMod = { Data = symInitIntCol 32; Used = 0 }
+      OpenSnapMeta = { Data = symInitIntCol (64 * 2); Used = 0 }
+      OpenSnapPool = { Data = symInitIntCol 256; Used = 0 }
+      CeExtends = { Data = symInitIntCol (32 * 2); Used = 0 }
+      ActivePat = { Data = symInitIntCol (32 * 8); Used = 0 }
       ArenaAlignMask = symIntMapCreate 64
       PhgLenClass = symInitIntCol 260
-      PhgRootId = symInitIntCol 256
-      LiveBody = symInitIntCol 96 }
+      PhgRootId = symInitIntCol 256 }
 
 let symHashTablesCreate () : SymHashTables =
     { Const = symInitIntCol 256
@@ -1521,18 +1590,20 @@ type PhgEffectProjection =
 
 /// @spec-rule: rule.struct-of-arrays.columnar-record@0154, rule.view.disjoint.supplied@0154
 type SymLiveBodies : struct(alignment = CacheLine) =
-    { NameTok: View<int>
+    { Used: int array
+      NameTok: View<int>
       DeclNode: View<int>
       Pristine: View<int> }
-    invariant (DeclNode.Length = NameTok.Length && Pristine.Length = NameTok.Length
+    invariant (Used.Length = 1 && DeclNode.Length = NameTok.Length && Pristine.Length = NameTok.Length
         && View.disjoint NameTok DeclNode && View.disjoint NameTok Pristine && View.disjoint DeclNode Pristine)
 
 type SymRpcWaits : struct(alignment = CacheLine) =
-    { CallNode: View<int>
+    { Used: int array
+      CallNode: View<int>
       Class: View<int>
       Payload: View<int>
       Anchor: View<int> }
-    invariant (Class.Length = CallNode.Length && Payload.Length = CallNode.Length && Anchor.Length = CallNode.Length
+    invariant (Used.Length = 1 && Class.Length = CallNode.Length && Payload.Length = CallNode.Length && Anchor.Length = CallNode.Length
         && View.disjoint CallNode Class && View.disjoint CallNode Payload && View.disjoint CallNode Anchor
         && View.disjoint Class Payload && View.disjoint Class Anchor && View.disjoint Payload Anchor)
 
@@ -1545,14 +1616,16 @@ type SymActorStore =
 let symLiveBodies (data: int array) (b: int) (n: int) : SymLiveBodies =
     require (b >= 0 && n > 0 && b + 3 * n <= data.Length)
     ensure fun r -> r.NameTok.Length = n
-    { NameTok = View.slice b (b + n - 1) data
+    { Used = Array.zeroCreate 1
+      NameTok = View.slice b (b + n - 1) data
       DeclNode = View.slice (b + n) (b + 2 * n - 1) data
       Pristine = View.slice (b + 2 * n) (b + 3 * n - 1) data }
 
 let symRpcWaits (data: int array) (b: int) (n: int) : SymRpcWaits =
     require (b >= 0 && n > 0 && b + 4 * n <= data.Length)
     ensure fun r -> r.CallNode.Length = n
-    { CallNode = View.slice b (b + n - 1) data
+    { Used = Array.zeroCreate 1
+      CallNode = View.slice b (b + n - 1) data
       Class = View.slice (b + n) (b + 2 * n - 1) data
       Payload = View.slice (b + 2 * n) (b + 3 * n - 1) data
       Anchor = View.slice (b + 3 * n) (b + 4 * n - 1) data }
@@ -1730,12 +1803,10 @@ let literal SYM_WORK_COMP_ARR_TY = 5
 let literal SYM_WORK_USE_BOX_OCTET = 6
 let literal SYM_WORK_INTERN_OVERFLOW = 7
 let literal SYM_WORK_USE_EMPTY_I8 = 8
-let literal SYM_WORK_PHG_NODE_CNT = 9
-let literal SYM_WORK_MATCH_PLAN_CNT = 10
-let literal SYM_WORK_MATCH_LUT_CNT = 11
 
 type SymWorkSoA =
-    { mutable ModuleHead: int array
+    { mutable GraphHeader: int array
+      mutable ModuleHead: int array
       mutable ModuleNext: int array
       mutable FnFlags: int array
       mutable FnRetTy: int array
@@ -1743,11 +1814,12 @@ type SymWorkSoA =
       mutable CapTy: int array
       State: int array
       mutable MatchPlan: SymMatchPlanSoA
-      mutable MatchLut: int array }
+      MatchLut: SymFlatRows }
     invariant (State.Length = SYM_WORK_STATE_LEN)
 
 let symWorkSoaCreate () : SymWorkSoA =
-    { ModuleHead = Array.zeroCreate 0
+    { GraphHeader = Array.zeroCreate 0
+      ModuleHead = Array.zeroCreate 0
       ModuleNext = Array.zeroCreate 0
       FnFlags = symInitIntCol 256
       FnRetTy = symInitIntCol 256
@@ -1755,7 +1827,7 @@ let symWorkSoaCreate () : SymWorkSoA =
       CapTy = symInitIntCol 128
       State = Array.zeroCreate SYM_WORK_STATE_LEN
       MatchPlan = symMatchPlanSoaCreate ()
-      MatchLut = symInitIntCol 256 }
+      MatchLut = { Data = symInitIntCol 256; Used = 0 } }
 
 /// Unbounded demand-grown pure-Clef columnar store for signature elements (`SigElem`),
 /// their AST node backlinks, and their closed-set type-parameter slices.
@@ -1950,7 +2022,7 @@ let symGrowFnRows (t: SymFnSoA) (nc: int) : SymFnSoA =
     let c10 = symGrowIntColAll t.OpenSnap nc
     let c11 = symGrowIntColAll t.MemConstr nc
     let count = symCloneIntColLen t.Used 1
-    { Used = count; NameOff = c0; NameLen = c1; DeclNode = c2; ParamStart = c3; ParamCnt = c4; RetTy = c5; Flags = c6; Aux = c7; ExternCt = c8; MutualGrp = c9; OpenSnap = c10; MemConstr = c11 }
+    { GroupCount = t.GroupCount; Used = count; NameOff = c0; NameLen = c1; DeclNode = c2; ParamStart = c3; ParamCnt = c4; RetTy = c5; Flags = c6; Aux = c7; ExternCt = c8; MutualGrp = c9; OpenSnap = c10; MemConstr = c11 }
 
 let symEnsureFnCap (sym: SymStore) (need: int) : SymFnSoA =
     ensure fun r -> need <= r.NameOff.Length
@@ -1967,17 +2039,26 @@ let symEnsureFnCap (sym: SymStore) (need: int) : SymFnSoA =
         rows
     else t
 
-let symEnsureLocCap (sym: SymStore) (need: int) : unit =
+let symLocGrowRows (t: SymLocSoA) (nc: int) : SymLocSoA =
+    require (nc >= 1 && nc >= t.NameOff.Length)
+    ensure fun r -> r.NameOff.Length = nc && r.Used = t.Used && r.Floor = t.Floor
+    let c0 = symGrowIntColAll t.NameOff nc
+    let c1 = symGrowIntColAll t.NameLen nc
+    let c2 = symGrowIntColAll t.Ty nc
+    let c3 = symGrowIntColAll t.SlotInfo nc
+    let c4 = symGrowIntColAll t.Kind nc
+    let c5 = symGrowIntColAll t.AuxVal nc
+    { Used = t.Used; Floor = t.Floor; NameOff = c0; NameLen = c1; Ty = c2; SlotInfo = c3; Kind = c4; AuxVal = c5 }
+
+let symEnsureLocCap (sym: SymStore) (need: int) : SymLocSoA =
+    ensure fun r -> need <= r.NameOff.Length
     let t = sym.Core.Loc
     if need >= 1 && need > t.NameOff.Length then
         let nc = symNextCap t.NameOff.Length need
-        let c0 = symGrowIntColAll t.NameOff nc
-        let c1 = symGrowIntColAll t.NameLen nc
-        let c2 = symGrowIntColAll t.Ty nc
-        let c3 = symGrowIntColAll t.SlotInfo nc
-        let c4 = symGrowIntColAll t.Kind nc
-        let c5 = symGrowIntColAll t.AuxVal nc
-        sym.Core.Loc <- { NameOff = c0; NameLen = c1; Ty = c2; SlotInfo = c3; Kind = c4; AuxVal = c5 }
+        let rows = symLocGrowRows t nc
+        sym.Core.Loc <- rows
+        rows
+    else t
 
 let symGrowStrRows (t: SymStrSoA) (nc: int) : SymStrSoA =
     require (nc >= 1)
@@ -2225,7 +2306,7 @@ let symEnsureCapCap (sym: SymStore) (need: int) : unit =
         let c1 = symGrowIntColAll t.Len nc
         let c2 = symGrowIntColAll t.Ty nc
         let c3 = symGrowIntColAll t.Flags nc
-        sym.Ext.Cap <- { Off = c0; Len = c1; Ty = c2; Flags = c3 }
+        sym.Ext.Cap <- { Used = t.Used; Off = c0; Len = c1; Ty = c2; Flags = c3 }
         w.CapTy <- symGrowIntColAll w.CapTy nc
 
 let symGrowLamMetaRows (t: SymLamMetaSoA) (nc: int) : SymLamMetaSoA =
@@ -2260,7 +2341,7 @@ let symEnsureGTypeCap (sym: SymStore) (need: int) : unit =
         let c5 = symGrowIntColAll t.TpCnt nc
         let c6 = symGrowIntColAll t.OwnerMod nc
         let c7 = symGrowIntColAll t.NameHash nc
-        sym.Ext.GType <- { NameOff = c0; NameLen = c1; Kind = c2; DeclNode = c3; TpStart = c4; TpCnt = c5; OwnerMod = c6; NameHash = c7; Key = newKey }
+        sym.Ext.GType <- { Used = t.Used; NameOff = c0; NameLen = c1; Kind = c2; DeclNode = c3; TpStart = c4; TpCnt = c5; OwnerMod = c6; NameHash = c7; Key = newKey }
 
 let symEnsureTParamCap (sym: SymStore) (need: int) : unit =
     let t = sym.Ext.TParam
@@ -2271,7 +2352,7 @@ let symEnsureTParamCap (sym: SymStore) (need: int) : unit =
         let c2 = symGrowIntColAll t.Sort nc
         let c3 = symGrowIntColAll t.BoundStart nc
         let c4 = symGrowIntColAll t.BoundCnt nc
-        sym.Ext.TParam <- { Off = c0; Len = c1; Sort = c2; BoundStart = c3; BoundCnt = c4 }
+        sym.Ext.TParam <- { Used = t.Used; Off = c0; Len = c1; Sort = c2; BoundStart = c3; BoundCnt = c4 }
 
 let symEnsureMonoTypeCap (sym: SymStore) (need: int) : unit =
     let t = sym.Ext.MonoType
@@ -2284,7 +2365,7 @@ let symEnsureMonoTypeCap (sym: SymStore) (need: int) : unit =
         let c3 = symGrowIntColAll t.A1 nc
         let c4 = symGrowIntColAll t.A2 nc
         let c5 = symGrowIntColAll t.ConcreteId nc
-        sym.Ext.MonoType <- { KindAndTid = c0; ArgCnt = c1; A0 = c2; A1 = c3; A2 = c4; ConcreteId = c5; Key = newKey }
+        sym.Ext.MonoType <- { Used = t.Used; KindAndTid = c0; ArgCnt = c1; A0 = c2; A1 = c3; A2 = c4; ConcreteId = c5; Key = newKey }
 
 let symEnsureTSubCap (sym: SymStore) (need: int) : unit =
     let t = sym.Ext.TSub
@@ -2293,7 +2374,7 @@ let symEnsureTSubCap (sym: SymStore) (need: int) : unit =
         let c0 = symGrowIntColAll t.Off nc
         let c1 = symGrowIntColAll t.Len nc
         let c2 = symGrowIntColAll t.ConcreteTy nc
-        sym.Ext.TSub <- { Off = c0; Len = c1; ConcreteTy = c2 }
+        sym.Ext.TSub <- { Used = t.Used; Off = c0; Len = c1; ConcreteTy = c2 }
 
 let symEnsureMonoFnCap (sym: SymStore) (need: int) : unit =
     let t = sym.Ext.MonoFn
@@ -2308,7 +2389,7 @@ let symEnsureMonoFnCap (sym: SymStore) (need: int) : unit =
         let c5 = symGrowIntColAll t.A3 nc
         let c6 = symGrowIntColAll t.ConcreteFi nc
         let c7 = symGrowIntColAll t.Flags nc
-        sym.Ext.MonoFn <- { TemplateFi = c0; ArgCnt = c1; A0 = c2; A1 = c3; A2 = c4; A3 = c5; ConcreteFi = c6; Flags = c7; Key = newKey }
+        sym.Ext.MonoFn <- { Used = t.Used; TemplateFi = c0; ArgCnt = c1; A0 = c2; A1 = c3; A2 = c4; A3 = c5; ConcreteFi = c6; Flags = c7; Key = newKey }
 
 let symMatchPlanGrow (t: SymMatchPlanSoA) (need: int) : SymMatchPlanSoA =
     if need >= 1 && need > t.Kind.Length then
@@ -2317,7 +2398,7 @@ let symMatchPlanGrow (t: SymMatchPlanSoA) (need: int) : SymMatchPlanSoA =
         let c1 = symGrowIntColAll t.MinTag nc
         let c2 = symGrowIntColAll t.Mask nc
         let c3 = symGrowIntColAll t.Aux nc
-        { Kind = c0; MinTag = c1; Mask = c2; Aux = c3 }
+        { Used = t.Used; Kind = c0; MinTag = c1; Mask = c2; Aux = c3 }
     else t
 
 let symEnsureMatchPlanCap (sym: SymStore) (need: int) : unit =
@@ -2327,8 +2408,8 @@ let symEnsureWorkMatchPlanCap (sym: SymStore) (need: int) : unit =
     sym.Work.MatchPlan <- symMatchPlanGrow sym.Work.MatchPlan need
 
 let symEnsureWorkMatchLutCap (sym: SymStore) (need: int) : unit =
-    if need >= 1 && need > sym.Work.MatchLut.Length then
-        sym.Work.MatchLut <- symGrowIntColAll sym.Work.MatchLut (symNextCap sym.Work.MatchLut.Length need)
+    if need >= 1 && need > sym.Work.MatchLut.Data.Length then
+        sym.Work.MatchLut.Data <- symGrowIntColAll sym.Work.MatchLut.Data (symNextCap sym.Work.MatchLut.Data.Length need)
 
 let symEnsureEnumCap (sym: SymStore) (need: int) : unit =
     let t = sym.Ext.Enum
@@ -2342,7 +2423,7 @@ let symEnsureEnumCap (sym: SymStore) (need: int) : unit =
         let c5 = symGrowIntColAll t.MaxVal nc
         let c6 = symGrowIntColAll t.MetaWord nc
         let c7 = symGrowIntColAll t.DeclNode nc
-        sym.Ext.Enum <- { NameOff = c0; NameLen = c1; CaseStart = c2; CaseCnt = c3; MinVal = c4; MaxVal = c5; MetaWord = c6; DeclNode = c7 }
+        sym.Ext.Enum <- { Used = t.Used; NameOff = c0; NameLen = c1; CaseStart = c2; CaseCnt = c3; MinVal = c4; MaxVal = c5; MetaWord = c6; DeclNode = c7 }
 
 let symEnsureEnumCaseCap (sym: SymStore) (need: int) : unit =
     let t = sym.Ext.EnumCase
@@ -2352,7 +2433,7 @@ let symEnsureEnumCaseCap (sym: SymStore) (need: int) : unit =
         let c1 = symGrowIntColAll t.NameLen nc
         let c2 = symGrowIntColAll t.EnumId nc
         let c3 = symGrowIntColAll t.ConstVal nc
-        sym.Ext.EnumCase <- { NameOff = c0; NameLen = c1; EnumId = c2; ConstVal = c3 }
+        sym.Ext.EnumCase <- { Used = t.Used; NameOff = c0; NameLen = c1; EnumId = c2; ConstVal = c3 }
 
 let symEnsureRfnCap (sym: SymStore) (need: int) : unit =
     let t = sym.Ext.Rfn
@@ -2366,7 +2447,7 @@ let symEnsureRfnCap (sym: SymStore) (need: int) : unit =
         let c5 = symGrowIntColAll t.EnsRetTok nc
         let c6 = symGrowIntColAll t.RfnNode nc
         let c7 = symGrowIntColAll t.Flags nc
-        sym.Ext.Rfn <- { FnTyId = c0; PNameTok0 = c1; PNameTok1 = c2; ReqPredN = c3; EnsPredN = c4; EnsRetTok = c5; RfnNode = c6; Flags = c7 }
+        sym.Ext.Rfn <- { Used = t.Used; FnTyId = c0; PNameTok0 = c1; PNameTok1 = c2; ReqPredN = c3; EnsPredN = c4; EnsRetTok = c5; RfnNode = c6; Flags = c7 }
 
 let symEnsureCeOpCap (sym: SymStore) (need: int) : unit =
     let t = sym.Ext.CeOp
@@ -2376,7 +2457,7 @@ let symEnsureCeOpCap (sym: SymStore) (need: int) : unit =
         let c1 = symGrowIntColAll t.OpKind nc
         let c2 = symGrowIntColAll t.FnId nc
         let c3 = symGrowIntColAll t.CustomNameTok nc
-        sym.Ext.CeOp <- { OwnerModId = c0; OpKind = c1; FnId = c2; CustomNameTok = c3 }
+        sym.Ext.CeOp <- { Used = t.Used; OwnerModId = c0; OpKind = c1; FnId = c2; CustomNameTok = c3 }
 
 let symEnsureCeSeqCap (sym: SymStore) (need: int) : unit =
     let t = sym.Ext.CeSeq
@@ -2390,7 +2471,7 @@ let symEnsureCeSeqCap (sym: SymStore) (need: int) : unit =
         let c5 = symGrowIntColAll t.C5 nc
         let c6 = symGrowIntColAll t.C6 nc
         let c7 = symGrowIntColAll t.C7 nc
-        sym.Ext.CeSeq <- { VarTok = c0; LoN = c1; HiN = c2; CondN = c3; YieldN = c4; C5 = c5; C6 = c6; C7 = c7 }
+        sym.Ext.CeSeq <- { Used = t.Used; VarTok = c0; LoN = c1; HiN = c2; CondN = c3; YieldN = c4; C5 = c5; C6 = c6; C7 = c7 }
 
 let symEnsureCeExtCap (sym: SymStore) (need: int) : unit =
     let t = sym.Ext.CeExt
@@ -2398,7 +2479,7 @@ let symEnsureCeExtCap (sym: SymStore) (need: int) : unit =
         let nc = symNextCap t.ExtModId.Length need
         let c0 = symGrowIntColAll t.ExtModId nc
         let c1 = symGrowIntColAll t.TargetModId nc
-        sym.Ext.CeExt <- { ExtModId = c0; TargetModId = c1 }
+        sym.Ext.CeExt <- { Used = t.Used; ExtModId = c0; TargetModId = c1 }
 
 let symEnsureCeOpenCap (sym: SymStore) (need: int) : unit =
     let t = sym.Ext.CeOpen
@@ -2408,7 +2489,7 @@ let symEnsureCeOpenCap (sym: SymStore) (need: int) : unit =
         let c1 = symGrowIntColAll t.OpenOff nc
         let c2 = symGrowIntColAll t.ScopeEndOff nc
         let c3 = symGrowIntColAll t.Aux nc
-        sym.Ext.CeOpen <- { ModId = c0; OpenOff = c1; ScopeEndOff = c2; Aux = c3 }
+        sym.Ext.CeOpen <- { Used = t.Used; ModId = c0; OpenOff = c1; ScopeEndOff = c2; Aux = c3 }
 
 let symEnsureDocAttrCap (sym: SymStore) (need: int) : unit =
     let t = sym.Ext.DocAttr
@@ -2420,7 +2501,7 @@ let symEnsureDocAttrCap (sym: SymStore) (need: int) : unit =
         let c3 = symGrowIntColAll t.DocGroupTok nc
         let c4 = symGrowIntColAll t.LifeMsgTok nc
         let c5 = symGrowIntColAll t.MustUseMsgTok nc
-        sym.Ext.DocAttr <- { ItemKind = c0; ItemId = c1; DocFlags = c2; DocGroupTok = c3; LifeMsgTok = c4; MustUseMsgTok = c5 }
+        sym.Ext.DocAttr <- { Used = t.Used; ItemKind = c0; ItemId = c1; DocFlags = c2; DocGroupTok = c3; LifeMsgTok = c4; MustUseMsgTok = c5 }
 
 let symEnsureAbbrevCap (sym: SymStore) (need: int) : unit =
     let t = sym.Cs.Abbrev
@@ -2435,7 +2516,7 @@ let symEnsureAbbrevCap (sym: SymStore) (need: int) : unit =
         let c6 = symGrowIntColAll t.C6 nc
         let c7 = symGrowIntColAll t.C7 nc
         let c8 = symGrowIntColAll t.Owner nc
-        sym.Cs.Abbrev <- { C0 = c0; C1 = c1; C2 = c2; C3 = c3; C4 = c4; C5 = c5; C6 = c6; C7 = c7; Owner = c8 }
+        sym.Cs.Abbrev <- { Used = t.Used; C0 = c0; C1 = c1; C2 = c2; C3 = c3; C4 = c4; C5 = c5; C6 = c6; C7 = c7; Owner = c8 }
 
 let symEnsureCsConstrCap (sym: SymStore) (need: int) : unit =
     let t = sym.Cs.CsConstr
@@ -2449,7 +2530,7 @@ let symEnsureCsConstrCap (sym: SymStore) (need: int) : unit =
         let c5 = symGrowIntColAll t.C5 nc
         let c6 = symGrowIntColAll t.C6 nc
         let c7 = symGrowIntColAll t.C7 nc
-        sym.Cs.CsConstr <- { C0 = c0; C1 = c1; C2 = c2; C3 = c3; C4 = c4; C5 = c5; C6 = c6; C7 = c7 }
+        sym.Cs.CsConstr <- { Used = t.Used; C0 = c0; C1 = c1; C2 = c2; C3 = c3; C4 = c4; C5 = c5; C6 = c6; C7 = c7 }
 
 let symEnsureCsMemCap (sym: SymStore) (need: int) : unit =
     let t = sym.Cs.CsMem
@@ -2459,7 +2540,8 @@ let symEnsureCsMemCap (sym: SymStore) (need: int) : unit =
         let c1 = symGrowIntColAll t.C1 nc
         let c2 = symGrowIntColAll t.C2 nc
         let c3 = symGrowIntColAll t.C3 nc
-        sym.Cs.CsMem <- { C0 = c0; C1 = c1; C2 = c2; C3 = c3 }
+        let count = symCloneIntColLen t.Used 1
+        sym.Cs.CsMem <- { Used = count; C0 = c0; C1 = c1; C2 = c2; C3 = c3 }
 
 let symEnsureCsLawCap (sym: SymStore) (need: int) : unit =
     let t = sym.Cs.CsLaw
@@ -2469,7 +2551,7 @@ let symEnsureCsLawCap (sym: SymStore) (need: int) : unit =
         let c1 = symGrowIntColAll t.C1 nc
         let c2 = symGrowIntColAll t.C2 nc
         let c3 = symGrowIntColAll t.C3 nc
-        sym.Cs.CsLaw <- { C0 = c0; C1 = c1; C2 = c2; C3 = c3 }
+        sym.Cs.CsLaw <- { Used = t.Used; C0 = c0; C1 = c1; C2 = c2; C3 = c3 }
 
 let symEnsureCsAblawCap (sym: SymStore) (need: int) : unit =
     let h = sym.Cs.CsAblaw.Head
@@ -2499,29 +2581,29 @@ let symEnsureAuxPad4 (arr: int array) (need: int) : int array =
 let symEnsureOptCap (sym: SymStore) (need: int) : unit =
     sym.Aux.Opt.Data <- symEnsureAuxPad4 sym.Aux.Opt.Data need
 let symEnsureArrCap (sym: SymStore) (need: int) : unit =
-    sym.Aux.Arr <- symEnsureAuxPad4 sym.Aux.Arr need
+    sym.Aux.Arr.Data <- symEnsureAuxPad4 sym.Aux.Arr.Data need
 let symEnsureJsRefCap (sym: SymStore) (need: int) : unit =
-    sym.Aux.JsRef <- symEnsureAuxPad4 sym.Aux.JsRef need
+    sym.Aux.JsRef.Data <- symEnsureAuxPad4 sym.Aux.JsRef.Data need
 let symEnsureViewCap (sym: SymStore) (need: int) : unit =
-    sym.Aux.View <- symEnsureAuxPad4 sym.Aux.View need
+    sym.Aux.View.Data <- symEnsureAuxPad4 sym.Aux.View.Data need
 let symEnsureRoViewCap (sym: SymStore) (need: int) : unit =
-    sym.Aux.RoView <- symEnsureAuxPad4 sym.Aux.RoView need
+    sym.Aux.RoView.Data <- symEnsureAuxPad4 sym.Aux.RoView.Data need
 let symEnsureListCap (sym: SymStore) (need: int) : unit =
-    sym.Aux.List <- symEnsureAuxPad4 sym.Aux.List need
+    sym.Aux.List.Data <- symEnsureAuxPad4 sym.Aux.List.Data need
 let symEnsureInRefCap (sym: SymStore) (need: int) : unit =
-    sym.Aux.InRef <- symEnsureAuxPad4 sym.Aux.InRef need
+    sym.Aux.InRef.Data <- symEnsureAuxPad4 sym.Aux.InRef.Data need
 let symEnsureOutRefCap (sym: SymStore) (need: int) : unit =
-    sym.Aux.OutRef <- symEnsureAuxPad4 sym.Aux.OutRef need
+    sym.Aux.OutRef.Data <- symEnsureAuxPad4 sym.Aux.OutRef.Data need
 let symEnsureByRefCap (sym: SymStore) (need: int) : unit =
-    sym.Aux.ByRef <- symEnsureAuxPad4 sym.Aux.ByRef need
+    sym.Aux.ByRef.Data <- symEnsureAuxPad4 sym.Aux.ByRef.Data need
 let symEnsureWoViewCap (sym: SymStore) (need: int) : unit =
-    sym.Aux.WoView <- symEnsureAuxPad4 sym.Aux.WoView need
+    sym.Aux.WoView.Data <- symEnsureAuxPad4 sym.Aux.WoView.Data need
 let symEnsureRoJsRefCap (sym: SymStore) (need: int) : unit =
-    sym.Aux.RoJsRef <- symEnsureAuxPad4 sym.Aux.RoJsRef need
+    sym.Aux.RoJsRef.Data <- symEnsureAuxPad4 sym.Aux.RoJsRef.Data need
 let symEnsureCHandleCap (sym: SymStore) (need: int) : unit =
-    sym.Aux.CHandle <- symEnsureAuxPad4 sym.Aux.CHandle need
+    sym.Aux.CHandle.Data <- symEnsureAuxPad4 sym.Aux.CHandle.Data need
 let symEnsureFnPtrCap (sym: SymStore) (need: int) : unit =
-    sym.Aux.FnPtr <- symEnsureAuxPad4 sym.Aux.FnPtr need
+    sym.Aux.FnPtr.Data <- symEnsureAuxPad4 sym.Aux.FnPtr.Data need
     let needWords = (need / 30) + 2
     if needWords > sym.Aux.FnPtrUsed.Length then
         sym.Aux.FnPtrUsed <- symGrowIntColAll sym.Aux.FnPtrUsed (symNextCap sym.Aux.FnPtrUsed.Length needWords)
@@ -2534,39 +2616,33 @@ let symEnsureDimCap (sym: SymStore) (needRows: int) : unit =
         let need = needRows * SYM_DIM_STRIDE
         if need > sym.Aux.Dim.Data.Length then sym.Aux.Dim.Data <- symGrowIntColAll sym.Aux.Dim.Data (symNextCap sym.Aux.Dim.Data.Length need)
 let symEnsureMatchLutCap (sym: SymStore) (need: int) : unit =
-    if need >= 1 && need > sym.Aux.MatchLut.Length then
-        sym.Aux.MatchLut <- symGrowIntColAll sym.Aux.MatchLut (symNextCap sym.Aux.MatchLut.Length need)
+    if need >= 1 && need > sym.Aux.MatchLut.Data.Length then
+        sym.Aux.MatchLut.Data <- symGrowIntColAll sym.Aux.MatchLut.Data (symNextCap sym.Aux.MatchLut.Data.Length need)
 let symEnsureCsMonoArgCap (sym: SymStore) (need: int) : unit =
-    if need >= 1 && need > sym.Aux.CsMonoArg.Length then
-        sym.Aux.CsMonoArg <- symGrowIntColAll sym.Aux.CsMonoArg (symNextCap sym.Aux.CsMonoArg.Length need)
+    if need >= 1 && need > sym.Aux.CsMonoArg.Data.Length then
+        sym.Aux.CsMonoArg.Data <- symGrowIntColAll sym.Aux.CsMonoArg.Data (symNextCap sym.Aux.CsMonoArg.Data.Length need)
 let symEnsureOpenModCap (sym: SymStore) (need: int) : unit =
-    if need >= 1 && need > sym.Aux.OpenMod.Length then
-        sym.Aux.OpenMod <- symGrowIntColAll sym.Aux.OpenMod (symNextCap sym.Aux.OpenMod.Length need)
+    if need >= 1 && need > sym.Aux.OpenMod.Data.Length then
+        sym.Aux.OpenMod.Data <- symGrowIntColAll sym.Aux.OpenMod.Data (symNextCap sym.Aux.OpenMod.Data.Length need)
 let symEnsureOpenSnapMetaCap (sym: SymStore) (needRows: int) : unit =
-    if needRows >= 1 && needRows <= 1073741823 then
+    if needRows >= 1 && needRows <= 1152921504606846975 then
         let need = needRows * 2
-        if need > sym.Aux.OpenSnapMeta.Length then sym.Aux.OpenSnapMeta <- symGrowIntColAll sym.Aux.OpenSnapMeta (symNextCap sym.Aux.OpenSnapMeta.Length need)
+        if need > sym.Aux.OpenSnapMeta.Data.Length then sym.Aux.OpenSnapMeta.Data <- symGrowIntColAll sym.Aux.OpenSnapMeta.Data (symNextCap sym.Aux.OpenSnapMeta.Data.Length need)
 let symEnsureOpenSnapPoolCap (sym: SymStore) (need: int) : unit =
-    if need >= 1 && need > sym.Aux.OpenSnapPool.Length then
-        sym.Aux.OpenSnapPool <- symGrowIntColAll sym.Aux.OpenSnapPool (symNextCap sym.Aux.OpenSnapPool.Length need)
+    if need >= 1 && need > sym.Aux.OpenSnapPool.Data.Length then
+        sym.Aux.OpenSnapPool.Data <- symGrowIntColAll sym.Aux.OpenSnapPool.Data (symNextCap sym.Aux.OpenSnapPool.Data.Length need)
 let symEnsureCeExtendsCap (sym: SymStore) (needRows: int) : unit =
-    if needRows >= 1 && needRows <= 1073741823 then
+    if needRows >= 1 && needRows <= 1152921504606846975 then
         let need = needRows * 2
-        if need > sym.Aux.CeExtends.Length then sym.Aux.CeExtends <- symGrowIntColAll sym.Aux.CeExtends (symNextCap sym.Aux.CeExtends.Length need)
+        if need > sym.Aux.CeExtends.Data.Length then sym.Aux.CeExtends.Data <- symGrowIntColAll sym.Aux.CeExtends.Data (symNextCap sym.Aux.CeExtends.Data.Length need)
 let symEnsureActivePatCap (sym: SymStore) (needRows: int) : unit =
-    if needRows >= 1 && needRows <= 268435455 then
+    if needRows >= 1 && needRows <= 288230376151711743 then
         let need = needRows * 8
-        if need > sym.Aux.ActivePat.Length then sym.Aux.ActivePat <- symGrowIntColAll sym.Aux.ActivePat (symNextCap sym.Aux.ActivePat.Length need)
+        if need > sym.Aux.ActivePat.Data.Length then sym.Aux.ActivePat.Data <- symGrowIntColAll sym.Aux.ActivePat.Data (symNextCap sym.Aux.ActivePat.Data.Length need)
 let symEnsurePhgAuxCap (sym: SymStore) (need: int) : unit =
     sym.Aux.PhgLenClass <- symEnsureAuxPad4 sym.Aux.PhgLenClass need
     if need >= 1 && need > sym.Aux.PhgRootId.Length then
         sym.Aux.PhgRootId <- symGrowIntColAll sym.Aux.PhgRootId (symNextCap sym.Aux.PhgRootId.Length need)
-
-let symEnsureLiveBodyCap (sym: SymStore) (needEntries: int) : unit =
-    if needEntries >= 1 && needEntries <= 268435455 then
-        let need = needEntries * 3
-        if need > sym.Aux.LiveBody.Length then
-            sym.Aux.LiveBody <- symGrowIntColAll sym.Aux.LiveBody (symNextCap sym.Aux.LiveBody.Length need)
 
 let symFnPtrMarkUsed (sym: SymStore) (id: int) : unit =
     if id >= 0 then
@@ -2619,6 +2695,51 @@ let symStoreCreate (cap: int) : SymStore =
 
 /// Reset all tables of an existing `SymStore` to zero for a fresh non-suffix compilation unit.
 let symStoreReset (sym: SymStore) : unit =
+    sym.Ext.Cap.Used <- 0
+    sym.Ext.GType.Used <- 0
+    sym.Ext.TParam.Used <- 0
+    sym.Ext.MonoType.Used <- 0
+    sym.Ext.TSub.Used <- 0
+    sym.Ext.MonoFn.Used <- 0
+    sym.Ext.MatchPlan.Used <- 0
+    sym.Ext.Enum.Used <- 0
+    sym.Ext.EnumCase.Used <- 0
+    sym.Ext.Rfn.Used <- 0
+    sym.Ext.CeOp.Used <- 0
+    sym.Ext.CeSeq.Used <- 0
+    sym.Ext.CeExt.Used <- 0
+    sym.Ext.CeOpen.Used <- 0
+    sym.Ext.DocAttr.Used <- 0
+    sym.Cs.Abbrev.Used <- 0
+    sym.Cs.CsConstr.Used <- 0
+    sym.Cs.CsMem.Used.[0] <- 0
+    sym.Cs.CsLaw.Used <- 0
+    sym.Cs.CsAblaw.Used <- 0
+    sym.Aux.JsRef.Used <- 0
+    sym.Aux.Arr.Used <- 0
+    sym.Aux.View.Used <- 0
+    sym.Aux.RoView.Used <- 0
+    sym.Aux.List.Used <- 0
+    sym.Aux.InRef.Used <- 0
+    sym.Aux.OutRef.Used <- 0
+    sym.Aux.ByRef.Used <- 0
+    sym.Aux.WoView.Used <- 0
+    sym.Aux.RoJsRef.Used <- 0
+    sym.Aux.CHandle.Used <- 0
+    sym.Aux.FnPtr.Used <- 0
+    sym.Aux.MatchLut.Used <- 0
+    sym.Aux.CsMonoArg.Used <- 0
+    sym.Aux.OpenMod.Used <- 0
+    sym.Aux.OpenSnapPool.Used <- 0
+    sym.Aux.OpenSnapMeta.Used <- 0
+    sym.Aux.CeExtends.Used <- 0
+    sym.Aux.ActivePat.Used <- 0
+    sym.Actors.Bodies.Used.[0] <- 0
+    sym.Actors.Waits.Used.[0] <- 0
+    sym.Core.Fn.GroupCount <- 0
+    sym.Work.GraphHeader <- Array.zeroCreate 0
+    sym.Work.MatchPlan.Used <- 0
+    sym.Work.MatchLut.Used <- 0
     sym.Core.Fn.Used.[0] <- 0
     sym.Core.Str.Used <- 0
     sym.Core.Str.ByteCount <- 0
@@ -2642,6 +2763,7 @@ let symStoreReset (sym: SymStore) : unit =
     symClearIntCol c.Fn.NameOff; symClearIntCol c.Fn.NameLen; symClearIntCol c.Fn.DeclNode; symClearIntCol c.Fn.ParamStart
     symClearIntCol c.Fn.ParamCnt; symClearIntCol c.Fn.RetTy; symClearIntCol c.Fn.Flags; symClearIntCol c.Fn.Aux
     symClearIntCol c.Fn.ExternCt; symClearIntCol c.Fn.MutualGrp; symClearIntCol c.Fn.OpenSnap; symClearIntCol c.Fn.MemConstr
+    symLocReset c.Loc
     symClearIntCol c.Loc.NameOff; symClearIntCol c.Loc.NameLen; symClearIntCol c.Loc.Ty; symClearIntCol c.Loc.SlotInfo; symClearIntCol c.Loc.Kind; symClearIntCol c.Loc.AuxVal
     symClearIntCol c.Str.Off; symClearIntCol c.Str.Len
     symClearIntCol c.Rec.NameOff; symClearIntCol c.Rec.NameLen; symClearIntCol c.Rec.FldStart; symClearIntCol c.Rec.FldCnt
@@ -2684,11 +2806,11 @@ let symStoreReset (sym: SymStore) : unit =
     symClearIntCol cs.CsAblaw.Head.C0; symClearIntCol cs.CsAblaw.Head.C1; symClearIntCol cs.CsAblaw.Head.C2; symClearIntCol cs.CsAblaw.Head.C3; symClearIntCol cs.CsAblaw.Head.C4; symClearIntCol cs.CsAblaw.Head.C5
     symClearIntCol cs.CsAblaw.Tail.C6; symClearIntCol cs.CsAblaw.Tail.C7; symClearIntCol cs.CsAblaw.Tail.C8; symClearIntCol cs.CsAblaw.Tail.C9
     let a = sym.Aux
-    symClearIntCol a.Opt.Data; symClearIntCol a.Arr; symClearIntCol a.JsRef; symClearIntCol a.View; symClearIntCol a.RoView; symClearIntCol a.List
-    symClearIntCol a.InRef; symClearIntCol a.OutRef; symClearIntCol a.ByRef; symClearIntCol a.WoView; symClearIntCol a.RoJsRef; symClearIntCol a.CHandle; symClearIntCol a.FnPtr; symClearIntCol a.FnPtrUsed
-    symClearIntCol a.Meas.Data; symClearIntCol a.Dim.Data; symClearIntCol a.MatchLut; symClearIntCol a.CsMonoArg; symClearIntCol a.OpenMod; symClearIntCol a.OpenSnapMeta; symClearIntCol a.OpenSnapPool; symClearIntCol a.CeExtends; symClearIntCol a.ActivePat
+    symClearIntCol a.Opt.Data; symClearIntCol a.Arr.Data; symClearIntCol a.JsRef.Data; symClearIntCol a.View.Data; symClearIntCol a.RoView.Data; symClearIntCol a.List.Data
+    symClearIntCol a.InRef.Data; symClearIntCol a.OutRef.Data; symClearIntCol a.ByRef.Data; symClearIntCol a.WoView.Data; symClearIntCol a.RoJsRef.Data; symClearIntCol a.CHandle.Data; symClearIntCol a.FnPtr.Data; symClearIntCol a.FnPtrUsed
+    symClearIntCol a.Meas.Data; symClearIntCol a.Dim.Data; symClearIntCol a.MatchLut.Data; symClearIntCol a.CsMonoArg.Data; symClearIntCol a.OpenMod.Data; symClearIntCol a.OpenSnapMeta.Data; symClearIntCol a.OpenSnapPool.Data; symClearIntCol a.CeExtends.Data; symClearIntCol a.ActivePat.Data
     symIntMapClear a.ArenaAlignMask
-    symClearIntCol a.PhgLenClass; symClearIntCol a.PhgRootId; symClearIntCol a.LiveBody
+    symClearIntCol a.PhgLenClass; symClearIntCol a.PhgRootId
     let h = sym.Hashes
     symClearIntCol h.Const; symClearIntCol h.Fn; symClearIntCol h.Str; symClearIntCol h.Rec; symClearIntCol h.Du; symClearIntCol h.Case; symClearIntCol h.Enum; symClearIntCol h.Mod
     symIntMapClear sym.Zi
@@ -2697,17 +2819,58 @@ let symStoreReset (sym: SymStore) : unit =
     let w = sym.Work
     symClearIntCol w.FnFlags; symClearIntCol w.FnRetTy; symClearIntCol w.RecFldTy; symClearIntCol w.CapTy; symClearIntCol w.State
     symClearIntCol w.MatchPlan.Kind; symClearIntCol w.MatchPlan.MinTag; symClearIntCol w.MatchPlan.Mask; symClearIntCol w.MatchPlan.Aux
-    symClearIntCol w.MatchLut
+    symClearIntCol w.MatchLut.Data
+
+let symCloneBodies (src: SymLiveBodies) : SymLiveBodies =
+    let n = src.NameTok.Length
+    if n > 0 && n <= 768614336404564650 then
+        let data : int array = Array.zeroCreate (3 * n)
+        let dst = symLiveBodies data 0 n
+        let mutable i = 0
+        while i < n do
+            invariant (0 <= i && i <= n)
+            decreases (n - i)
+            dst.NameTok.[i] <- src.NameTok.[i]
+            dst.DeclNode.[i] <- src.DeclNode.[i]
+            dst.Pristine.[i] <- src.Pristine.[i]
+            i <- i + 1
+        dst.Used.[0] <- src.Used.[0]
+        dst
+    else
+        let empty : int array = Array.zeroCreate 3
+        symLiveBodies empty 0 1
+
+let symCloneWaits (src: SymRpcWaits) : SymRpcWaits =
+    let n = src.CallNode.Length
+    if n > 0 && n <= 576460752303423487 then
+        let data : int array = Array.zeroCreate (4 * n)
+        let dst = symRpcWaits data 0 n
+        let mutable i = 0
+        while i < n do
+            invariant (0 <= i && i <= n)
+            decreases (n - i)
+            dst.CallNode.[i] <- src.CallNode.[i]
+            dst.Class.[i] <- src.Class.[i]
+            dst.Payload.[i] <- src.Payload.[i]
+            dst.Anchor.[i] <- src.Anchor.[i]
+            i <- i + 1
+        dst.Used.[0] <- src.Used.[0]
+        dst
+    else
+        let empty : int array = Array.zeroCreate 4
+        symRpcWaits empty 0 1
 
 /// Deep-copy all symbol tables from `src` into `dst` (used by LSP `PrefixSnap` checkpoint/restore).
 let symStoreCopyInto (dst: SymStore) (src: SymStore) : unit =
     let rn = if dst.Raw.Length <= src.Raw.Length then dst.Raw.Length else src.Raw.Length
     if rn > 0 then Array.blit src.Raw 0 dst.Raw 0 rn
+    dst.Actors.Bodies <- symCloneBodies src.Actors.Bodies
+    dst.Actors.Waits <- symCloneWaits src.Actors.Waits
     let dc = dst.Core
     let sc = src.Core
     let nCo = sc.Const.NameOff.Length in let a0 = symCloneIntColLen sc.Const.NameOff nCo in let a1 = symCloneIntColLen sc.Const.NameLen nCo in let a2 = symCloneIntColLen sc.Const.Val nCo in let a3 = symCloneIntColLen sc.Const.Ty nCo in dc.Const <- { Used = sc.Const.Used; NameOff = a0; NameLen = a1; Val = a2; Ty = a3 }
-    let nFn = sc.Fn.NameOff.Length in let f0 = symCloneIntColLen sc.Fn.NameOff nFn in let f1 = symCloneIntColLen sc.Fn.NameLen nFn in let f2 = symCloneIntColLen sc.Fn.DeclNode nFn in let f3 = symCloneIntColLen sc.Fn.ParamStart nFn in let f4 = symCloneIntColLen sc.Fn.ParamCnt nFn in let f5 = symCloneIntColLen sc.Fn.RetTy nFn in let f6 = symCloneIntColLen sc.Fn.Flags nFn in let f7 = symCloneIntColLen sc.Fn.Aux nFn in let f8 = symCloneIntColLen sc.Fn.ExternCt nFn in let f9 = symCloneIntColLen sc.Fn.MutualGrp nFn in let f10 = symCloneIntColLen sc.Fn.OpenSnap nFn in let f11 = symCloneIntColLen sc.Fn.MemConstr nFn in let count = symCloneIntColLen sc.Fn.Used 1 in dc.Fn <- { Used = count; NameOff = f0; NameLen = f1; DeclNode = f2; ParamStart = f3; ParamCnt = f4; RetTy = f5; Flags = f6; Aux = f7; ExternCt = f8; MutualGrp = f9; OpenSnap = f10; MemConstr = f11 }
-    let nLo = sc.Loc.NameOff.Length in let l0 = symCloneIntColLen sc.Loc.NameOff nLo in let l1 = symCloneIntColLen sc.Loc.NameLen nLo in let l2 = symCloneIntColLen sc.Loc.Ty nLo in let l3 = symCloneIntColLen sc.Loc.SlotInfo nLo in let l4 = symCloneIntColLen sc.Loc.Kind nLo in let l5 = symCloneIntColLen sc.Loc.AuxVal nLo in dc.Loc <- { NameOff = l0; NameLen = l1; Ty = l2; SlotInfo = l3; Kind = l4; AuxVal = l5 }
+    let nFn = sc.Fn.NameOff.Length in let f0 = symCloneIntColLen sc.Fn.NameOff nFn in let f1 = symCloneIntColLen sc.Fn.NameLen nFn in let f2 = symCloneIntColLen sc.Fn.DeclNode nFn in let f3 = symCloneIntColLen sc.Fn.ParamStart nFn in let f4 = symCloneIntColLen sc.Fn.ParamCnt nFn in let f5 = symCloneIntColLen sc.Fn.RetTy nFn in let f6 = symCloneIntColLen sc.Fn.Flags nFn in let f7 = symCloneIntColLen sc.Fn.Aux nFn in let f8 = symCloneIntColLen sc.Fn.ExternCt nFn in let f9 = symCloneIntColLen sc.Fn.MutualGrp nFn in let f10 = symCloneIntColLen sc.Fn.OpenSnap nFn in let f11 = symCloneIntColLen sc.Fn.MemConstr nFn in let count = symCloneIntColLen sc.Fn.Used 1 in dc.Fn <- { GroupCount = sc.Fn.GroupCount; Used = count; NameOff = f0; NameLen = f1; DeclNode = f2; ParamStart = f3; ParamCnt = f4; RetTy = f5; Flags = f6; Aux = f7; ExternCt = f8; MutualGrp = f9; OpenSnap = f10; MemConstr = f11 }
+    let nLo = sc.Loc.NameOff.Length in let l0 = symCloneIntColLen sc.Loc.NameOff nLo in let l1 = symCloneIntColLen sc.Loc.NameLen nLo in let l2 = symCloneIntColLen sc.Loc.Ty nLo in let l3 = symCloneIntColLen sc.Loc.SlotInfo nLo in let l4 = symCloneIntColLen sc.Loc.Kind nLo in let l5 = symCloneIntColLen sc.Loc.AuxVal nLo in dc.Loc <- { Used = sc.Loc.Used; Floor = sc.Loc.Floor; NameOff = l0; NameLen = l1; Ty = l2; SlotInfo = l3; Kind = l4; AuxVal = l5 }
     let nSt = sc.Str.Off.Length in let s0 = symCloneIntColLen sc.Str.Off nSt in let s1 = symCloneIntColLen sc.Str.Len nSt in dc.Str <- { Used = sc.Str.Used; ByteCount = sc.Str.ByteCount; Off = s0; Len = s1 }
     let nRc = sc.Rec.NameOff.Length in let r0 = symCloneIntColLen sc.Rec.NameOff nRc in let r1 = symCloneIntColLen sc.Rec.NameLen nRc in let r2 = symCloneIntColLen sc.Rec.FldStart nRc in let r3 = symCloneIntColLen sc.Rec.FldCnt nRc in let r4 = symCloneIntColLen sc.Rec.DeclNode nRc in let r5 = symCloneIntColLen sc.Rec.OwnerMod nRc in let r6 = symCloneIntColLen sc.Rec.GeoKey nRc in let r7 = symCloneIntColLen sc.Rec.Flags nRc in let r8 = symCloneIntColLen sc.Rec.Inv nRc in dc.Rec <- { Used = sc.Rec.Used; NameOff = r0; NameLen = r1; FldStart = r2; FldCnt = r3; DeclNode = r4; OwnerMod = r5; GeoKey = r6; Flags = r7; Inv = r8 }
     let nRf = sc.RecFld.NameOff.Length in let rf0 = symCloneIntColLen sc.RecFld.NameOff nRf in let rf1 = symCloneIntColLen sc.RecFld.NameLen nRf in let rf2 = symCloneIntColLen sc.RecFld.Ty nRf in let rf3 = symCloneIntColLen sc.RecFld.Flags nRf in dc.RecFld <- { Used = sc.RecFld.Used; NameOff = rf0; NameLen = rf1; Ty = rf2; Flags = rf3 }
@@ -2720,40 +2883,41 @@ let symStoreCopyInto (dst: SymStore) (src: SymStore) : unit =
     let de = dst.Ext
     let se = src.Ext
     let nDg = se.Diag.Off.Length in let dg0 = symCloneIntColLen se.Diag.Off nDg in let dg1 = symCloneIntColLen se.Diag.Len nDg in let dg2 = symCloneIntColLen se.Diag.CodeId nDg in let dg3 = symCloneIntColLen se.Diag.Aux nDg in de.Diag <- { Used = se.Diag.Used; Off = dg0; Len = dg1; CodeId = dg2; Aux = dg3 }
-    let nCp = se.Cap.Off.Length in let cp0 = symCloneIntColLen se.Cap.Off nCp in let cp1 = symCloneIntColLen se.Cap.Len nCp in let cp2 = symCloneIntColLen se.Cap.Ty nCp in let cp3 = symCloneIntColLen se.Cap.Flags nCp in de.Cap <- { Off = cp0; Len = cp1; Ty = cp2; Flags = cp3 }
+    let nCp = se.Cap.Off.Length in let cp0 = symCloneIntColLen se.Cap.Off nCp in let cp1 = symCloneIntColLen se.Cap.Len nCp in let cp2 = symCloneIntColLen se.Cap.Ty nCp in let cp3 = symCloneIntColLen se.Cap.Flags nCp in de.Cap <- { Used = se.Cap.Used; Off = cp0; Len = cp1; Ty = cp2; Flags = cp3 }
     let nLm = se.LamMeta.CapStart.Length in let lm0 = symCloneIntColLen se.LamMeta.CapStart nLm in let lm1 = symCloneIntColLen se.LamMeta.CapCnt nLm in let lm2 = symCloneIntColLen se.LamMeta.Flags nLm in let lm3 = symCloneIntColLen se.LamMeta.OwnerLetN nLm in de.LamMeta <- { Used = se.LamMeta.Used; CapStart = lm0; CapCnt = lm1; Flags = lm2; OwnerLetN = lm3 }
-    let nGt = se.GType.NameOff.Length in let gt0 = symCloneIntColLen se.GType.NameOff nGt in let gt1 = symCloneIntColLen se.GType.NameLen nGt in let gt2 = symCloneIntColLen se.GType.Kind nGt in let gt3 = symCloneIntColLen se.GType.DeclNode nGt in let gt4 = symCloneIntColLen se.GType.TpStart nGt in let gt5 = symCloneIntColLen se.GType.TpCnt nGt in let gt6 = symCloneIntColLen se.GType.OwnerMod nGt in let gt7 = symCloneIntColLen se.GType.NameHash nGt in let gt8 = symCloneIntCol se.GType.Key in de.GType <- { NameOff = gt0; NameLen = gt1; Kind = gt2; DeclNode = gt3; TpStart = gt4; TpCnt = gt5; OwnerMod = gt6; NameHash = gt7; Key = gt8 }
-    let nTp = se.TParam.Off.Length in let tp0 = symCloneIntColLen se.TParam.Off nTp in let tp1 = symCloneIntColLen se.TParam.Len nTp in let tp2 = symCloneIntColLen se.TParam.Sort nTp in let tp3 = symCloneIntColLen se.TParam.BoundStart nTp in let tp4 = symCloneIntColLen se.TParam.BoundCnt nTp in de.TParam <- { Off = tp0; Len = tp1; Sort = tp2; BoundStart = tp3; BoundCnt = tp4 }
-    let nMt = se.MonoType.KindAndTid.Length in let mt0 = symCloneIntColLen se.MonoType.KindAndTid nMt in let mt1 = symCloneIntColLen se.MonoType.ArgCnt nMt in let mt2 = symCloneIntColLen se.MonoType.A0 nMt in let mt3 = symCloneIntColLen se.MonoType.A1 nMt in let mt4 = symCloneIntColLen se.MonoType.A2 nMt in let mt5 = symCloneIntColLen se.MonoType.ConcreteId nMt in let mt6 = symCloneIntCol se.MonoType.Key in de.MonoType <- { KindAndTid = mt0; ArgCnt = mt1; A0 = mt2; A1 = mt3; A2 = mt4; ConcreteId = mt5; Key = mt6 }
-    let nTs = se.TSub.Off.Length in let ts0 = symCloneIntColLen se.TSub.Off nTs in let ts1 = symCloneIntColLen se.TSub.Len nTs in let ts2 = symCloneIntColLen se.TSub.ConcreteTy nTs in de.TSub <- { Off = ts0; Len = ts1; ConcreteTy = ts2 }
-    let nMf = se.MonoFn.TemplateFi.Length in let mf0 = symCloneIntColLen se.MonoFn.TemplateFi nMf in let mf1 = symCloneIntColLen se.MonoFn.ArgCnt nMf in let mf2 = symCloneIntColLen se.MonoFn.A0 nMf in let mf3 = symCloneIntColLen se.MonoFn.A1 nMf in let mf4 = symCloneIntColLen se.MonoFn.A2 nMf in let mf5 = symCloneIntColLen se.MonoFn.A3 nMf in let mf6 = symCloneIntColLen se.MonoFn.ConcreteFi nMf in let mf7 = symCloneIntColLen se.MonoFn.Flags nMf in let mf8 = symCloneIntCol se.MonoFn.Key in de.MonoFn <- { TemplateFi = mf0; ArgCnt = mf1; A0 = mf2; A1 = mf3; A2 = mf4; A3 = mf5; ConcreteFi = mf6; Flags = mf7; Key = mf8 }
-    let nMp = se.MatchPlan.Kind.Length in let mp0 = symCloneIntColLen se.MatchPlan.Kind nMp in let mp1 = symCloneIntColLen se.MatchPlan.MinTag nMp in let mp2 = symCloneIntColLen se.MatchPlan.Mask nMp in let mp3 = symCloneIntColLen se.MatchPlan.Aux nMp in de.MatchPlan <- { Kind = mp0; MinTag = mp1; Mask = mp2; Aux = mp3 }
-    let nEn = se.Enum.NameOff.Length in let en0 = symCloneIntColLen se.Enum.NameOff nEn in let en1 = symCloneIntColLen se.Enum.NameLen nEn in let en2 = symCloneIntColLen se.Enum.CaseStart nEn in let en3 = symCloneIntColLen se.Enum.CaseCnt nEn in let en4 = symCloneIntColLen se.Enum.MinVal nEn in let en5 = symCloneIntColLen se.Enum.MaxVal nEn in let en6 = symCloneIntColLen se.Enum.MetaWord nEn in let en7 = symCloneIntColLen se.Enum.DeclNode nEn in de.Enum <- { NameOff = en0; NameLen = en1; CaseStart = en2; CaseCnt = en3; MinVal = en4; MaxVal = en5; MetaWord = en6; DeclNode = en7 }
-    let nEc = se.EnumCase.NameOff.Length in let ec0 = symCloneIntColLen se.EnumCase.NameOff nEc in let ec1 = symCloneIntColLen se.EnumCase.NameLen nEc in let ec2 = symCloneIntColLen se.EnumCase.EnumId nEc in let ec3 = symCloneIntColLen se.EnumCase.ConstVal nEc in de.EnumCase <- { NameOff = ec0; NameLen = ec1; EnumId = ec2; ConstVal = ec3 }
-    let nRn = se.Rfn.FnTyId.Length in let rn0 = symCloneIntColLen se.Rfn.FnTyId nRn in let rn1 = symCloneIntColLen se.Rfn.PNameTok0 nRn in let rn2 = symCloneIntColLen se.Rfn.PNameTok1 nRn in let rn3 = symCloneIntColLen se.Rfn.ReqPredN nRn in let rn4 = symCloneIntColLen se.Rfn.EnsPredN nRn in let rn5 = symCloneIntColLen se.Rfn.EnsRetTok nRn in let rn6 = symCloneIntColLen se.Rfn.RfnNode nRn in let rn7 = symCloneIntColLen se.Rfn.Flags nRn in de.Rfn <- { FnTyId = rn0; PNameTok0 = rn1; PNameTok1 = rn2; ReqPredN = rn3; EnsPredN = rn4; EnsRetTok = rn5; RfnNode = rn6; Flags = rn7 }
-    let nCo2 = se.CeOp.OwnerModId.Length in let co0 = symCloneIntColLen se.CeOp.OwnerModId nCo2 in let co1 = symCloneIntColLen se.CeOp.OpKind nCo2 in let co2 = symCloneIntColLen se.CeOp.FnId nCo2 in let co3 = symCloneIntColLen se.CeOp.CustomNameTok nCo2 in de.CeOp <- { OwnerModId = co0; OpKind = co1; FnId = co2; CustomNameTok = co3 }
-    let nCq = se.CeSeq.VarTok.Length in let cq0 = symCloneIntColLen se.CeSeq.VarTok nCq in let cq1 = symCloneIntColLen se.CeSeq.LoN nCq in let cq2 = symCloneIntColLen se.CeSeq.HiN nCq in let cq3 = symCloneIntColLen se.CeSeq.CondN nCq in let cq4 = symCloneIntColLen se.CeSeq.YieldN nCq in let cq5 = symCloneIntColLen se.CeSeq.C5 nCq in let cq6 = symCloneIntColLen se.CeSeq.C6 nCq in let cq7 = symCloneIntColLen se.CeSeq.C7 nCq in de.CeSeq <- { VarTok = cq0; LoN = cq1; HiN = cq2; CondN = cq3; YieldN = cq4; C5 = cq5; C6 = cq6; C7 = cq7 }
-    let nCx = se.CeExt.ExtModId.Length in let cx0 = symCloneIntColLen se.CeExt.ExtModId nCx in let cx1 = symCloneIntColLen se.CeExt.TargetModId nCx in de.CeExt <- { ExtModId = cx0; TargetModId = cx1 }
-    let nCp2 = se.CeOpen.ModId.Length in let cn0 = symCloneIntColLen se.CeOpen.ModId nCp2 in let cn1 = symCloneIntColLen se.CeOpen.OpenOff nCp2 in let cn2 = symCloneIntColLen se.CeOpen.ScopeEndOff nCp2 in let cn3 = symCloneIntColLen se.CeOpen.Aux nCp2 in de.CeOpen <- { ModId = cn0; OpenOff = cn1; ScopeEndOff = cn2; Aux = cn3 }
-    let nDa = se.DocAttr.ItemKind.Length in let da0 = symCloneIntColLen se.DocAttr.ItemKind nDa in let da1 = symCloneIntColLen se.DocAttr.ItemId nDa in let da2 = symCloneIntColLen se.DocAttr.DocFlags nDa in let da3 = symCloneIntColLen se.DocAttr.DocGroupTok nDa in let da4 = symCloneIntColLen se.DocAttr.LifeMsgTok nDa in let da5 = symCloneIntColLen se.DocAttr.MustUseMsgTok nDa in de.DocAttr <- { ItemKind = da0; ItemId = da1; DocFlags = da2; DocGroupTok = da3; LifeMsgTok = da4; MustUseMsgTok = da5 }
+    let nGt = se.GType.NameOff.Length in let gt0 = symCloneIntColLen se.GType.NameOff nGt in let gt1 = symCloneIntColLen se.GType.NameLen nGt in let gt2 = symCloneIntColLen se.GType.Kind nGt in let gt3 = symCloneIntColLen se.GType.DeclNode nGt in let gt4 = symCloneIntColLen se.GType.TpStart nGt in let gt5 = symCloneIntColLen se.GType.TpCnt nGt in let gt6 = symCloneIntColLen se.GType.OwnerMod nGt in let gt7 = symCloneIntColLen se.GType.NameHash nGt in let gt8 = symCloneIntCol se.GType.Key in de.GType <- { Used = se.GType.Used; NameOff = gt0; NameLen = gt1; Kind = gt2; DeclNode = gt3; TpStart = gt4; TpCnt = gt5; OwnerMod = gt6; NameHash = gt7; Key = gt8 }
+    let nTp = se.TParam.Off.Length in let tp0 = symCloneIntColLen se.TParam.Off nTp in let tp1 = symCloneIntColLen se.TParam.Len nTp in let tp2 = symCloneIntColLen se.TParam.Sort nTp in let tp3 = symCloneIntColLen se.TParam.BoundStart nTp in let tp4 = symCloneIntColLen se.TParam.BoundCnt nTp in de.TParam <- { Used = se.TParam.Used; Off = tp0; Len = tp1; Sort = tp2; BoundStart = tp3; BoundCnt = tp4 }
+    let nMt = se.MonoType.KindAndTid.Length in let mt0 = symCloneIntColLen se.MonoType.KindAndTid nMt in let mt1 = symCloneIntColLen se.MonoType.ArgCnt nMt in let mt2 = symCloneIntColLen se.MonoType.A0 nMt in let mt3 = symCloneIntColLen se.MonoType.A1 nMt in let mt4 = symCloneIntColLen se.MonoType.A2 nMt in let mt5 = symCloneIntColLen se.MonoType.ConcreteId nMt in let mt6 = symCloneIntCol se.MonoType.Key in de.MonoType <- { Used = se.MonoType.Used; KindAndTid = mt0; ArgCnt = mt1; A0 = mt2; A1 = mt3; A2 = mt4; ConcreteId = mt5; Key = mt6 }
+    let nTs = se.TSub.Off.Length in let ts0 = symCloneIntColLen se.TSub.Off nTs in let ts1 = symCloneIntColLen se.TSub.Len nTs in let ts2 = symCloneIntColLen se.TSub.ConcreteTy nTs in de.TSub <- { Used = se.TSub.Used; Off = ts0; Len = ts1; ConcreteTy = ts2 }
+    let nMf = se.MonoFn.TemplateFi.Length in let mf0 = symCloneIntColLen se.MonoFn.TemplateFi nMf in let mf1 = symCloneIntColLen se.MonoFn.ArgCnt nMf in let mf2 = symCloneIntColLen se.MonoFn.A0 nMf in let mf3 = symCloneIntColLen se.MonoFn.A1 nMf in let mf4 = symCloneIntColLen se.MonoFn.A2 nMf in let mf5 = symCloneIntColLen se.MonoFn.A3 nMf in let mf6 = symCloneIntColLen se.MonoFn.ConcreteFi nMf in let mf7 = symCloneIntColLen se.MonoFn.Flags nMf in let mf8 = symCloneIntCol se.MonoFn.Key in de.MonoFn <- { Used = se.MonoFn.Used; TemplateFi = mf0; ArgCnt = mf1; A0 = mf2; A1 = mf3; A2 = mf4; A3 = mf5; ConcreteFi = mf6; Flags = mf7; Key = mf8 }
+    let nMp = se.MatchPlan.Kind.Length in let mp0 = symCloneIntColLen se.MatchPlan.Kind nMp in let mp1 = symCloneIntColLen se.MatchPlan.MinTag nMp in let mp2 = symCloneIntColLen se.MatchPlan.Mask nMp in let mp3 = symCloneIntColLen se.MatchPlan.Aux nMp in de.MatchPlan <- { Used = se.MatchPlan.Used; Kind = mp0; MinTag = mp1; Mask = mp2; Aux = mp3 }
+    let nEn = se.Enum.NameOff.Length in let en0 = symCloneIntColLen se.Enum.NameOff nEn in let en1 = symCloneIntColLen se.Enum.NameLen nEn in let en2 = symCloneIntColLen se.Enum.CaseStart nEn in let en3 = symCloneIntColLen se.Enum.CaseCnt nEn in let en4 = symCloneIntColLen se.Enum.MinVal nEn in let en5 = symCloneIntColLen se.Enum.MaxVal nEn in let en6 = symCloneIntColLen se.Enum.MetaWord nEn in let en7 = symCloneIntColLen se.Enum.DeclNode nEn in de.Enum <- { Used = se.Enum.Used; NameOff = en0; NameLen = en1; CaseStart = en2; CaseCnt = en3; MinVal = en4; MaxVal = en5; MetaWord = en6; DeclNode = en7 }
+    let nEc = se.EnumCase.NameOff.Length in let ec0 = symCloneIntColLen se.EnumCase.NameOff nEc in let ec1 = symCloneIntColLen se.EnumCase.NameLen nEc in let ec2 = symCloneIntColLen se.EnumCase.EnumId nEc in let ec3 = symCloneIntColLen se.EnumCase.ConstVal nEc in de.EnumCase <- { Used = se.EnumCase.Used; NameOff = ec0; NameLen = ec1; EnumId = ec2; ConstVal = ec3 }
+    let nRn = se.Rfn.FnTyId.Length in let rn0 = symCloneIntColLen se.Rfn.FnTyId nRn in let rn1 = symCloneIntColLen se.Rfn.PNameTok0 nRn in let rn2 = symCloneIntColLen se.Rfn.PNameTok1 nRn in let rn3 = symCloneIntColLen se.Rfn.ReqPredN nRn in let rn4 = symCloneIntColLen se.Rfn.EnsPredN nRn in let rn5 = symCloneIntColLen se.Rfn.EnsRetTok nRn in let rn6 = symCloneIntColLen se.Rfn.RfnNode nRn in let rn7 = symCloneIntColLen se.Rfn.Flags nRn in de.Rfn <- { Used = se.Rfn.Used; FnTyId = rn0; PNameTok0 = rn1; PNameTok1 = rn2; ReqPredN = rn3; EnsPredN = rn4; EnsRetTok = rn5; RfnNode = rn6; Flags = rn7 }
+    let nCo2 = se.CeOp.OwnerModId.Length in let co0 = symCloneIntColLen se.CeOp.OwnerModId nCo2 in let co1 = symCloneIntColLen se.CeOp.OpKind nCo2 in let co2 = symCloneIntColLen se.CeOp.FnId nCo2 in let co3 = symCloneIntColLen se.CeOp.CustomNameTok nCo2 in de.CeOp <- { Used = se.CeOp.Used; OwnerModId = co0; OpKind = co1; FnId = co2; CustomNameTok = co3 }
+    let nCq = se.CeSeq.VarTok.Length in let cq0 = symCloneIntColLen se.CeSeq.VarTok nCq in let cq1 = symCloneIntColLen se.CeSeq.LoN nCq in let cq2 = symCloneIntColLen se.CeSeq.HiN nCq in let cq3 = symCloneIntColLen se.CeSeq.CondN nCq in let cq4 = symCloneIntColLen se.CeSeq.YieldN nCq in let cq5 = symCloneIntColLen se.CeSeq.C5 nCq in let cq6 = symCloneIntColLen se.CeSeq.C6 nCq in let cq7 = symCloneIntColLen se.CeSeq.C7 nCq in de.CeSeq <- { Used = se.CeSeq.Used; VarTok = cq0; LoN = cq1; HiN = cq2; CondN = cq3; YieldN = cq4; C5 = cq5; C6 = cq6; C7 = cq7 }
+    let nCx = se.CeExt.ExtModId.Length in let cx0 = symCloneIntColLen se.CeExt.ExtModId nCx in let cx1 = symCloneIntColLen se.CeExt.TargetModId nCx in de.CeExt <- { Used = se.CeExt.Used; ExtModId = cx0; TargetModId = cx1 }
+    let nCp2 = se.CeOpen.ModId.Length in let cn0 = symCloneIntColLen se.CeOpen.ModId nCp2 in let cn1 = symCloneIntColLen se.CeOpen.OpenOff nCp2 in let cn2 = symCloneIntColLen se.CeOpen.ScopeEndOff nCp2 in let cn3 = symCloneIntColLen se.CeOpen.Aux nCp2 in de.CeOpen <- { Used = se.CeOpen.Used; ModId = cn0; OpenOff = cn1; ScopeEndOff = cn2; Aux = cn3 }
+    let nDa = se.DocAttr.ItemKind.Length in let da0 = symCloneIntColLen se.DocAttr.ItemKind nDa in let da1 = symCloneIntColLen se.DocAttr.ItemId nDa in let da2 = symCloneIntColLen se.DocAttr.DocFlags nDa in let da3 = symCloneIntColLen se.DocAttr.DocGroupTok nDa in let da4 = symCloneIntColLen se.DocAttr.LifeMsgTok nDa in let da5 = symCloneIntColLen se.DocAttr.MustUseMsgTok nDa in de.DocAttr <- { Used = se.DocAttr.Used; ItemKind = da0; ItemId = da1; DocFlags = da2; DocGroupTok = da3; LifeMsgTok = da4; MustUseMsgTok = da5 }
     let nRl = se.RecLayout.LayoutKind.Length in let rl0 = symCloneIntColLen se.RecLayout.LayoutKind nRl in let rl1 = symCloneIntColLen se.RecLayout.AlignAndMeta nRl in let rl2 = symCloneIntColLen se.RecLayout.TotalBits nRl in let rl3 = symCloneIntColLen se.RecLayout.CarrierBits nRl in de.RecLayout <- { LayoutKind = rl0; AlignAndMeta = rl1; TotalBits = rl2; CarrierBits = rl3 }
     let nRb = se.RecBitFld.BitOff.Length in let rb0 = symCloneIntColLen se.RecBitFld.BitOff nRb in let rb1 = symCloneIntColLen se.RecBitFld.BitWidth nRb in let rb2 = symCloneIntColLen se.RecBitFld.Bias nRb in let rb3 = symCloneIntColLen se.RecBitFld.Flags nRb in de.RecBitFld <- { BitOff = rb0; BitWidth = rb1; Bias = rb2; Flags = rb3 }
     let nLr = se.RecLenRel.AnchorFldPlus1.Length in let lr0 = symCloneIntColLen se.RecLenRel.AnchorFldPlus1 nLr in let lr1 = symCloneIntColLen se.RecLenRel.Delta nLr in let lr2 = symCloneIntColLen se.RecLenRel.ConstLo nLr in let lr3 = symCloneIntColLen se.RecLenRel.ConstHiPlus1 nLr in let lr4 = symCloneIntColLen se.RecLenRel.BoundColumnPlus1 nLr in de.RecLenRel <- { AnchorFldPlus1 = lr0; Delta = lr1; ConstLo = lr2; ConstHiPlus1 = lr3; BoundColumnPlus1 = lr4 }
     let dcs = dst.Cs
     let scs = src.Cs
-    let nAb = scs.Abbrev.C0.Length in let ab0 = symCloneIntColLen scs.Abbrev.C0 nAb in let ab1 = symCloneIntColLen scs.Abbrev.C1 nAb in let ab2 = symCloneIntColLen scs.Abbrev.C2 nAb in let ab3 = symCloneIntColLen scs.Abbrev.C3 nAb in let ab4 = symCloneIntColLen scs.Abbrev.C4 nAb in let ab5 = symCloneIntColLen scs.Abbrev.C5 nAb in let ab6 = symCloneIntColLen scs.Abbrev.C6 nAb in let ab7 = symCloneIntColLen scs.Abbrev.C7 nAb in let ab8 = symCloneIntColLen scs.Abbrev.Owner nAb in dcs.Abbrev <- { C0 = ab0; C1 = ab1; C2 = ab2; C3 = ab3; C4 = ab4; C5 = ab5; C6 = ab6; C7 = ab7; Owner = ab8 }
-    let nCc = scs.CsConstr.C0.Length in let cc0 = symCloneIntColLen scs.CsConstr.C0 nCc in let cc1 = symCloneIntColLen scs.CsConstr.C1 nCc in let cc2 = symCloneIntColLen scs.CsConstr.C2 nCc in let cc3 = symCloneIntColLen scs.CsConstr.C3 nCc in let cc4 = symCloneIntColLen scs.CsConstr.C4 nCc in let cc5 = symCloneIntColLen scs.CsConstr.C5 nCc in let cc6 = symCloneIntColLen scs.CsConstr.C6 nCc in let cc7 = symCloneIntColLen scs.CsConstr.C7 nCc in dcs.CsConstr <- { C0 = cc0; C1 = cc1; C2 = cc2; C3 = cc3; C4 = cc4; C5 = cc5; C6 = cc6; C7 = cc7 }
-    let nCm = scs.CsMem.C0.Length in let cm0 = symCloneIntColLen scs.CsMem.C0 nCm in let cm1 = symCloneIntColLen scs.CsMem.C1 nCm in let cm2 = symCloneIntColLen scs.CsMem.C2 nCm in let cm3 = symCloneIntColLen scs.CsMem.C3 nCm in dcs.CsMem <- { C0 = cm0; C1 = cm1; C2 = cm2; C3 = cm3 }
-    let nCl = scs.CsLaw.C0.Length in let cl0 = symCloneIntColLen scs.CsLaw.C0 nCl in let cl1 = symCloneIntColLen scs.CsLaw.C1 nCl in let cl2 = symCloneIntColLen scs.CsLaw.C2 nCl in let cl3 = symCloneIntColLen scs.CsLaw.C3 nCl in dcs.CsLaw <- { C0 = cl0; C1 = cl1; C2 = cl2; C3 = cl3 }
+    let nAb = scs.Abbrev.C0.Length in let ab0 = symCloneIntColLen scs.Abbrev.C0 nAb in let ab1 = symCloneIntColLen scs.Abbrev.C1 nAb in let ab2 = symCloneIntColLen scs.Abbrev.C2 nAb in let ab3 = symCloneIntColLen scs.Abbrev.C3 nAb in let ab4 = symCloneIntColLen scs.Abbrev.C4 nAb in let ab5 = symCloneIntColLen scs.Abbrev.C5 nAb in let ab6 = symCloneIntColLen scs.Abbrev.C6 nAb in let ab7 = symCloneIntColLen scs.Abbrev.C7 nAb in let ab8 = symCloneIntColLen scs.Abbrev.Owner nAb in dcs.Abbrev <- { Used = scs.Abbrev.Used; C0 = ab0; C1 = ab1; C2 = ab2; C3 = ab3; C4 = ab4; C5 = ab5; C6 = ab6; C7 = ab7; Owner = ab8 }
+    let nCc = scs.CsConstr.C0.Length in let cc0 = symCloneIntColLen scs.CsConstr.C0 nCc in let cc1 = symCloneIntColLen scs.CsConstr.C1 nCc in let cc2 = symCloneIntColLen scs.CsConstr.C2 nCc in let cc3 = symCloneIntColLen scs.CsConstr.C3 nCc in let cc4 = symCloneIntColLen scs.CsConstr.C4 nCc in let cc5 = symCloneIntColLen scs.CsConstr.C5 nCc in let cc6 = symCloneIntColLen scs.CsConstr.C6 nCc in let cc7 = symCloneIntColLen scs.CsConstr.C7 nCc in dcs.CsConstr <- { Used = scs.CsConstr.Used; C0 = cc0; C1 = cc1; C2 = cc2; C3 = cc3; C4 = cc4; C5 = cc5; C6 = cc6; C7 = cc7 }
+    let nCm = scs.CsMem.C0.Length in let cm0 = symCloneIntColLen scs.CsMem.C0 nCm in let cm1 = symCloneIntColLen scs.CsMem.C1 nCm in let cm2 = symCloneIntColLen scs.CsMem.C2 nCm in let cm3 = symCloneIntColLen scs.CsMem.C3 nCm in let count = symCloneIntColLen scs.CsMem.Used 1 in dcs.CsMem <- { Used = count; C0 = cm0; C1 = cm1; C2 = cm2; C3 = cm3 }
+    let nCl = scs.CsLaw.C0.Length in let cl0 = symCloneIntColLen scs.CsLaw.C0 nCl in let cl1 = symCloneIntColLen scs.CsLaw.C1 nCl in let cl2 = symCloneIntColLen scs.CsLaw.C2 nCl in let cl3 = symCloneIntColLen scs.CsLaw.C3 nCl in dcs.CsLaw <- { Used = scs.CsLaw.Used; C0 = cl0; C1 = cl1; C2 = cl2; C3 = cl3 }
     let nAh = scs.CsAblaw.Head.C0.Length in let ah0 = symCloneIntColLen scs.CsAblaw.Head.C0 nAh in let ah1 = symCloneIntColLen scs.CsAblaw.Head.C1 nAh in let ah2 = symCloneIntColLen scs.CsAblaw.Head.C2 nAh in let ah3 = symCloneIntColLen scs.CsAblaw.Head.C3 nAh in let ah4 = symCloneIntColLen scs.CsAblaw.Head.C4 nAh in let ah5 = symCloneIntColLen scs.CsAblaw.Head.C5 nAh in dcs.CsAblaw.Head <- { C0 = ah0; C1 = ah1; C2 = ah2; C3 = ah3; C4 = ah4; C5 = ah5 }
     let nAt = scs.CsAblaw.Tail.C6.Length in let at6 = symCloneIntColLen scs.CsAblaw.Tail.C6 nAt in let at7 = symCloneIntColLen scs.CsAblaw.Tail.C7 nAt in let at8 = symCloneIntColLen scs.CsAblaw.Tail.C8 nAt in let at9 = symCloneIntColLen scs.CsAblaw.Tail.C9 nAt in dcs.CsAblaw.Tail <- { C6 = at6; C7 = at7; C8 = at8; C9 = at9 }
+    dcs.CsAblaw.Used <- scs.CsAblaw.Used
     let da = dst.Aux
     let sa = src.Aux
-    da.Opt.Data <- symCloneIntCol sa.Opt.Data; da.Opt.Used <- sa.Opt.Used; da.Arr <- symCloneIntCol sa.Arr; da.JsRef <- symCloneIntCol sa.JsRef; da.View <- symCloneIntCol sa.View; da.RoView <- symCloneIntCol sa.RoView; da.List <- symCloneIntCol sa.List
-    da.InRef <- symCloneIntCol sa.InRef; da.OutRef <- symCloneIntCol sa.OutRef; da.ByRef <- symCloneIntCol sa.ByRef; da.WoView <- symCloneIntCol sa.WoView; da.RoJsRef <- symCloneIntCol sa.RoJsRef; da.CHandle <- symCloneIntCol sa.CHandle; da.FnPtr <- symCloneIntCol sa.FnPtr; da.FnPtrUsed <- symCloneIntCol sa.FnPtrUsed
-    da.Meas.Data <- symCloneIntCol sa.Meas.Data; da.Meas.Used <- sa.Meas.Used; da.Dim.Data <- symCloneIntCol sa.Dim.Data; da.Dim.Used <- sa.Dim.Used; da.MatchLut <- symCloneIntCol sa.MatchLut; da.CsMonoArg <- symCloneIntCol sa.CsMonoArg; da.OpenMod <- symCloneIntCol sa.OpenMod; da.OpenSnapMeta <- symCloneIntCol sa.OpenSnapMeta; da.OpenSnapPool <- symCloneIntCol sa.OpenSnapPool; da.CeExtends <- symCloneIntCol sa.CeExtends; da.ActivePat <- symCloneIntCol sa.ActivePat
+    da.Opt.Data <- symCloneIntCol sa.Opt.Data; da.Opt.Used <- sa.Opt.Used; da.Arr.Data <- symCloneIntCol sa.Arr.Data; da.Arr.Used <- sa.Arr.Used; da.JsRef.Data <- symCloneIntCol sa.JsRef.Data; da.JsRef.Used <- sa.JsRef.Used; da.View.Data <- symCloneIntCol sa.View.Data; da.View.Used <- sa.View.Used; da.RoView.Data <- symCloneIntCol sa.RoView.Data; da.RoView.Used <- sa.RoView.Used; da.List.Data <- symCloneIntCol sa.List.Data; da.List.Used <- sa.List.Used
+    da.InRef.Data <- symCloneIntCol sa.InRef.Data; da.InRef.Used <- sa.InRef.Used; da.OutRef.Data <- symCloneIntCol sa.OutRef.Data; da.OutRef.Used <- sa.OutRef.Used; da.ByRef.Data <- symCloneIntCol sa.ByRef.Data; da.ByRef.Used <- sa.ByRef.Used; da.WoView.Data <- symCloneIntCol sa.WoView.Data; da.WoView.Used <- sa.WoView.Used; da.RoJsRef.Data <- symCloneIntCol sa.RoJsRef.Data; da.RoJsRef.Used <- sa.RoJsRef.Used; da.CHandle.Data <- symCloneIntCol sa.CHandle.Data; da.CHandle.Used <- sa.CHandle.Used; da.FnPtr.Data <- symCloneIntCol sa.FnPtr.Data; da.FnPtr.Used <- sa.FnPtr.Used; da.FnPtrUsed <- symCloneIntCol sa.FnPtrUsed
+    da.Meas.Data <- symCloneIntCol sa.Meas.Data; da.Meas.Used <- sa.Meas.Used; da.Dim.Data <- symCloneIntCol sa.Dim.Data; da.Dim.Used <- sa.Dim.Used; da.MatchLut.Data <- symCloneIntCol sa.MatchLut.Data; da.MatchLut.Used <- sa.MatchLut.Used; da.CsMonoArg.Data <- symCloneIntCol sa.CsMonoArg.Data; da.CsMonoArg.Used <- sa.CsMonoArg.Used; da.OpenMod.Data <- symCloneIntCol sa.OpenMod.Data; da.OpenMod.Used <- sa.OpenMod.Used; da.OpenSnapMeta.Data <- symCloneIntCol sa.OpenSnapMeta.Data; da.OpenSnapMeta.Used <- sa.OpenSnapMeta.Used; da.OpenSnapPool.Data <- symCloneIntCol sa.OpenSnapPool.Data; da.OpenSnapPool.Used <- sa.OpenSnapPool.Used; da.CeExtends.Data <- symCloneIntCol sa.CeExtends.Data; da.CeExtends.Used <- sa.CeExtends.Used; da.ActivePat.Data <- symCloneIntCol sa.ActivePat.Data; da.ActivePat.Used <- sa.ActivePat.Used
     symIntMapCopyInto da.ArenaAlignMask sa.ArenaAlignMask
-    da.PhgLenClass <- symCloneIntCol sa.PhgLenClass; da.PhgRootId <- symCloneIntCol sa.PhgRootId; da.LiveBody <- symCloneIntCol sa.LiveBody
+    da.PhgLenClass <- symCloneIntCol sa.PhgLenClass; da.PhgRootId <- symCloneIntCol sa.PhgRootId
     let dh = dst.Hashes
     let sh = src.Hashes
     dh.Const <- symCloneIntCol sh.Const; dh.Fn <- symCloneIntCol sh.Fn; dh.Str <- symCloneIntCol sh.Str; dh.Rec <- symCloneIntCol sh.Rec; dh.Du <- symCloneIntCol sh.Du; dh.Case <- symCloneIntCol sh.Case; dh.Enum <- symCloneIntCol sh.Enum; dh.Mod <- symCloneIntCol sh.Mod
@@ -2773,8 +2937,10 @@ let symStoreCopyInto (dst: SymStore) (src: SymStore) : unit =
     if dw.State.Length > 0 && sw.State.Length > 0 then
         let sn = if dw.State.Length <= sw.State.Length then dw.State.Length else sw.State.Length
         Array.blit sw.State 0 dw.State 0 sn
-    let nWm = sw.MatchPlan.Kind.Length in let wm0 = symCloneIntColLen sw.MatchPlan.Kind nWm in let wm1 = symCloneIntColLen sw.MatchPlan.MinTag nWm in let wm2 = symCloneIntColLen sw.MatchPlan.Mask nWm in let wm3 = symCloneIntColLen sw.MatchPlan.Aux nWm in dw.MatchPlan <- { Kind = wm0; MinTag = wm1; Mask = wm2; Aux = wm3 }
-    dw.MatchLut <- symCloneIntCol sw.MatchLut
+    let nWm = sw.MatchPlan.Kind.Length in let wm0 = symCloneIntColLen sw.MatchPlan.Kind nWm in let wm1 = symCloneIntColLen sw.MatchPlan.MinTag nWm in let wm2 = symCloneIntColLen sw.MatchPlan.Mask nWm in let wm3 = symCloneIntColLen sw.MatchPlan.Aux nWm in dw.MatchPlan <- { Used = sw.MatchPlan.Used; Kind = wm0; MinTag = wm1; Mask = wm2; Aux = wm3 }
+    dw.MatchLut.Data <- symCloneIntCol sw.MatchLut.Data
+    dw.MatchLut.Used <- sw.MatchLut.Used
+    dw.GraphHeader <- symCloneIntCol sw.GraphHeader
 
 let symStoreClone (src: SymStore) : SymStore =
     let dst = symStoreCreate SYM_SCALAR_LEN
@@ -2847,11 +3013,9 @@ let symUseBoxOctetView (sym: SymStore) : bool =
     (SYM_WORK_USE_BOX_OCTET < sym.Work.State.Length && sym.Work.State.[SYM_WORK_USE_BOX_OCTET] <> 0)
 
 let symPhgNodeCnt (sym: SymStore) : int =
-    if SYM_WORK_PHG_NODE_CNT < sym.Work.State.Length && sym.Work.State.[SYM_WORK_PHG_NODE_CNT] > 0 then
-        sym.Work.State.[SYM_WORK_PHG_NODE_CNT]
-    else
-        let idx = mlirFlagIdx MlirFlagSlot.PhgNodeCnt
-        if idx < sym.Raw.Length then sym.Raw.[idx] else 0
+    let header = sym.Work.GraphHeader
+    let index = phgHdrSlot PhgHdrSlot.NodeCnt
+    if index < header.Length then header.[index] else 0
 
 /// Reset post-freeze working state for symbols from `startFn` / `startRecFld` / `startCap` onward
 /// (used by LSP incremental suffix re-analysis so stale reachability/width flags never leak across edits).
@@ -2885,6 +3049,9 @@ let symWorkResetForSuffix (sym: SymStore) (startFn: int) (startRecFld: int) (sta
         decreases (capLen - ci)
         capTy.[ci] <- 0
         ci <- ci + 1
+    sym.Work.GraphHeader <- Array.zeroCreate 0
+    sym.Work.MatchPlan.Used <- 0
+    sym.Work.MatchLut.Used <- 0
     let wState = sym.Work.State
     let stLen = wState.Length
     let mutable si = 0
@@ -3138,6 +3305,11 @@ let tokenSoaCreate (cap: int) : TokenSoA =
     let count : int array = Array.zeroCreate 1
     { Kind = c0; Start = c1; Len = c2; Meta = c3; Binder = binder; Shadowed = shadowed; Count = count }
 
+/// The EOF position is the extent of the lexed revision, including trailing trivia.
+let tokenSourceEnd (tok: TokenSoA) : int =
+    let n = tok.Count.[0]
+    if n > 0 && n <= tok.Start.Length && tok.Kind.[n - 1] = TokenKind.Eof then tok.Start.[n - 1].Pos else 0
+
 /// Width selection retains the original node, slot and equivalence class.
 /// @spec-rule: rule.ntu.coeffects-preserved@0232, rule.saturation.dependencies@0239
 type OctRwSoA : struct(alignment = CacheLine) =
@@ -3269,6 +3441,9 @@ let literal AST_WORK_FROZEN_AST_CNT = 1
 let literal AST_WORK_FROZEN_EX_CNT = 2
 let literal AST_WORK_AST_CNT = 3
 let literal AST_WORK_EX_CNT = 4
+let literal AST_WORK_DECL_START = 5
+let literal AST_WORK_DECL_CNT = 6
+let literal AST_WORK_EX_FILL = 7
 let literal FREEZE_DIGEST_WORDS = 4
 
 type AstWorkSoA : struct(alignment = CacheLine) =
@@ -3462,23 +3637,104 @@ let astCurAstCnt (ast: AstSoA) (st: int array) : int =
     ast.Work.[0].State.[AST_WORK_AST_CNT]
 
 let astCurExCnt (ast: AstSoA) (st: int array) : int =
+    ast.Work.[0].State.[AST_WORK_EX_CNT]
+
+let astStatedExCount (ast: AstSoA) : int =
     let wk = ast.Work.[0]
-    if wk.State.[AST_WORK_FROZEN] <> 0 then wk.State.[AST_WORK_EX_CNT]
-    elif st.Length > stSlotIdx StateSlot.ExCnt then st.[stSlotIdx StateSlot.ExCnt]
-    else 0
+    if wk.State.[AST_WORK_FROZEN] <> 0 then wk.State.[AST_WORK_FROZEN_EX_CNT]
+    else wk.State.[AST_WORK_EX_CNT]
+
+let astDeclStart (ast: AstSoA) : int =
+    ast.Work.[0].State.[AST_WORK_DECL_START]
+
+let astDeclCount (ast: AstSoA) : int =
+    ast.Work.[0].State.[AST_WORK_DECL_CNT]
+
+let astSetDeclarations (ast: AstSoA) (first: int) (count: int) : bool =
+    let wk = ast.Work.[0]
+    let used = wk.State.[AST_WORK_EX_CNT]
+    if wk.State.[AST_WORK_FROZEN] <> 0 || first < 0 || first > used || count < 0 || count > used - first then false
+    else
+        wk.State.[AST_WORK_DECL_START] <- first
+        wk.State.[AST_WORK_DECL_CNT] <- count
+        true
+
+let exFrontier (ast: AstSoA) : int =
+    let wk = ast.Work.[0]
+    let fill = wk.State.[AST_WORK_EX_FILL]
+    if fill > 0 then fill else wk.State.[AST_WORK_EX_CNT]
+
+/// Preflighted appends commit after the final write. Calls that may interleave
+/// another allocation use publishExSpan to validate the original reservation.
+let commitExSpan (ast: AstSoA) (ex: int array) (last: int) : unit =
+    require (last >= 0 && last <= ex.Length)
+    let wk = ast.Work.[0]
+    if wk.State.[AST_WORK_EX_FILL] > 0 then wk.State.[AST_WORK_EX_FILL] <- last
+    else wk.State.[AST_WORK_EX_CNT] <- last
+
+/// Recursive builders leave an unpublished hole for their own operands. Child
+/// writes follow that hole, but only the outermost completion exposes the tree.
+/// @spec-rule: rule.saturation.dependencies@0239
+let reserveExSpan (ast: AstSoA) (ex: int array) (count: int) (stride: int) : int =
+    ensure fun r -> r = -1 || (r >= 0 && r <= ex.Length && count >= 0 && stride > 0 && count <= (ex.Length - r) / stride)
+    let next = exFrontier ast
+    if next < 0 || next > ex.Length || count < 0 || stride <= 0 then -1
+    elif count > (ex.Length - next) / stride then -1
+    else next
+
+let publishExSpan (ast: AstSoA) (ex: int array) (first: int) (count: int) (stride: int) : bool =
+    if first < 0 || first <> reserveExSpan ast ex count stride then false
+    else
+        let wk = ast.Work.[0]
+        let last = first + count * stride
+        if wk.State.[AST_WORK_EX_FILL] > 0 then wk.State.[AST_WORK_EX_FILL] <- last
+        else wk.State.[AST_WORK_EX_CNT] <- last
+        true
+
+let beginExChildren (ast: AstSoA) (ex: int array) (count: int) (stride: int) : int =
+    ensure fun r -> r = -1 || (r >= 0 && r <= ex.Length && count >= 0 && stride > 0 && count <= (ex.Length - r) / stride)
+    let first = exFrontier ast
+    if first < 0 || first > ex.Length || count < 0 || stride <= 0 || count > (ex.Length - first) / stride then -1
+    else
+        if count > 0 then ast.Work.[0].State.[AST_WORK_EX_FILL] <- first + count * stride
+        first
+
+let finishExChildren (ast: AstSoA) (first: int) : unit =
+    let wk = ast.Work.[0]
+    let last = wk.State.[AST_WORK_EX_FILL]
+    if first >= 0 && first = wk.State.[AST_WORK_EX_CNT] && last > first then
+        wk.State.[AST_WORK_EX_CNT] <- last
+        wk.State.[AST_WORK_EX_FILL] <- 0
+
+let cancelExChildren (ast: AstSoA) (first: int) : unit =
+    let wk = ast.Work.[0]
+    let used = wk.State.[AST_WORK_EX_CNT]
+    if first >= used && first <= wk.State.[AST_WORK_EX_FILL] then
+        wk.State.[AST_WORK_EX_FILL] <- if first = used then 0 else first
+
+let restoreExPrefix (ast: AstSoA) (prefix: int) : bool =
+    let wk = ast.Work.[0]
+    let used = wk.State.[AST_WORK_EX_CNT]
+    let floor = if wk.State.[AST_WORK_FROZEN] <> 0 then wk.State.[AST_WORK_FROZEN_EX_CNT] else 0
+    let fill = wk.State.[AST_WORK_EX_FILL]
+    if prefix < 0 || prefix < floor then false
+    elif fill > 0 then
+        if prefix <= used || prefix > fill then false
+        else
+            wk.State.[AST_WORK_EX_FILL] <- prefix
+            true
+    elif prefix > used then false
+    else
+        if wk.State.[AST_WORK_DECL_START] > prefix || wk.State.[AST_WORK_DECL_CNT] > prefix - wk.State.[AST_WORK_DECL_START] then
+            wk.State.[AST_WORK_DECL_START] <- 0
+            wk.State.[AST_WORK_DECL_CNT] <- 0
+        wk.State.[AST_WORK_EX_CNT] <- prefix
+        true
 
 let astSetWorkAstCnt (ast: AstSoA) (st: int array) (v: int) : unit =
     let wk = ast.Work.[0]
     let floor = if wk.State.[AST_WORK_FROZEN] <> 0 then wk.State.[AST_WORK_FROZEN_AST_CNT] else 0
     if v >= floor && v <= wk.State.[AST_WORK_AST_CNT] then wk.State.[AST_WORK_AST_CNT] <- v
-
-let astSetWorkExCnt (ast: AstSoA) (st: int array) (v: int) : unit =
-    let wk = ast.Work.[0]
-    if wk.State.[AST_WORK_FROZEN] <> 0 then
-        let fl = wk.State.[AST_WORK_FROZEN_EX_CNT]
-        wk.State.[AST_WORK_EX_CNT] <- if v < fl then fl else v
-    elif st.Length > stSlotIdx StateSlot.ExCnt then
-        st.[stSlotIdx StateSlot.ExCnt] <- v
 
 /// Reused rows may still hold links and proof facts from an abandoned suffix.
 let astAppendRow (ast: AstSoA) (kind: NodeKind) (f1: int) (f2: int) (f3: int) (f4: int) (f5: int) (ty: int) (aux: int) : int =
@@ -3538,29 +3794,8 @@ let astAllocWorkRow (ast: AstSoA) (st: int array) (kind: int) (f1: int) (f2: int
     ensure fun r -> r = -1 || (r >= 0 && r < ast.Kind.Length)
     astAppendRow ast (toNodeKind kind) f1 f2 f3 f4 f5 0 0
 
-let astAllocWorkEx (ast: AstSoA) (ex: int array) (st: int array) (cnt: int) : int =
-    ensure fun r -> r = -1 || (r >= 0 && r <= ex.Length && cnt >= 0 && cnt <= ex.Length - r)
-    if cnt < 0 then -1
-    else
-        let wk = ast.Work.[0]
-        if wk.State.[AST_WORK_FROZEN] <> 0 then
-            let frozenLim = wk.State.[AST_WORK_FROZEN_EX_CNT]
-            let cur = wk.State.[AST_WORK_EX_CNT]
-            let next = if cur < frozenLim then frozenLim else cur
-            if next < 0 || next > ex.Length || cnt > ex.Length - next then -1
-            else
-                wk.State.[AST_WORK_EX_CNT] <- next + cnt
-                next
-        elif st.Length <= stSlotIdx StateSlot.ExCnt then -1
-        else
-            let next = st.[stSlotIdx StateSlot.ExCnt]
-            if next < 0 || next > ex.Length || cnt > ex.Length - next then -1
-            else
-                st.[stSlotIdx StateSlot.ExCnt] <- next + cnt
-                next
-
 /// Unfreeze `ast.Work.[0]` and clear suffix working columns `[startAst .. lim)` before incremental suffix re-check.
-let astUnfreezeForSuffix (ast: AstSoA) (startAst: int) : unit =
+let astResumeSuffix (ast: AstSoA) (startAst: int) (startEx: int) (declStart: int) (declCount: int) : unit =
     let wk = ast.Work.[0]
     let hi0 = wk.State.[AST_WORK_AST_CNT]
     let hi1 = if hi0 > wk.State.[AST_WORK_FROZEN_AST_CNT] then hi0 else wk.State.[AST_WORK_FROZEN_AST_CNT]
@@ -3582,7 +3817,16 @@ let astUnfreezeForSuffix (ast: AstSoA) (startAst: int) : unit =
     wk.State.[AST_WORK_FROZEN_AST_CNT] <- 0
     wk.State.[AST_WORK_FROZEN_EX_CNT] <- 0
     wk.State.[AST_WORK_AST_CNT] <- lo
-    wk.State.[AST_WORK_EX_CNT] <- 0
+    wk.State.[AST_WORK_EX_FILL] <- 0
+    wk.State.[AST_WORK_DECL_START] <- 0
+    wk.State.[AST_WORK_DECL_CNT] <- 0
+    let used = wk.State.[AST_WORK_EX_CNT]
+    wk.State.[AST_WORK_EX_CNT] <- if startEx >= 0 && startEx <= used then startEx else 0
+    let _ = astSetDeclarations ast declStart declCount
+    ()
+
+let astUnfreezeForSuffix (ast: AstSoA) (startAst: int) : unit =
+    astResumeSuffix ast startAst 0 0 0
 
 /// The first seven words are links to previous uses of the owner, clause,
 /// predicate, alternate, path or target, control and resolved definition.
@@ -4371,9 +4615,9 @@ let phgAuxElem (a: int array) (index: int) : int =
 
 let phgViewCarrier (sym: SymStore) (source: int) (physical: int) : bool =
     if isViewTy source && source <> int PrimType.OctetView && physical = int PrimType.OctetView then
-        phgAuxElem sym.Aux.View (source - int TypeRange.ViewBase) = int PrimType.Int
+        phgAuxElem sym.Aux.View.Data (source - int TypeRange.ViewBase) = int PrimType.Int
     elif isRoViewTy source && source <> int PrimType.OctetRoView && physical = int PrimType.OctetRoView then
-        phgAuxElem sym.Aux.RoView (source - int TypeRange.RoViewBase) = int PrimType.Int
+        phgAuxElem sym.Aux.RoView.Data (source - int TypeRange.RoViewBase) = int PrimType.Int
     else false
 
 /// Match the exact semantic container. The width edge conveys no permission
@@ -4381,9 +4625,9 @@ let phgViewCarrier (sym: SymStore) (source: int) (physical: int) : bool =
 let phgCarrierType (sym: SymStore) (source: int) (physical: int) : bool =
     if physical = int PrimType.OctetArr then
         if source = int PrimType.IntArr then true
-        elif isInRefTy source then phgAuxElem sym.Aux.InRef (source - int TypeRange.InRefBase) = int PrimType.IntArr
-        elif isOutRefTy source then phgAuxElem sym.Aux.OutRef (source - int TypeRange.OutRefBase) = int PrimType.IntArr
-        elif isByRefTy source then phgAuxElem sym.Aux.ByRef (source - int TypeRange.ByRefBase) = int PrimType.IntArr
+        elif isInRefTy source then phgAuxElem sym.Aux.InRef.Data (source - int TypeRange.InRefBase) = int PrimType.IntArr
+        elif isOutRefTy source then phgAuxElem sym.Aux.OutRef.Data (source - int TypeRange.OutRefBase) = int PrimType.IntArr
+        elif isByRefTy source then phgAuxElem sym.Aux.ByRef.Data (source - int TypeRange.ByRefBase) = int PrimType.IntArr
         else false
     elif source >= int TypeRange.OptBase && source < int TypeRange.ResBase &&
          physical >= int TypeRange.OptBase && physical < int TypeRange.ResBase then
@@ -4826,19 +5070,19 @@ let phgContiguousSlot (sym: SymStore) (t: int) : int =
     elif t = (int PrimType.StrArr) then (int PrimType.Str)
     elif t >= (int TypeRange.ArrBase) && t <= (int TypeRangeMax.ArrMax) then
         let idx = t - (int TypeRange.ArrBase)
-        let a = sym.Aux.Arr
+        let a = sym.Aux.Arr.Data
         if idx >= 0 && idx < a.Length then a.[idx] else (int PrimType.Unknown)
     elif t >= (int TypeRange.ViewBase) && t <= (int TypeRangeMax.ViewMax) then
         let idx = t - (int TypeRange.ViewBase)
-        let a = sym.Aux.View
+        let a = sym.Aux.View.Data
         if idx >= 0 && idx < a.Length then a.[idx] else (int PrimType.Unknown)
     elif t >= (int TypeRange.RoViewBase) && t <= (int TypeRangeMax.RoViewMax) then
         let idx = t - (int TypeRange.RoViewBase)
-        let a = sym.Aux.RoView
+        let a = sym.Aux.RoView.Data
         if idx >= 0 && idx < a.Length then a.[idx] else (int PrimType.Unknown)
     elif t >= (int TypeRange.WoViewBase) && t <= (int TypeRangeMax.WoViewMax) then
         let idx = t - (int TypeRange.WoViewBase)
-        let a = sym.Aux.WoView
+        let a = sym.Aux.WoView.Data
         if idx >= 0 && idx < a.Length then a.[idx] else (int PrimType.Unknown)
     else (int PrimType.Unknown)
 
@@ -4850,7 +5094,7 @@ let phgTupleSlot (sym: SymStore) (sTup: SymTupSoA) (tupId: int) (idx: int) : int
     elif idx = 3 then sTup.E3.[tupId]
     else
         let exOff = sTup.ExOff.[tupId]
-        let a = sym.Aux.CsMonoArg
+        let a = sym.Aux.CsMonoArg.Data
         if exOff >= 0 && idx - 4 < a.Length - exOff then a.[exOff + (idx - 4)]
         else (int PrimType.Unknown)
 
@@ -4864,7 +5108,7 @@ let phgPayloadSlot (sym: SymStore) (sDc: SymDuCaseSoA) (caseId: int) (idx: int) 
         elif pc <= 3 then sDc.P2.[caseId]
         else
             let exOff = sDc.P2.[caseId]
-            let a = sym.Aux.CsMonoArg
+            let a = sym.Aux.CsMonoArg.Data
             if exOff >= 0 && idx - 2 < a.Length - exOff then a.[exOff + (idx - 2)]
             else (int PrimType.Unknown)
 
@@ -8732,9 +8976,11 @@ let astSetSlot (ast: AstSoA) (nid: int) (slot: int) (v: int) : unit =
         | _ -> ()
 
 type FileSpanSoA : struct(alignment = CacheLine) =
-    { Start: View<SourceOffset>
+    { Used: int array
+      ByteCount: int array
+      Start: View<SourceOffset>
       End: View<SourceOffset> }
-    invariant (End.Length = Start.Length && View.disjoint Start End)
+    invariant (Used.Length = 1 && ByteCount.Length = 1 && End.Length = Start.Length && View.disjoint Start End)
 
 let literal FILE_SPAN_MAX_ROWS = ARENA_MAX_WORDS - 24
 
@@ -8743,7 +8989,7 @@ let fileSpanSoaCreate (cap: int) : FileSpanSoA =
     let a = Arena.create (n + 24)
     let c0 : View<SourceOffset> = Arena.alloc a n
     let c1 : View<SourceOffset> = Arena.alloc a n
-    { Start = c0; End = c1 }
+    { Used = Array.zeroCreate 1; ByteCount = Array.zeroCreate 1; Start = c0; End = c1 }
 
 type SegSpanSoA : struct(alignment = CacheLine) =
     { Start: View<SourceOffset>
