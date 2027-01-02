@@ -339,9 +339,9 @@ let freezeBarrierTamper () : bool =
     sym.Core.Res.Used <- 1
     sym.Aux.Dim.Used <- 1
     sym.Core.Str.Used <- 1
-    let _ = publishExSpan ast ex 0 4 1
+    let published = publishExSpan ast ex 0 4 1
     phgFreezeStated tok files true ast ex sym st
-    let mutable ok = phgVerifyFreezeDigest tok files ast ex sym st actual
+    let mutable ok = published && phgVerifyFreezeDigest tok files ast ex sym st actual
     // Post-freeze writes strictly to working/scratch tables must preserve the stated digest.
     let wk = ast.Work.[0]
     wk.WidthTy.[0] <- nodeIndex (int PrimType.OctetArr)
